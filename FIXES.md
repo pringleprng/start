@@ -343,7 +343,8 @@ by itself; use the settings.
 `[DumbTube] Subscriptions page: hide live streams too, LIVE! keeps all`,
 `[DumbTube] Subscriptions page: hide upcoming streams too`,
 `[DumbTube] LIVE!: add an Upcoming row`,
-`[DumbTube] LIVE!: grid per category, scrolling down`
+`[DumbTube] LIVE!: grid per category, scrolling down`,
+`[DumbTube] LIVE!: find live streams on every scanned page, survive failing pages`
 
 **What it does**
 - A new sidebar section **LIVE!** with its own icon (the Subscriptions stack with a broadcast symbol),
@@ -352,13 +353,22 @@ by itself; use the settings.
     YouTube's own "LIVE" thumbnail overlay or "… watching" text (on a video without a length) as a
     fallback, because the flag depends on one tile style value that YouTube changes now and then.
     SmartTube's *hide streams / upcoming in Subscriptions* filters are lifted while LIVE! loads, so
-    they can't hide anything here. This row shows as soon as the first feed page is in.
+    they can't hide anything here. This row shows as soon as the first feed page is in; live streams
+    found on later pages (e.g. streams that started hours ago, further down the feed) are added to it
+    when the scan is done.
   - **Upcoming**: scheduled streams and premieres found in the loaded part of the feed (first load:
     up to 6 pages). Detected by YouTube's upcoming flag, an "UPCOMING" overlay, or "Scheduled for" /
     "Premieres" / "… waiting" on a video without a length.
-  - **Past live streams**: finished streams, newest to oldest (feed order). The first load reads up to
-    6 feed pages (about 30 streams). Scrolling to the end of the row loads older feed pages, so it
-    keeps going back through the whole feed.
+  - **Past live streams**: finished streams, newest to oldest (feed order). The first load always reads
+    6 feed pages (SmartTube's first page alone combines 60+ items), so live and upcoming streams further
+    down are found too. Scrolling to the end of the row loads older feed pages, so it keeps going back
+    through the whole feed; at the very end it stops asking.
+- **Errors:** if a feed page after the first one fails (bad connection), LIVE! shows what it found
+  instead of an error, and scrolling down the past row retries from the last page that loaded. Only a
+  failing first page shows SmartTube's normal error.
+- SmartTube's stream filters are switched off per LIVE! load and back on afterwards, counted, so an
+  overlapping "load more" can't switch them back on in the middle of another load. SmartTube reads them
+  at the start of every page request.
 - Shorts and normal uploads are left out.
 - **Layout: a grid per category, scrolling down** (like the Subscriptions page), not one sideways row
   per category. Each category is cut into lines with the Subscriptions grid's number of columns; only
@@ -378,7 +388,13 @@ by itself; use the settings.
 They're recognised by the *"Streamed … ago"* text in the video's info line. English is reliable;
 German, French, Spanish, Portuguese, Italian, Dutch, Polish, Russian, Ukrainian, Japanese and Korean
 are matched best-effort (`LiveSection.STREAMED_MARKERS`). If past streams are missing with another
-YouTube language, add its word there. Test: `LiveSectionTest` (plain JUnit).
+YouTube language, add its word there. Test: `LiveSectionTest` (plain JUnit): detection, and loading the
+rows from fake feed pages (live on later pages, duplicates, failing pages, end of feed, load more).
+
+**What it can't see:** live streams deeper than the 6 scanned pages (e.g. a 24/7 stream that started
+weeks ago) only show if you scroll the past row that far: the "load more" scan collects past streams
+only. YouTube's "hide watched in Subscriptions" setting (SmartTube, Settings › Subscriptions) still
+applies here, as you chose it.
 
 **Files**
 - `common/.../presenters/BrowsePresenter.java`: `initSectionMapping()` (1), `initRowAndGridMapping()` (2:

@@ -16,6 +16,7 @@ import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 import com.liskovsoft.youtubeapi.service.internal.MediaServiceData;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
@@ -28,7 +29,8 @@ import io.reactivex.Observable;
  * [DumbTube] "LIVE!" sidebar section, built from the Subscriptions feed:<br/>
  * - row 1 "Live now": subscriptions that are live right now. YouTube's live flag, plus YouTube's own
  *   "LIVE" overlay / "... watching" text as a fallback, because the flag depends on a tile style value
- *   that YouTube changes from time to time ({@link #isLiveNow})<br/>
+ *   that YouTube changes from time to time ({@link #isLiveNow}). Shown as soon as the first page is in;
+ *   live streams found on later pages are added to it afterwards.<br/>
  * - row 2 "Upcoming": scheduled streams and premieres found in the loaded part of the feed<br/>
  * - row 3 "Past live streams": finished streams, newest to oldest (feed order). Scrolling to the end of
  *   the row loads older pages of the feed.<br/>
@@ -37,6 +39,7 @@ import io.reactivex.Observable;
  * best-effort basis ({@link #STREAMED_MARKERS}).<br/>
  * SmartTube's "hide streams / upcoming in Subscriptions" filters would drop items before we see them,
  * so they are lifted while this section loads ({@link #withLiveStreamsVisible}).<br/>
+ * A page that fails after the first one ends the scan with what was found, instead of an error.<br/>
  * Optionally (default on) the normal Subscriptions page drops all streams: live and finished ones
  * and upcoming ones, since they are all here ({@link #hideStreams}).<br/><br/>
  * Upstream hooks: BrowsePresenter initSectionMapping()/initRowAndGridMapping()/continueGroup(),
@@ -45,9 +48,9 @@ import io.reactivex.Observable;
 public final class LiveSection {
     /** Sidebar/section id. Below SidebarService.RESERVED_ID (100), far from MediaGroup.TYPE_* (0-22). */
     public static final int SECTION_ID = 77;
-    private static final int FIRST_LOAD_MAX_PAGES = 6;
-    private static final int FIRST_LOAD_TARGET = 30;
-    private static final int MORE_MAX_PAGES = 12;
+    /** Pages of the feed scanned on open. All of them, so live and upcoming streams further down are found too. */
+    static final int FIRST_LOAD_MAX_PAGES = 6;
+    static final int MORE_MAX_PAGES = 12;
     private static final int MORE_TARGET = 20;
     private static final String NEXT_KEY_MARKER = "dumbtube_live_more";
     private static final String KEY_HIDE_STREAMS_IN_SUBSCRIPTIONS = "subs_hide_streams";
@@ -145,46 +148,98 @@ public final class LiveSection {
         String pastTitle = context.getString(R.string.dumbtube_live_past);
 
         return RxHelper.create(emitter -> withLiveStreamsVisible(() -> {
-            ContentService service = YouTubeServiceManager.instance().getContentService();
-            MediaGroup page = service.getSubscriptions();
-            Set<String> seen = new HashSet<>();
-            List<MediaItem> live = new ArrayList<>();
-            List<MediaItem> upcoming = new ArrayList<>();
-            List<MediaItem> past = new ArrayList<>();
-
-            collect(page, live, upcoming, past, seen);
-
-            // Live streams sit at the top of the feed: show them right away
-            boolean liveShown = !live.isEmpty();
-            if (liveShown) {
-                List<MediaGroup> rows = new ArrayList<>();
-                rows.add(new LiveGroup(liveTitle, live, null));
-                emitter.onNext(rows);
-            }
-
-            int pages = 1;
-            while (page != null && past.size() < FIRST_LOAD_TARGET && pages < FIRST_LOAD_MAX_PAGES) {
-                page = service.continueGroup(page);
-                pages++;
-                collect(page, liveShown ? null : live, upcoming, past, seen);
-            }
-
-            List<MediaGroup> rows = new ArrayList<>();
-            if (!liveShown && !live.isEmpty()) {
-                rows.add(new LiveGroup(liveTitle, live, null));
-            }
-            if (!upcoming.isEmpty()) {
-                rows.add(new LiveGroup(upcomingTitle, upcoming, null));
-            }
-            if (!past.isEmpty()) {
-                rows.add(new LiveGroup(pastTitle, past, page));
-            }
-            if (!rows.isEmpty()) {
-                emitter.onNext(rows);
-            }
+            loadRows(subscriptionsFeed(), liveTitle, upcomingTitle, pastTitle, emitter::onNext);
             emitter.onComplete();
             return null;
         }));
+    }
+
+    /**
+     * The Subscriptions feed, page by page.
+     */
+    interface Feed {
+        @Nullable
+        MediaGroup first() throws Exception;
+
+        /** Null at the end of the feed. */
+        @Nullable
+        MediaGroup next(MediaGroup page) throws Exception;
+    }
+
+    interface RowsCallback {
+        void onRows(List<MediaGroup> rows);
+    }
+
+    private static Feed subscriptionsFeed() {
+        ContentService service = YouTubeServiceManager.instance().getContentService();
+
+        return new Feed() {
+            @Override
+            public MediaGroup first() {
+                return service.getSubscriptions();
+            }
+
+            @Override
+            public MediaGroup next(MediaGroup page) {
+                return service.continueGroup(page);
+            }
+        };
+    }
+
+    /**
+     * First load of the section: "Live now" from the first page right away, then all of
+     * {@link #FIRST_LOAD_MAX_PAGES} pages are scanned and the rows sent: "Live now" again if later pages had
+     * more live streams (LiveGridRows adds them to the shown row), "Upcoming", "Past live streams".<br/>
+     * An error on the first page is passed on (shown as usual); on a later page it just ends the scan.
+     */
+    static void loadRows(Feed feed, String liveTitle, String upcomingTitle, String pastTitle, RowsCallback callback)
+            throws Exception {
+        MediaGroup page = feed.first();
+        Set<String> seen = new HashSet<>();
+        List<MediaItem> live = new ArrayList<>();
+        List<MediaItem> upcoming = new ArrayList<>();
+        List<MediaItem> past = new ArrayList<>();
+
+        collect(page, live, upcoming, past, seen);
+
+        // Live streams are what this section is for: show the first page's right away
+        int liveShown = live.size();
+        if (liveShown > 0) {
+            callback.onRows(Collections.singletonList(new LiveGroup(liveTitle, new ArrayList<>(live), null)));
+        }
+
+        MediaGroup last = page; // last page that loaded: where "Past live streams" continues from
+        for (int pages = 1; hasNextPage(last) && pages < FIRST_LOAD_MAX_PAGES; pages++) {
+            MediaGroup next;
+            try {
+                next = feed.next(last);
+            } catch (Exception e) {
+                break; // keep what was found; scrolling down the past row retries from here
+            }
+            if (next == null) {
+                break;
+            }
+            collect(next, live, upcoming, past, seen);
+            last = next;
+        }
+
+        List<MediaGroup> rows = new ArrayList<>();
+        if (live.size() > liveShown) {
+            rows.add(new LiveGroup(liveTitle, live, null));
+        }
+        if (!upcoming.isEmpty()) {
+            rows.add(new LiveGroup(upcomingTitle, upcoming, null));
+        }
+        if (!past.isEmpty()) {
+            rows.add(new LiveGroup(pastTitle, past, last));
+        }
+        if (!rows.isEmpty()) {
+            callback.onRows(rows);
+        }
+    }
+
+    private static boolean hasNextPage(@Nullable MediaGroup page) {
+        return page != null && page.getNextPageKey() != null;
     }
 
     /**
@@ -207,59 +262,104 @@ public final class LiveSection {
 
         LiveGroup group = (LiveGroup) mediaGroup;
 
-        return RxHelper.fromCallable(() -> withLiveStreamsVisible(() -> {
-            if (group.mCursor == null) {
-                return null; // end of the feed (or the live row)
+        return RxHelper.fromCallable(() -> withLiveStreamsVisible(() -> loadMorePast(subscriptionsFeed(), group)));
+    }
+
+    /**
+     * More of "Past live streams": scans on from the row's last page until {@link #MORE_TARGET} new ones are
+     * found (at most {@link #MORE_MAX_PAGES} pages). Null when there's nothing more. An error after something
+     * was found returns what was found (the next scroll retries from the last good page).
+     */
+    @Nullable
+    static LiveGroup loadMorePast(Feed feed, LiveGroup group) throws Exception {
+        MediaGroup last = group.mCursor;
+        Set<String> seen = new HashSet<>(group.mSeen);
+        List<MediaItem> past = new ArrayList<>();
+
+        for (int pages = 0; hasNextPage(last) && past.size() < MORE_TARGET && pages < MORE_MAX_PAGES; pages++) {
+            MediaGroup next;
+            try {
+                next = feed.next(last);
+            } catch (Exception e) {
+                if (past.isEmpty()) {
+                    throw e;
+                }
+                break;
             }
-
-            ContentService service = YouTubeServiceManager.instance().getContentService();
-            MediaGroup page = group.mCursor;
-            Set<String> seen = new HashSet<>(group.mSeen);
-            List<MediaItem> past = new ArrayList<>();
-
-            for (int pages = 0; page != null && past.size() < MORE_TARGET && pages < MORE_MAX_PAGES; pages++) {
-                page = service.continueGroup(page);
-                collect(page, null, null, past, seen);
+            if (next == null) {
+                break;
             }
+            collect(next, null, null, past, seen);
+            last = next;
+        }
 
-            if (past.isEmpty()) {
-                return null;
-            }
+        if (past.isEmpty()) {
+            return null;
+        }
 
-            LiveGroup more = new LiveGroup(group.mTitle, past, page);
-            more.mSeen.addAll(seen);
-            return more;
-        }));
+        LiveGroup more = new LiveGroup(group.mTitle, past, last);
+        more.mSeen.addAll(seen);
+        return more;
     }
 
     private interface Loader<T> {
         T load() throws Exception;
     }
 
+    private static final int[] STREAM_FILTERS = {MediaServiceData.CONTENT_STREAMS_SUBSCRIPTIONS, MediaServiceData.CONTENT_UPCOMING_SUBSCRIPTIONS};
+    private static final Object sFilterLock = new Object();
+    private static final List<Integer> sLiftedFilters = new ArrayList<>();
+    private static int sFilterUsers;
+
     /**
      * Runs the loader with SmartTube's "hide streams / upcoming in Subscriptions" content filters switched
-     * off, so live and upcoming items reach us, then puts the user's settings back.
+     * off, so live and upcoming items reach us, then puts the user's settings back. SmartTube reads them at
+     * the start of every page request. Counted: when two LIVE! loads overlap (first load and "load more"),
+     * the filters stay off until the last one is done.
      */
     private static <T> T withLiveStreamsVisible(Loader<T> loader) throws Exception {
-        MediaServiceData data = MediaServiceData.instance();
-        int[] filters = {MediaServiceData.CONTENT_STREAMS_SUBSCRIPTIONS, MediaServiceData.CONTENT_UPCOMING_SUBSCRIPTIONS};
-        List<Integer> lifted = new ArrayList<>();
-
-        if (data != null) {
-            for (int filter : filters) {
-                if (data.isContentHidden(filter)) {
-                    data.setContentHidden(filter, false);
-                    lifted.add(filter);
-                }
-            }
-        }
+        liftStreamFilters();
 
         try {
             return loader.load();
         } finally {
-            for (int filter : lifted) {
-                data.setContentHidden(filter, true);
+            restoreStreamFilters();
+        }
+    }
+
+    private static void liftStreamFilters() {
+        synchronized (sFilterLock) {
+            if (sFilterUsers++ > 0) {
+                return; // already off for a load that is still running
             }
+
+            MediaServiceData data = MediaServiceData.instance();
+            if (data == null) {
+                return;
+            }
+
+            for (int filter : STREAM_FILTERS) {
+                if (data.isContentHidden(filter)) {
+                    data.setContentHidden(filter, false);
+                    sLiftedFilters.add(filter);
+                }
+            }
+        }
+    }
+
+    private static void restoreStreamFilters() {
+        synchronized (sFilterLock) {
+            if (--sFilterUsers > 0) {
+                return; // another LIVE! load still needs them off
+            }
+
+            MediaServiceData data = MediaServiceData.instance();
+            if (data != null) {
+                for (int filter : sLiftedFilters) {
+                    data.setContentHidden(filter, true);
+                }
+            }
+            sLiftedFilters.clear();
         }
     }
 
@@ -446,7 +546,7 @@ public final class LiveSection {
 
         @Override
         public String getNextPageKey() {
-            return mCursor != null ? NEXT_KEY_MARKER : null;
+            return hasNextPage(mCursor) ? NEXT_KEY_MARKER : null; // end of the feed: nothing to load
         }
 
         @Override
