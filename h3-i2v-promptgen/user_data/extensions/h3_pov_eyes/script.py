@@ -216,7 +216,9 @@ def recheck(prompt, img1, mode_label, who, snap_at, idea, duration, head, hands,
     preq = _request(mode_label, who, snap_at, idea, duration, head, hands, dialogue, dialogue_language, music,
                     music_text, silent, style, notes, 1)
     fixed, fix_notes = core.autofix(prompt or "", preq.core_request())
-    return fixed, pov.report_markdown(pov.validate(fixed, preq), fix_notes, fixed, pov.checks(fixed, preq))
+    banned = _engine().banned_words()
+    found = pov.checks(fixed, preq) + ([pov.core.banned_check(fixed, banned)] if banned else [])
+    return fixed, pov.report_markdown(pov.validate(fixed, preq), fix_notes, fixed, found)
 
 
 SELFTEST = [
@@ -329,6 +331,8 @@ def ui():
             recheck_btn = gr.Button("Re-check / fix the prompt above")
             with gr.Accordion("Model thinking", open=False):
                 thinking_box = gr.Textbox(label="Thinking / discarded text", lines=8, interactive=False)
+
+    e.banned_ui()
 
     with gr.Accordion("🧪 POV self-test (uses Picture 1)", open=False):
         gr.Markdown("Runs three POV ideas through the model, exactly like *Generate*, and checks every answer: the "

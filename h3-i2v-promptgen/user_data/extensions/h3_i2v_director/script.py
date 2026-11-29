@@ -759,6 +759,53 @@ def _finish(raw_reasoning, raw_answer, req, validate=None):
     return fixed, notes, issues, reasoning
 
 
+BANNED_FILE = "h3_banned_words.txt"   # in user_data: the user's own list, the installer never touches it
+
+
+def _banned_path():
+    return Path(shared.user_data_dir) / BANNED_FILE
+
+
+def banned_words_text():
+    try:
+        return _banned_path().read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def banned_words():
+    return core.parse_banned(banned_words_text())
+
+
+def save_banned_words(text):
+    text = (text or "").strip()
+    try:
+        _banned_path().write_text(text + "\n" if text else "", encoding="utf-8")
+    except OSError as exc:
+        return f"❌ Could not save `{_banned_path()}`: {exc}"
+    n = len(core.parse_banned(text))
+    return f"✅ Saved: {n} banned word(s), used by all tabs from the next prompt." if n else "✅ Saved: no banned words."
+
+
+def banned_ui():
+    """The banned-words box, the same list in every tab."""
+    with gr.Accordion("🚫 Banned words (all tabs)", open=False):
+        box = gr.Textbox(banned_words_text(), lines=4, label="Words or phrases the prompt must never contain",
+                         placeholder="One per line or separated by commas, for example:\ncinematic\nslow motion\n"
+                                     "glow*   (* matches longer words: glow, glowing, glows)")
+        gr.Markdown("Any case, whole words. The model is told to avoid them, and if one still turns up the second "
+                    "pass rewrites the prompt without it. Dialogue you give (inside `<d>…</d>`) stays as you wrote "
+                    "it. Saved in `user_data/h3_banned_words.txt`, which the installer never changes.")
+        with gr.Row():
+            save = gr.Button("Save banned words")
+            status = gr.Markdown("")
+    save.click(save_banned_words, box, status, queue=False)
+    interface = shared.gradio.get("interface") if isinstance(getattr(shared, "gradio", None), dict) else None
+    if interface is not None:  # show what another tab saved
+        interface.load(banned_words_text, None, box, show_progress="hidden")
+    return box
+
+
 def _pipeline(req, encoded, cfg, system=None, message=None, validate=None, checks=None):
     """Write the prompt, check it, and let the model fix it once if needed.
 
@@ -769,8 +816,10 @@ def _pipeline(req, encoded, cfg, system=None, message=None, validate=None, check
     ("done", prompt, notes, issues, checks, thinking) or ("stopped", answer, reasoning).
     """
     system = system or core.load_system_prompt()
-    checks = checks or core.fidelity
-    turns = [("user", message or core.build_user_message(req), len(encoded))]
+    banned = banned_words()
+    own_checks = checks or core.fidelity
+    checks = (lambda p, r: own_checks(p, r) + [core.banned_check(p, banned)]) if banned else own_checks
+    turns = [("user", core.add_banned_requirement(message or core.build_user_message(req), banned), len(encoded))]
     best, best_score = None, None
     for attempt in (1, 2):
         label = "Writing the H3 prompt" if attempt == 1 else "Fixing the prompt (second pass)"
@@ -913,7 +962,8 @@ def recheck(prompt, mode_label, img1, img2, idea, duration, aspect, shots, camer
     req = _request(mode_label, idea, duration, aspect, shots, camera, amplitude, speed, dialogue, dialogue_language,
                    music, music_text, silent, style, notes, 0)
     fixed, fix_notes = core.autofix(prompt or "", req)
-    return fixed, core.report_markdown(core.validate(fixed, req), fix_notes, fixed, core.fidelity(fixed, req))
+    found = core.fidelity(fixed, req) + ([core.banned_check(fixed, banned_words())] if banned_words() else [])
+    return fixed, core.report_markdown(core.validate(fixed, req), fix_notes, fixed, found)
 
 
 def run_selftest(img1, backend_label, api_url, api_key, api_model, thinking, temperature, top_p, min_p, max_tokens,
@@ -1062,6 +1112,8 @@ def ui():
             recheck_btn = gr.Button("Re-check / fix the prompt above")
             with gr.Accordion("Model thinking", open=False):
                 thinking_box = gr.Textbox(label="Thinking / discarded text", lines=8, interactive=False)
+
+    banned_ui()
 
     with gr.Accordion("🧪 Self-test: check the loaded model against the H3 rules", open=False):
         gr.Markdown(

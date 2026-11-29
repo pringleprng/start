@@ -102,7 +102,8 @@ def _run(req, encoded, cfg):
     or ("stopped", answer, reasoning)."""
     e = _engine()
     system = fc.load_system_prompt()
-    turns = [("user", fc.build_user_message(req), len(encoded))]
+    banned = e.banned_words()
+    turns = [("user", core.add_banned_requirement(fc.build_user_message(req), banned), len(encoded))]
     best, best_score = None, None
     for attempt in (1, 2):
         label = "Writing the Fooocus prompts" if attempt == 1 else "Fixing the prompts (second pass)"
@@ -117,6 +118,8 @@ def _run(req, encoded, cfg):
         thoughts = "\n\n".join(x for x in (reasoning.strip(), more) if x)
         fixed, notes = fc.autofix(fc.parse_answer(text), req)
         issues, found = fc.validate(fixed, req), fc.checks(fixed, req)
+        if banned:
+            found.append(core.banned_check(fc.as_text(fixed), banned, dialogue=False))
         score = sum(i.level == "error" for i in issues) + sum(c.repair and not c.ok for c in found)
         if best is None or score < best_score:
             best, best_score = (fixed, notes, issues, found, thoughts), score
@@ -246,7 +249,9 @@ def recheck(prompt, additional, negative, method_label, outpaint, area, idea, st
     req = _request(method_label, outpaint, area, idea, style, neg_choice, notes, 1, False)
     fields, fix_notes = fc.autofix({"prompt": prompt, "additional": additional, "negative": negative}, req)
     return (fields["prompt"], fields["additional"], fields["negative"], fc.settings_markdown(req),
-            fc.report_markdown(fc.validate(fields, req), fix_notes, fc.checks(fields, req)))
+            fc.report_markdown(fc.validate(fields, req), fix_notes, fc.checks(fields, req)
+                               + ([core.banned_check(fc.as_text(fields), banned, dialogue=False)]
+                                  if (banned := _engine().banned_words()) else [])))
 
 
 SELFTEST = [
@@ -352,6 +357,8 @@ def ui():
             recheck_btn = gr.Button("Re-check / fix the boxes above")
             with gr.Accordion("Model thinking", open=False):
                 thinking_box = gr.Textbox(label="Thinking", lines=6, interactive=False)
+
+    e.banned_ui()
 
     with gr.Accordion("🧪 Self-test (uses the picture)", open=False):
         gr.Markdown("Runs one idea per Fooocus method through the model, exactly like *Generate*, and checks the "
