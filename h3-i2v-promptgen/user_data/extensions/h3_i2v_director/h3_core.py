@@ -628,6 +628,9 @@ def rewriter_message(req: Request, extra: str = "") -> str:
     if people:
         names = dict.fromkeys(" ".join([*p.adjectives, p.cls]) for p in people)
         bits.append("Call the people only " + ", ".join(f'"the {n}"' for n in names) + ", and add no ages.")
+    keys = idea_keywords(req.idea)
+    if keys:   # it otherwise renames things ("ball" became "sphere")
+        bits.append("Keep the idea's own words for its people, things and actions: " + ", ".join(keys[:12]) + ".")
     lines = [ln.strip() for ln in (req.dialogue or "").splitlines() if ln.strip()]
     if lines:
         bits.append("Dialogue, word for word: " + " / ".join(lines))

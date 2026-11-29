@@ -93,7 +93,10 @@ class Rewriter(unittest.TestCase):
         self.assertIn("Picture 2 — exact final frame at the end of the target video:\n" + core.MEDIA_MARKER, fl)
         self.assertIn("original_prompt: Move naturally from the first picture to the last.", fl)
         t2 = core.rewriter_message(core.Request(mode="T2VA", idea="a corgi runs", duration=10))
-        self.assertEqual(t2, "task: t2av\nresolution: adaptive\nduration: 10s\noriginal_prompt: a corgi runs.")
+        self.assertEqual(t2, "task: t2av\nresolution: adaptive\nduration: 10s\noriginal_prompt: a corgi runs. "
+                             "Keep the idea's own words for its people, things and actions: corgi, runs.")
+        ball = core.rewriter_message(core.Request(mode="I2VA", idea="the red ball rolls and stops")).splitlines()[-1]
+        self.assertIn("own words for its people, things and actions: red, ball, rolls, stops.", ball)   # not "sphere"
         self.assertIn("task: l2av", core.rewriter_message(core.Request(mode="L2VA", idea="x")))
 
     def test_chat_layout(self):
