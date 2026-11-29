@@ -30,7 +30,8 @@ import java.util.List;
  * - pictures (pinned channels and playlists) are round, cropped to fill the circle, like YouTube's channel
  *   icons; SmartTube shows them square. Drawn icons (Home, Subscriptions...) stay as they are. Android 5+.<br/>
  * - the focused item zooms from the icon's center, so the icon grows in place; leanback zooms it from the
- *   item's left edge, which pushes the icon to the right<br/>
+ *   item's left edge, which pushes the icon to the right. The headers list may draw into its start padding,
+ *   so the left part of a zoomed round picture isn't cut off<br/>
  * Applies to newly created screens, so a restart is asked for after changing it.<br/><br/>
  * Upstream hooks: IconHeaderItemPresenter.onBindViewHolder() -> {@link #styleHeader};
  * MotherActivity.onCreate() -> {@link #applyTheme}.
@@ -44,6 +45,7 @@ public final class SidebarStyle {
     private static final int PANEL_PADDING_START_DP = 56;
     private static final float FOCUS_SCALE = 1.2f;
     private static final int PANEL_EXTRA_DP = 20;
+    private static int sHeadersListId;
 
     private SidebarStyle() {
     }
@@ -163,14 +165,45 @@ public final class SidebarStyle {
             return;
         }
 
-        View.OnLayoutChangeListener pivot = (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
-                centerPivotOn(v, icon);
+        View.OnLayoutChangeListener pivot = (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            centerPivotOn(v, icon);
+            letZoomUseListPadding(v);
+        };
         item.setTag(R.id.dumbtube_sidebar_zoom, pivot);
         item.addOnLayoutChangeListener(pivot); // added after leanback's (view holder creation), so it runs last
 
         if (item.getWidth() > 0) {
             centerPivotOn(item, icon); // already laid out (rebind)
+            letZoomUseListPadding(item);
         }
+    }
+
+    /**
+     * Zooming from the icon's center makes the focused icon reach a few dp left of its item, into the headers
+     * list's start padding (browsePaddingStart, 56 dp). RecyclerView doesn't draw into its padding by default, so
+     * a slice was cut off the left of round channel pictures (drawn icons have empty margins, so it didn't show).
+     * Items never scroll sideways, so nothing else ever draws there.
+     */
+    private static void letZoomUseListPadding(View item) {
+        ViewParent parent = item.getParent();
+
+        if (!(parent instanceof ViewGroup) || ((View) parent).getId() != getHeadersListId(item.getContext())) {
+            return; // not attached to the list yet: the next layout does it
+        }
+
+        ViewGroup list = (ViewGroup) parent;
+
+        if (list.getTag(R.id.dumbtube_sidebar_list) == null) {
+            list.setTag(R.id.dumbtube_sidebar_list, Boolean.TRUE);
+            list.setClipToPadding(false); // once per list: RecyclerView requests a layout on every call
+        }
+    }
+
+    private static int getHeadersListId(Context context) {
+        if (sHeadersListId == 0) {
+            sHeadersListId = context.getResources().getIdentifier("browse_headers", "id", context.getPackageName());
+        }
+        return sHeadersListId;
     }
 
     /**
@@ -179,8 +212,7 @@ public final class SidebarStyle {
      */
     @Nullable
     private static View findZoomedItem(View icon) {
-        Context context = icon.getContext();
-        int listId = context.getResources().getIdentifier("browse_headers", "id", context.getPackageName());
+        int listId = getHeadersListId(icon.getContext());
 
         if (listId == 0) {
             return null;
