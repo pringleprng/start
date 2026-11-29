@@ -60,7 +60,7 @@ params = {
     "min_p": 0.05,
     "max_tokens": 2048,
     "auto_repair": True,
-    "save_prompts": True,
+    "save_prompts": False,              # no prompt logs (they only pile up); not read from settings.json
     "max_image_side": 1024,
     "llama_server_path": "",            # optional newer llama-server for TextGen's llama.cpp loader
     "model_file": "",                   # Inkling GGUF in user_data/models (empty = auto-detect)
@@ -72,7 +72,7 @@ params = {
     "preset": "",                       # a choice from h3_system.MODEL_PRESETS ("" = the picked files)
 }
 SAVED_KEYS = ("backend", "api_url", "api_key", "api_model", "thinking", "temperature", "top_p", "min_p",
-              "max_tokens", "auto_repair", "save_prompts", "max_image_side", "llama_server_path", "model_file",
+              "max_tokens", "auto_repair", "max_image_side", "llama_server_path", "model_file",
               "mmproj_file", "gpu_profile", "vram_budget_gb", "ctx_size", "autoload", "preset")
 PROFILE_BY_LABEL = {v: k for k, v in sysinfo.PROFILES.items()}
 
@@ -1327,7 +1327,7 @@ def ui():
             max_tokens = gr.Slider(256, 8192, value=params["max_tokens"], step=64, label="max tokens")
         with gr.Row():
             auto_repair = gr.Checkbox(params["auto_repair"], label="Auto-repair: ask the model again if the format is broken")
-            save_prompts = gr.Checkbox(params["save_prompts"], label="Save every prompt to user_data/logs/h3_prompts")
+            save_prompts = gr.Checkbox(False, visible=False)   # prompt logs are off
         llama_server_path = gr.Textbox(
             params["llama_server_path"],
             label="Newer llama-server for TextGen (file or folder; empty = auto-detect user_data/llama-cpp/)")
