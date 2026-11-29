@@ -35,6 +35,8 @@ import java.util.WeakHashMap;
  * streams arrive (continuation), the last line is filled up and new lines are added below it.<br/>
  * Loading more: SmartTube's rows only continue at the end of a row, so selecting a card on the last line
  * of a category asks the presenter for more (once per category size).<br/>
+ * Categories are matched by title: LIVE! sends "Live now" a second time when later feed pages had more
+ * live streams; those are added to the category already on screen. A replaced category keeps its place.<br/>
  * The lines are not registered in MultipleRowsFragment's group adapter map on purpose: SmartTube's own
  * "scroll end" logic would otherwise fire on every short line.<br/><br/>
  * Upstream hooks: MultipleRowsFragment.update() and its ItemViewSelectedListener (1 line each).
@@ -58,7 +60,7 @@ public final class LiveGridRows {
     }
 
     private static final class State {
-        final Map<Integer, Category> categories = new LinkedHashMap<>();
+        final Map<String, Category> categories = new LinkedHashMap<>();
     }
 
     /**
@@ -95,21 +97,31 @@ public final class LiveGridRows {
             }
         }
 
-        Category category = state.categories.get(group.getId());
+        String key = categoryKey(group);
+        Category category = state.categories.get(key);
+        boolean shown = category != null && !category.lines.isEmpty() && rowsAdapter.indexOf(category.lines.get(0)) != -1;
+        int firstLineAt = -1; // where a new category's first line goes (-1: at the end)
 
-        // Rows adapter was cleared (refresh) or the category is replaced: start this category over
-        if (category != null && (category.lines.isEmpty() || rowsAdapter.indexOf(category.lines.get(0)) == -1
-                || action == VideoGroup.ACTION_REPLACE || category.group != group)) {
+        if (shown && category.group != group && action != VideoGroup.ACTION_REPLACE) {
+            // The same category again with more items (later feed pages): add the new ones to the shown one
+            for (Video video : videos) {
+                category.group.add(video); // skips the ones already there
+            }
+            group = category.group;
+            videos = group.getVideos();
+        } else if (category != null && (!shown || action == VideoGroup.ACTION_REPLACE || category.group != group)) {
+            // Rows adapter was cleared (refresh) or the category is replaced: start it over, in the same place
+            firstLineAt = shown ? rowsAdapter.indexOf(category.lines.get(0)) : -1;
             for (ListRow line : category.lines) {
                 rowsAdapter.remove(line);
             }
-            state.categories.remove(group.getId());
+            state.categories.remove(key);
             category = null;
         }
 
         if (category == null) {
             category = new Category(group);
-            state.categories.put(group.getId(), category);
+            state.categories.put(key, category);
         }
 
         int columns = Math.max(1, GridFragmentHelper.getMaxColsNum(context, R.dimen.card_width,
@@ -140,8 +152,8 @@ public final class LiveGridRows {
                     : new ListRow(adapter);
             hideEmptyHeaders(rowsAdapter, line);
 
-            int insertAt = category.lines.isEmpty() ? -1 : rowsAdapter.indexOf(category.lines.get(category.lines.size() - 1)) + 1;
-            if (insertAt <= 0 || insertAt > rowsAdapter.size()) {
+            int insertAt = category.lines.isEmpty() ? firstLineAt : rowsAdapter.indexOf(category.lines.get(category.lines.size() - 1)) + 1;
+            if (insertAt < 0 || insertAt > rowsAdapter.size() || (insertAt == 0 && !category.lines.isEmpty())) {
                 rowsAdapter.add(line);
             } else {
                 rowsAdapter.add(insertAt, line);
@@ -154,6 +166,14 @@ public final class LiveGridRows {
         category.placed = size;
 
         return true;
+    }
+
+    /**
+     * "Live now", "Upcoming", "Past live streams": one category each. Groups without a title by their id.
+     */
+    private static String categoryKey(VideoGroup group) {
+        String title = group.getTitle();
+        return title != null && !title.isEmpty() ? title : "id:" + group.getId();
     }
 
     /**
