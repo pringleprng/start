@@ -328,6 +328,55 @@ class FinishesTheRest(unittest.TestCase):
         self.assertNotIn("llama_server_path", inst.write_settings(ud2, None, "", "", None, None))
 
 
+class KeepsEditedRules(unittest.TestCase):
+    """The rules files are the user's to edit: an update keeps an edited one and puts its version next to it."""
+
+    def install(self, ud):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            inst.install_h3_files(ud, "x/y", "main")
+        return out.getvalue()
+
+    def test_edit_kept_new_version_beside_it(self):
+        import json
+        ud = Path(tempfile.mkdtemp())
+        self.install(ud)
+        rules = ud / "extensions" / "h3_i2v_director" / "system_prompt.md"
+        shipped = rules.read_bytes()
+        manifest = ud / "extensions" / inst.MANIFEST
+        self.assertEqual(set(json.loads(manifest.read_text())), set(inst.RULE_FILES))
+        self.assertEqual(len(inst.RULE_FILES), 3)
+
+        rules.write_text("my own rules\n")
+        out = self.install(ud)  # same version again: the edit stays, nothing beside it
+        self.assertEqual(rules.read_text(), "my own rules\n")
+        self.assertFalse(rules.with_name("system_prompt.md.new").exists())
+        self.assertIn("kept your edited system_prompt.md", out)
+
+        data = json.loads(manifest.read_text())  # as if an older version had been installed
+        data["user_data/extensions/h3_i2v_director/system_prompt.md"] = "0" * 64
+        manifest.write_text(json.dumps(data))
+        self.install(ud)
+        self.assertEqual(rules.read_text(), "my own rules\n")
+        self.assertEqual(rules.with_name("system_prompt.md.new").read_bytes(), shipped)
+
+        rules.write_bytes(shipped)  # back to the shipped text: updated normally again
+        self.install(ud)
+        self.assertFalse(rules.with_name("system_prompt.md.new").exists())
+
+    def test_install_from_before_tracking_keeps_a_copy(self):
+        ud = Path(tempfile.mkdtemp())
+        rules = ud / "extensions" / "h3_pov_eyes" / "pov_system_prompt.md"
+        rules.parent.mkdir(parents=True)
+        rules.write_text("old or edited rules\n")
+        out = self.install(ud)
+        self.assertEqual(rules.with_name("pov_system_prompt.md.bak").read_text(), "old or edited rules\n")
+        self.assertNotEqual(rules.read_text(), "old or edited rules\n")
+        self.assertIn("saved as pov_system_prompt.md.bak", out)
+
+    def test_banned_words_file_is_never_shipped(self):
+        self.assertFalse(any("banned" in f for f in inst.H3_FILES))
+
+
 class CmdFlags(unittest.TestCase):
     def _run(self, text):
         d = Path(tempfile.mkdtemp())

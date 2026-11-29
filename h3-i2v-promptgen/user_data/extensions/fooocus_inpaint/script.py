@@ -102,7 +102,7 @@ def _run(req, encoded, cfg):
     or ("stopped", answer, reasoning)."""
     e = _engine()
     system = fc.load_system_prompt()
-    banned = e.banned_words()
+    banned = e.banned_words(HERE)
     turns = [("user", core.add_banned_requirement(fc.build_user_message(req), banned), len(encoded))]
     best, best_score = None, None
     for attempt in (1, 2):
@@ -251,7 +251,7 @@ def recheck(prompt, additional, negative, method_label, outpaint, area, idea, st
     return (fields["prompt"], fields["additional"], fields["negative"], fc.settings_markdown(req),
             fc.report_markdown(fc.validate(fields, req), fix_notes, fc.checks(fields, req)
                                + ([core.banned_check(fc.as_text(fields), banned, dialogue=False)]
-                                  if (banned := _engine().banned_words()) else [])))
+                                  if (banned := _engine().banned_words(HERE)) else [])))
 
 
 SELFTEST = [
@@ -358,7 +358,7 @@ def ui():
             with gr.Accordion("Model thinking", open=False):
                 thinking_box = gr.Textbox(label="Thinking", lines=6, interactive=False)
 
-    e.banned_ui()
+    e.banned_ui(HERE, "fooocus_system_prompt.md")
 
     with gr.Accordion("🧪 Self-test (uses the picture)", open=False):
         gr.Markdown("Runs one idea per Fooocus method through the model, exactly like *Generate*, and checks the "

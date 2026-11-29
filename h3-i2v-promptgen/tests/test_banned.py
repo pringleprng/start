@@ -69,5 +69,43 @@ class TellAndCheck(unittest.TestCase):
         self.assertTrue(core.banned_check("A calm sea.", ["cinematic"]).ok)
 
 
+class PerTabFile(unittest.TestCase):
+    """Each tab's banned words live next to its rules; the first read copies the old shared list in."""
+
+    def test_file_next_to_rules_seeded_from_old_list(self):
+        import importlib.util
+        import logging
+        import tempfile
+        import types
+        ud, tab = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        (ud / "h3_banned_words.txt").write_text("cinematic\nglow*\n")
+        shared = types.SimpleNamespace(user_data_dir=str(ud), model=None, settings={}, args=types.SimpleNamespace())
+        mods = types.ModuleType("modules")
+        mods.shared = shared
+        lc = types.ModuleType("modules.logging_colors")
+        lc.logger = logging.getLogger("t")
+        saved = {n: sys.modules.get(n) for n in ("modules", "modules.shared", "modules.logging_colors", "gradio",
+                                                 "requests")}
+        sys.modules.update({"modules": mods, "modules.shared": shared, "modules.logging_colors": lc,
+                            "gradio": types.ModuleType("gradio"), "requests": types.ModuleType("requests")})
+        try:
+            spec = importlib.util.spec_from_file_location("h3_script_t", EXT / "h3_i2v_director" / "script.py")
+            s = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(s)
+            self.assertEqual(s.banned_words(tab), ["cinematic", "glow*"])
+            text = (tab / "banned_words.txt").read_text()
+            self.assertTrue(text.startswith("# Banned words for this tab"))
+            s.save_banned_words("fog", tab)
+            self.assertEqual(s.banned_words(tab), ["fog"])
+            other = Path(tempfile.mkdtemp())
+            self.assertEqual(s.banned_words(other), ["cinematic", "glow*"])  # every tab starts from the old list
+        finally:
+            for n, m in saved.items():
+                if m is None:
+                    sys.modules.pop(n, None)
+                else:
+                    sys.modules[n] = m
+
+
 if __name__ == "__main__":
     unittest.main()

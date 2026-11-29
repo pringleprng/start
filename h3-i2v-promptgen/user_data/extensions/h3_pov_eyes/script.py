@@ -108,7 +108,8 @@ def _run(preq, encoded, cfg):
     return e._pipeline(preq.core_request(), encoded, cfg, system=pov.load_system_prompt(),
                        message=pov.build_user_message(preq),
                        validate=lambda prompt, _req: pov.validate(prompt, preq),
-                       checks=lambda prompt, _req: pov.checks(prompt, preq))
+                       checks=lambda prompt, _req: pov.checks(prompt, preq),
+                       banned=e.banned_words(HERE))
 
 
 def _save(prompt, preq):
@@ -216,7 +217,7 @@ def recheck(prompt, img1, mode_label, who, snap_at, idea, duration, head, hands,
     preq = _request(mode_label, who, snap_at, idea, duration, head, hands, dialogue, dialogue_language, music,
                     music_text, silent, style, notes, 1)
     fixed, fix_notes = core.autofix(prompt or "", preq.core_request())
-    banned = _engine().banned_words()
+    banned = _engine().banned_words(HERE)
     found = pov.checks(fixed, preq) + ([pov.core.banned_check(fixed, banned)] if banned else [])
     return fixed, pov.report_markdown(pov.validate(fixed, preq), fix_notes, fixed, found)
 
@@ -332,7 +333,7 @@ def ui():
             with gr.Accordion("Model thinking", open=False):
                 thinking_box = gr.Textbox(label="Thinking / discarded text", lines=8, interactive=False)
 
-    e.banned_ui()
+    e.banned_ui(HERE, "pov_system_prompt.md")
 
     with gr.Accordion("🧪 POV self-test (uses Picture 1)", open=False):
         gr.Markdown("Runs three POV ideas through the model, exactly like *Generate*, and checks every answer: the "

@@ -759,54 +759,66 @@ def _finish(raw_reasoning, raw_answer, req, validate=None):
     return fixed, notes, issues, reasoning
 
 
-BANNED_FILE = "h3_banned_words.txt"   # in user_data: the user's own list, the installer never touches it
+# Each tab's banned words sit next to its rules file, in <tab folder>/banned_words.txt: the user's own file,
+# which the installer never writes. Edited there or in the tab's box; read again for every prompt.
+BANNED_FILE = "banned_words.txt"
+OLD_SHARED_BANNED = "h3_banned_words.txt"   # one list for all tabs in user_data (before this file existed)
+BANNED_HEADER = ("# Banned words for this tab: the prompt must never contain them.\n"
+                 "# One per line (or separated by commas). Any case, whole words; * at the end matches longer\n"
+                 "# words (glow* = glow, glowing). Lines starting with # are notes. Used from the next prompt.\n")
 
 
-def _banned_path():
-    return Path(shared.user_data_dir) / BANNED_FILE
-
-
-def banned_words_text():
+def banned_words_text(folder=HERE):
+    path = Path(folder) / BANNED_FILE
+    if not path.exists():
+        try:
+            old = Path(shared.user_data_dir) / OLD_SHARED_BANNED
+            path.write_text(BANNED_HEADER + (old.read_text(encoding="utf-8") if old.exists() else ""), encoding="utf-8")
+        except OSError:
+            return ""
     try:
-        return _banned_path().read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8")
     except OSError:
         return ""
 
 
-def banned_words():
-    return core.parse_banned(banned_words_text())
+def banned_words(folder=HERE):
+    return core.parse_banned(banned_words_text(folder))
 
 
-def save_banned_words(text):
+def save_banned_words(text, folder=HERE):
+    path = Path(folder) / BANNED_FILE
     text = (text or "").strip()
     try:
-        _banned_path().write_text(text + "\n" if text else "", encoding="utf-8")
+        path.write_text(text + "\n" if text else "", encoding="utf-8")
     except OSError as exc:
-        return f"❌ Could not save `{_banned_path()}`: {exc}"
+        return f"❌ Could not save `{path}`: {exc}"
     n = len(core.parse_banned(text))
-    return f"✅ Saved: {n} banned word(s), used by all tabs from the next prompt." if n else "✅ Saved: no banned words."
+    return f"✅ Saved: {n} banned word(s) for this tab, used from the next prompt." if n else "✅ Saved: no banned words."
 
 
-def banned_ui():
-    """The banned-words box, the same list in every tab."""
-    with gr.Accordion("🚫 Banned words (all tabs)", open=False):
-        box = gr.Textbox(banned_words_text(), lines=4, label="Words or phrases the prompt must never contain",
-                         placeholder="One per line or separated by commas, for example:\ncinematic\nslow motion\n"
-                                     "glow*   (* matches longer words: glow, glowing, glows)")
-        gr.Markdown("Any case, whole words. The model is told to avoid them, and if one still turns up the second "
-                    "pass rewrites the prompt without it. Dialogue you give (inside `<d>…</d>`) stays as you wrote "
-                    "it. Saved in `user_data/h3_banned_words.txt`, which the installer never changes.")
+def banned_ui(folder=HERE, rules_file="system_prompt.md"):
+    """The box for this tab's banned_words.txt."""
+    folder = Path(folder)
+    with gr.Accordion("🚫 Banned words (this tab)", open=False):
+        box = gr.Textbox(banned_words_text(folder), lines=6, label="Words or phrases the prompt must never contain")
+        gr.Markdown("The model is told to avoid them, and if one still turns up the second pass rewrites the prompt "
+                    "without it. Dialogue you give (inside `<d>…</d>`) stays as you wrote it.\n\n"
+                    f"This box is the file `user_data/extensions/{folder.name}/{BANNED_FILE}`, next to this tab's "
+                    f"rules (`{rules_file}`). You can edit both files directly; changes apply to the next prompt. "
+                    f"The installer never changes `{BANNED_FILE}`, and keeps an edited `{rules_file}` (it puts its "
+                    f"new version next to it as `{rules_file}.new`).")
         with gr.Row():
             save = gr.Button("Save banned words")
             status = gr.Markdown("")
-    save.click(save_banned_words, box, status, queue=False)
+    save.click(lambda text: save_banned_words(text, folder), box, status, queue=False)
     interface = shared.gradio.get("interface") if isinstance(getattr(shared, "gradio", None), dict) else None
-    if interface is not None:  # show what another tab saved
-        interface.load(banned_words_text, None, box, show_progress="hidden")
+    if interface is not None:  # show edits made in the file
+        interface.load(lambda: banned_words_text(folder), None, box, show_progress="hidden")
     return box
 
 
-def _pipeline(req, encoded, cfg, system=None, message=None, validate=None, checks=None):
+def _pipeline(req, encoded, cfg, system=None, message=None, validate=None, checks=None, banned=None):
     """Write the prompt, check it, and let the model fix it once if needed.
 
     Other tabs (the POV tab) pass their own rules (system), request text (message) and
@@ -816,7 +828,7 @@ def _pipeline(req, encoded, cfg, system=None, message=None, validate=None, check
     ("done", prompt, notes, issues, checks, thinking) or ("stopped", answer, reasoning).
     """
     system = system or core.load_system_prompt()
-    banned = banned_words()
+    banned = banned_words() if banned is None else banned
     own_checks = checks or core.fidelity
     checks = (lambda p, r: own_checks(p, r) + [core.banned_check(p, banned)]) if banned else own_checks
     turns = [("user", core.add_banned_requirement(message or core.build_user_message(req), banned), len(encoded))]

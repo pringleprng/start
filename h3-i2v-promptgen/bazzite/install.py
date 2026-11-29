@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import base64
 import errno
+import hashlib
 import http.client
 import io
 import json
@@ -85,6 +86,8 @@ H3_FILES = [
     "user_data/instruction-templates/Inkling 2 - H3 Director.yaml",
     "user_data/presets/H3 Director.yaml",
 ]
+RULE_FILES = tuple(f for f in H3_FILES if f.endswith("system_prompt.md"))   # the user may edit these
+MANIFEST = ".h3-installed.json"   # in user_data/extensions: hashes of the rules files as last installed
 EXTENSION = "h3_i2v_director"
 EXTENSIONS = (EXTENSION, "h3_pov_eyes", "fooocus_inpaint")   # the director first: the other tabs use its model loader
 USER_AGENT = "h3-i2v-director-installer"
@@ -710,17 +713,46 @@ def install_h3_files(user_data: Path, source_repo: str, branch: str) -> None:
     local_root = Path(__file__).resolve().parent.parent if "__file__" in globals() else None
     embedded = _embedded_files() if EMBEDDED_FILES else {}
     source = "built into the setup script" if embedded else ""
+    manifest_path = user_data / "extensions" / MANIFEST
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        manifest = {}
     for rel in H3_FILES:
         dest = user_data / rel.removeprefix("user_data/")
         dest.parent.mkdir(parents=True, exist_ok=True)
         if rel in embedded:
-            dest.write_bytes(embedded[rel])
+            new = embedded[rel]
         elif local_root and (local_root / rel).exists():
-            shutil.copyfile(local_root / rel, dest)
+            new = (local_root / rel).read_bytes()
         else:
             url = f"{GITHUB_RAW}/{source_repo}/{branch}/h3-i2v-promptgen/" + urllib.request.quote(rel)
-            download(url, dest)
+            tmp = download(url, dest.with_name(dest.name + ".download"))
+            new = tmp.read_bytes()
+            tmp.unlink()
             source = f"from {source_repo}@{branch}"
+        if rel in RULE_FILES and dest.exists() and dest.read_bytes() != new:
+            have = dest.read_bytes()
+            if manifest.get(rel) and hashlib.sha256(have).hexdigest() != manifest[rel]:
+                # the user edited the rules: keep them, and put a changed version next to them
+                if hashlib.sha256(new).hexdigest() != manifest[rel]:
+                    dest.with_name(dest.name + ".new").write_bytes(new)
+                    say(f"  ✓ kept your edited {dest.name}; the updated rules are next to it as {dest.name}.new")
+                else:
+                    say(f"  ✓ kept your edited {dest.name}")
+                continue
+            if not manifest.get(rel):
+                # installed before edits were tracked: it may hold edits, so keep a copy
+                dest.with_name(dest.name + ".bak").write_bytes(have)
+                say(f"  … {dest.name} is updated; the previous one is saved as {dest.name}.bak")
+        dest.write_bytes(new)
+        if rel in RULE_FILES:
+            manifest[rel] = hashlib.sha256(new).hexdigest()
+            dest.with_name(dest.name + ".new").unlink(missing_ok=True)
+    try:
+        manifest_path.write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+    except OSError as exc:
+        warn(f"could not write {manifest_path}: {exc}")
     say(f"  ✓ installed into {user_data}" + (f" ({source})" if source else ""))
 
 
