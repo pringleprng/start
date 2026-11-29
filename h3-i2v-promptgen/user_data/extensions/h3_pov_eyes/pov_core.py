@@ -121,6 +121,24 @@ class PovRequest:
         return f"a first-person POV from the {self.who}'s eyes"
 
 
+def rewriter_brief(r: PovRequest) -> str:
+    """The POV wishes in plain words, added to the request of the MiniMax H3 Rewriter (it has its own trained
+    instructions, so it gets these instead of this tab's rules)."""
+    r.clamp()
+    who = r.who
+    if r.mode == "snap":
+        out = (f"Point of view: <Picture 1> shows the {who} from the outside and lasts {r.snap_at:g} "
+               f"second{'s' if r.snap_at != 1 else ''} as [Shot 1]; then [Shot 2] starts with \"At {r.snap_time}, the "
+               f"camera cuts to {r.pov_words}\" and stays in the {who}'s POV until the end, with no cut back.")
+    else:
+        out = (f"Point of view: <Picture 1> is already what the {who} sees: one continuous shot, no cuts, that starts "
+               f"with \"{r.pov_words} shows the view in <Picture 1>\".")
+    out += (f" The camera is the {who}'s eyes, at the {who}'s eye height; never show the {who}'s face from the "
+            f"outside after the POV starts; people who look at the {who} look into the lens. {HEAD[r.head][1]} "
+            f"{HANDS[r.hands][1].replace('the girl', 'the ' + who)}")
+    return out
+
+
 def build_user_message(r: PovRequest) -> str:
     r.clamp()
     who, d = r.who, r.duration

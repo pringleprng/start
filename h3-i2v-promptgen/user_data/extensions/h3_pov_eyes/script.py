@@ -109,7 +109,7 @@ def _run(preq, encoded, cfg):
                        message=pov.build_user_message(preq),
                        validate=lambda prompt, _req: pov.validate(prompt, preq),
                        checks=lambda prompt, _req: pov.checks(prompt, preq),
-                       banned=e.banned_words(HERE))
+                       banned=e.banned_words(HERE), brief=pov.rewriter_brief(preq))
 
 
 def _save(prompt, preq):
@@ -145,7 +145,7 @@ def generate(img1, mode_label, who, snap_at, idea, duration, head, hands, dialog
                  and not getattr(shared, "is_multimodal", False))
     if blind and not (notes or "").strip():
         yield gr.update(), "", "", ("❌ Inkling is loaded without its vision file, so it can't see the picture. Press "
-                                    "*Load Inkling* above to load it again with its vision file, or describe the "
+                                    "*Load model* above to load it again with its vision file, or describe the "
                                     "picture in *Picture notes*.")
         return
     preq = _request(mode_label, who, snap_at, idea, duration, head, hands, dialogue, dialogue_language, music,
@@ -283,7 +283,7 @@ def ui():
     )
     status_model = gr.Markdown(e.model_status())
     with gr.Row():
-        load_btn = gr.Button("Load Inkling", size="sm")
+        load_btn = gr.Button("Load model", size="sm")
         load_status = gr.Markdown("")
 
     with gr.Row():
@@ -354,7 +354,7 @@ def ui():
     stop_btn.click(e.stop, None, None, queue=False)
     recheck_btn.click(recheck, [prompt, img1] + request_inputs, [prompt, report])
     selftest_btn.click(run_selftest, img1, [selftest_summary, selftest_details])
-    load_btn.click(lambda: "⏳ Loading… (a 10 GB model takes a little while)", None, load_status, queue=False).then(
+    load_btn.click(lambda: "⏳ Loading the model… (a few seconds to a minute)", None, load_status, queue=False).then(
         lambda: e.load_inkling(), None, load_status).then(e.model_status, None, status_model, queue=False)
     interface = shared.gradio.get("interface") if isinstance(getattr(shared, "gradio", None), dict) else None
     if interface is not None:

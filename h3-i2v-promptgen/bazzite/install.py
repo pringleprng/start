@@ -64,6 +64,21 @@ MIN_DRIVER_CUDA13 = 580
 KNOWN_GOOD_LLAMA = ("b12675", {"12": "12.8", "13": "13.5"})
 GITHUB_DOWNLOADS = os.environ.get("H3_GITHUB_DOWNLOADS", "https://github.com")
 DEFAULT_REPO = "Abiray/Inkling-2-Mini-Uncensored-GGUF"
+# The tab's model list (h3_system.MODEL_PRESETS has the same files; a test keeps the two equal):
+# key: (repo, model file, vision file, LoRA repo, LoRA file)
+_HUIHUI = "mradermacher/Huihui-Qwen3-VL-8B-Instruct-abliterated-GGUF"
+MODEL_PRESETS = {
+    "qwen35-rana": ("abliterant/Qwen3.5-9B-RANA-abliterated-GGUF", "Qwen3.5-9B-RANA-abliterated-Q5_K_M.gguf",
+                    "mmproj-Qwen3.5-9B-RANA-abliterated-BF16.gguf", "", ""),
+    "qwen35-heretic": ("mradermacher/Qwen3.5-9B-heretic-v2-GGUF", "Qwen3.5-9B-heretic-v2.Q5_K_M.gguf",
+                       "Qwen3.5-9B-heretic-v2.mmproj-f16.gguf", "", ""),
+    "qwen3vl-abliterated": (_HUIHUI, "Huihui-Qwen3-VL-8B-Instruct-abliterated.Q5_K_M.gguf",
+                            "Huihui-Qwen3-VL-8B-Instruct-abliterated.mmproj-f16.gguf", "", ""),
+    "h3-rewriter-8b": (_HUIHUI, "Huihui-Qwen3-VL-8B-Instruct-abliterated.Q5_K_M.gguf",
+                       "Huihui-Qwen3-VL-8B-Instruct-abliterated.mmproj-f16.gguf",
+                       "pytraveler/MiniMax-H3-Prompt-Rewriter-LoRA-8B-GGUF",
+                       "MiniMax-H3-Prompt-Rewriter-LoRA-8B-Q8_0.gguf"),
+}
 # other uncensored GGUF uploads, searched in this order when --quant auto needs a size the first lacks
 FALLBACK_REPOS = ["AtomicChat/Inkling-2-Mini-Uncensored-GGUF", "KookiesXy/Inkling-2-Mini-Uncensored-GGUF",
                   "ghost-actual/Inkling-2-Mini-Uncensored-GGUF"]
@@ -77,6 +92,7 @@ H3_FILES = [
     "user_data/extensions/h3_i2v_director/h3_system.py",
     "user_data/extensions/h3_i2v_director/h3_selftest.py",
     "user_data/extensions/h3_i2v_director/system_prompt.md",
+    "user_data/extensions/h3_i2v_director/rewriter_system_prompt.txt",
     "user_data/extensions/h3_pov_eyes/script.py",
     "user_data/extensions/h3_pov_eyes/pov_core.py",
     "user_data/extensions/h3_pov_eyes/pov_system_prompt.md",
@@ -689,6 +705,27 @@ def install_model(user_data: Path, repo: str, quant: str, ram_gb: float, search_
     return Path(parts[0]).name, Path(mmproj).name if mmproj else ""
 
 
+def install_presets(user_data: Path, keys: list[str]) -> None:
+    """Download the models from the tab's list: each model with its own vision file (and the H3 Rewriter LoRA)."""
+    listings: dict[str, tuple[list[str], dict]] = {}
+    wanted: dict[Path, tuple[str, str]] = {}   # destination: (repo, file); models that share files download once
+    for key in keys:
+        repo, model, mmproj, lora_repo, lora = MODEL_PRESETS[key]
+        wanted[user_data / "models" / model] = (repo, model)
+        wanted[user_data / "mmproj" / mmproj] = (repo, mmproj)
+        if lora:
+            wanted[user_data / "loras" / lora] = (lora_repo, lora)
+    step("Models for the tabs: " + ", ".join(keys))
+    for dest, (repo, name) in wanted.items():
+        if repo not in listings:
+            listings[repo] = _repo_files(repo)
+        files, sizes = listings[repo]
+        if name not in files:
+            raise InstallError(f"{name} is not in {repo} any more ({_quant_names(files)} are); "
+                               "run the setup script from the latest version")
+        download(f"{HF}/{repo}/resolve/main/{name}?download=true", dest, sizes.get(name))
+
+
 # --------------------------------------------------------------------------------------
 # H3 files, settings, launchers
 # --------------------------------------------------------------------------------------
@@ -791,7 +828,7 @@ def update_cmd_flags(user_data: Path) -> None:
 
 
 def write_settings(user_data: Path, server: Path | None, model: str, mmproj: str, profile: str | None,
-                   budget: float | None) -> dict:
+                   budget: float | None, preset: str | None = None) -> dict:
     """Point the tab at the new llama-server and model. Choices made in the tab (profile, budget,
     auto-load) are kept on a re-run unless --profile / --vram-budget are given."""
     path = user_data / "extensions" / EXTENSION / "settings.json"
@@ -809,10 +846,18 @@ def write_settings(user_data: Path, server: Path | None, model: str, mmproj: str
         settings["model_file"] = model
     if mmproj:
         settings["mmproj_file"] = mmproj
+    if preset is not None:   # a choice from the tab's model list ("inkling" = the files above)
+        settings["preset"] = preset
+        if preset in MODEL_PRESETS:
+            settings["model_file"], settings["mmproj_file"] = MODEL_PRESETS[preset][1:3]
     path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
-    how = f"VRAM budget {settings['vram_budget_gb']:g} GB" if settings["gpu_profile"] == "fit" else "whole GPU"
-    load = f"auto-load {model or settings.get('model_file') or '(model chosen in the tab)'}" if settings["autoload"] \
-        else "auto-load off (as set in the tab)"
+    if settings.get("preset") in MODEL_PRESETS:
+        how = "all on the GPU (fixed size)"
+        name = settings["preset"]
+    else:
+        how = f"VRAM budget {settings['vram_budget_gb']:g} GB" if settings["gpu_profile"] == "fit" else "whole GPU"
+        name = model or settings.get("model_file") or "(model chosen in the tab)"
+    load = f"auto-load {name}" if settings["autoload"] else "auto-load off (as set in the tab)"
     say(f"  ✓ {path}: {load}, {how}")
     return settings
 
@@ -871,6 +916,11 @@ def main(argv=None) -> int:
     ap.add_argument("--textgen-tag", default="latest")
     ap.add_argument("--llama-tag", default="latest")
     ap.add_argument("--skip-model", action="store_true", help="don't download the model")
+    ap.add_argument("--models", default="", metavar="LIST",
+                    help="download models for the tabs' model list: 'all' or a comma list of "
+                         + ", ".join(MODEL_PRESETS) + " (each with its vision file; skips the Inkling download)")
+    ap.add_argument("--use", choices=(*MODEL_PRESETS, "inkling"), default=None,
+                    help="the model TextGen loads at start (from the list above, or inkling)")
     ap.add_argument("--no-desktop", action="store_true", help="no app-menu entry")
     ap.add_argument("--source-repo", default=H3_SOURCE_REPO, help="GitHub repo with the H3 files (when run standalone)")
     ap.add_argument("--branch", default=H3_SOURCE_BRANCH)
@@ -881,6 +931,14 @@ def main(argv=None) -> int:
         return 1
     base = Path(args.dir).expanduser().resolve()
     downloads = base / "downloads"
+    preset_keys = list(MODEL_PRESETS) if args.models.strip().lower() == "all" else \
+        [k.strip() for k in args.models.split(",") if k.strip()]
+    unknown = [k for k in preset_keys if k not in MODEL_PRESETS]
+    if unknown:
+        say(f"Unknown model(s) for --models: {', '.join(unknown)}. Use 'all' or: {', '.join(MODEL_PRESETS)}")
+        return 2
+    if args.use in MODEL_PRESETS and args.use not in preset_keys:
+        preset_keys.append(args.use)
     try:
         gpu = check_gpu()
         step("Checking disk and memory")
@@ -898,7 +956,13 @@ def main(argv=None) -> int:
             warn(f"llama.cpp: {exc}")
             problems.append(f"llama.cpp (needed to load Inkling): {exc}")
         model = mmproj = ""
-        if not args.skip_model:
+        if preset_keys and not args.skip_model:
+            try:
+                install_presets(user_data, preset_keys)
+            except InstallError as exc:
+                warn(f"models: {exc}")
+                problems.append(f"model download: {exc}")
+        if not args.skip_model and (not preset_keys or args.repo != DEFAULT_REPO):
             try:
                 model, mmproj = install_model(user_data, args.repo, args.quant, ram_gb, args.repo == DEFAULT_REPO)
             except InstallError as exc:
@@ -906,7 +970,7 @@ def main(argv=None) -> int:
                 problems.append(f"Inkling 2 Mini download: {exc}")
         install_h3_files(user_data, args.source_repo, args.branch)
         update_cmd_flags(user_data)
-        settings = write_settings(user_data, server, model, mmproj, args.profile, args.vram_budget)
+        settings = write_settings(user_data, server, model, mmproj, args.profile, args.vram_budget, args.use)
         script = write_launchers(base, not args.no_desktop)
     except InstallError as exc:
         say(f"\n✗ {exc}")
@@ -931,11 +995,16 @@ def main(argv=None) -> int:
         return 1
     step("Done")
     say(f"Start 'TextGen H3 Director' from the app menu, or run {script}")
-    how = f"within {settings['vram_budget_gb']:g} GB of VRAM" if settings["gpu_profile"] == "fit" else "on the whole GPU"
-    if settings["autoload"]:
-        say(f"Inkling loads by itself ({how}); open the 'H3 I2V Director' tab.")
+    if settings.get("preset") in MODEL_PRESETS:
+        name, how = settings["preset"], "all on the GPU"
     else:
-        say(f"Open the 'H3 I2V Director' tab and press Load Inkling ({how}).")
+        name = "Inkling"
+        how = (f"within {settings['vram_budget_gb']:g} GB of VRAM" if settings["gpu_profile"] == "fit"
+               else "on the whole GPU")
+    if settings["autoload"]:
+        say(f"{name} loads by itself ({how}); open the 'H3 I2V Director' tab.")
+    else:
+        say(f"Open the 'H3 I2V Director' tab and press Load model ({name}, {how}).")
     say(f"Downloaded archives are in {downloads}; delete them to free space.")
     return 0
 

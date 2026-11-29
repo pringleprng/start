@@ -69,10 +69,11 @@ params = {
     "vram_budget_gb": 6.5,              # VRAM Inkling may use in the "fit" profile (model + vision + context)
     "ctx_size": 12288,                  # rules + picture + answer + a repair pass need about 9k tokens
     "autoload": False,                  # load Inkling when TextGen starts
+    "preset": "",                       # a choice from h3_system.MODEL_PRESETS ("" = the picked files)
 }
 SAVED_KEYS = ("backend", "api_url", "api_key", "api_model", "thinking", "temperature", "top_p", "min_p",
               "max_tokens", "auto_repair", "save_prompts", "max_image_side", "llama_server_path", "model_file",
-              "mmproj_file", "gpu_profile", "vram_budget_gb", "ctx_size", "autoload")
+              "mmproj_file", "gpu_profile", "vram_budget_gb", "ctx_size", "autoload", "preset")
 PROFILE_BY_LABEL = {v: k for k, v in sysinfo.PROFILES.items()}
 
 BACKENDS = {"TextGen (loaded model)": "textgen", "OpenAI-compatible server (URL)": "openai"}
@@ -84,7 +85,7 @@ _override = {"path": None}
 _extra_server_flags = []                # added to the next llama-server start (low-VRAM retry)
 _server_lines = __import__("collections").deque(maxlen=400)   # llama-server's recent stderr lines
 _autoload_pending = threading.Event()   # set from start-up until the auto-load has run
-_loaded = {"profile": ""}   # how the current model was loaded by this tab
+_loaded = {"profile": "", "style": "rules"}   # how the current model was loaded by this tab
 
 
 class H3Error(Exception):
@@ -133,7 +134,7 @@ def _translate_flags(cmd):
     cmd = [c for c in cmd if c not in ("--no-mmap", "--mlock")]
     if no_mmap or mlock:
         cmd += ["--load-mode", "mlock" if (mlock and no_mmap) else ("mmap+mlock" if mlock else "none")]
-    return cmd + [f for f in _extra_server_flags if f not in cmd]
+    return cmd + list(_extra_server_flags)
 
 
 class _TeeStderr:
@@ -317,65 +318,95 @@ def _mmproj_mb(name):
     return 0
 
 
-def load_inkling(model_file="", mmproj_file="", profile_key=None, budget_gb=None):
-    """Load the model with a GPU profile. Returns a status line (Markdown)."""
+def _available_loras():
+    folder = Path(shared.user_data_dir) / "loras"
+    return sorted(f.name for f in folder.glob("*.gguf")) if folder.is_dir() else []
+
+
+def _model_choice(model_file="", mmproj_file="", preset=None):
+    """(files dict, preset key, preset) for a load: a ready choice from the model list, or the picked files."""
+    key = params.get("preset", "") if preset is None and not model_file else (preset or "")
+    p = sysinfo.MODEL_PRESETS.get(key)
+    if p:
+        models, mmprojs = _available_files()
+        return sysinfo.preset_files(key, models, mmprojs, _available_loras()), key, p
+    model, mmproj = _chosen_files(model_file, mmproj_file)
+    return ({"model": model, "mmproj": mmproj, "lora": ""} if model else None), "", None
+
+
+def load_inkling(model_file="", mmproj_file="", profile_key=None, budget_gb=None, preset=None):
+    """Load a model: a choice from the model list (its own vision file, LoRA and GPU setting), or the picked
+    files with a GPU profile. Returns a status line (Markdown). (Named for Inkling, the first model it loaded.)"""
     from modules.models import unload_model
 
-    model, mmproj = _chosen_files(model_file, mmproj_file)
-    if not model:
-        return ("❌ No Inkling 2 GGUF found in `user_data/models/`. Download the model (and its mmproj) first, "
+    files, key, p = _model_choice(model_file, mmproj_file, preset)
+    if not files:
+        if p:
+            return (f"❌ {p['label']} is not downloaded yet. Run the setup script with `--models {key}` "
+                    "(or `--models all`), then press *Refresh lists*.")
+        return ("❌ No model found in `user_data/models/`. Download one first (setup script `--models all`), "
                 "or pick the file in the list.")
+    model, mmproj, lora = files["model"], files["mmproj"], files["lora"]
+    all_gpu = bool(p and p.get("gpu") == "all")
+    ctx = (p or {}).get("ctx") or params["ctx_size"]
     profile = sysinfo.resolve_profile(profile_key or params["gpu_profile"])
     budget = float(budget_gb if budget_gb is not None else params["vram_budget_gb"])
     if not _load_lock.acquire(blocking=False):
-        return "⏳ Inkling is already being loaded; wait a moment (the status line above updates by itself)."
+        return "⏳ A model is already being loaded; wait a moment (the status line above updates by itself)."
     vision_note = low_note = ""
     try:
         unload_model()  # measure free VRAM without the previous copy of the model
-        error = _attempt(model, mmproj, profile, budget)
+        load = dict(model=model, profile=profile, budget=budget, lora=lora, all_gpu=all_gpu, ctx=ctx)
+        error = _attempt(mmproj=mmproj, **load)
         step = None
         if _is_oom(error):
-            # Inkling's looped layers need big GPU buffers to read a prompt, and llama.cpp sizes itself to the
-            # VRAM that is free at that moment (Fooocus changes it): try again with small buffers
-            for step in LOW_VRAM_STEPS:
+            # llama.cpp needs big GPU buffers to read a prompt (Inkling's looped layers most of all), and the
+            # VRAM that is free changes with Fooocus: try again with small buffers (then, for a model that
+            # should sit wholly on the GPU, let llama.cpp keep part of it in RAM within the VRAM budget)
+            for step in (ALL_GPU_STEPS if all_gpu else LOW_VRAM_STEPS):
                 logger.warning(f"H3 I2V Director: out of GPU memory ({error}); trying again with smaller GPU buffers")
                 unload_model()
-                error = _attempt(model, mmproj, profile, budget, step)
+                error = _attempt(mmproj=mmproj, step=step, **load)
                 if not _is_oom(error):
                     break
         if error and mmproj:
             # a vision file that does not fit this model or this llama.cpp, or no room for it: keep the text side
             logger.warning(f"H3 I2V Director: loading with {mmproj} failed ({error}); trying without vision")
             unload_model()
-            if not _attempt(model, "", profile, budget, step):
+            if not _attempt(mmproj="", step=step, **load):
                 vision_note = (f" ⚠️ Not enough free GPU memory for the vision file ({error}), so pictures cannot be "
-                               "read: press *Load Inkling* again while Fooocus is idle or closed."
+                               "read: press *Load model* again while Fooocus is idle or closed."
                                if _is_oom(error) else
                                f" ⚠️ The vision file `{mmproj}` did not load ({error}), so pictures cannot be read: "
-                               "pick another mmproj file in the list (it must come from the same Inkling 2 Mini "
-                               "upload) and press *Load Inkling*.")
+                               "pick the vision file made for this model and press *Load model*.")
                 mmproj = ""
                 error = None
         if error:
             hint = ""
             if _is_oom(error):
-                hint = (" The GPU is out of memory: close Fooocus or wait until it is idle, then press *Load Inkling*"
-                        " (or lower the VRAM budget).")
-            elif "inkling" in error.lower() or "architecture" in error.lower() or not _override["path"]:
-                hint = (f" TextGen's built-in llama.cpp is too old for Inkling 2: put a llama.cpp release "
+                hint = (" The GPU is out of memory: close Fooocus or wait until it is idle, then press *Load model*"
+                        " (or pick a smaller model).")
+            elif "architecture" in error.lower() or not _override["path"]:
+                hint = (f" TextGen's built-in llama.cpp is too old for this model: put a llama.cpp release "
                         f"(b{MIN_LLAMA_BUILD} or newer) in `user_data/llama-cpp/` and restart TextGen, "
                         "or run the setup script again.")
             return f"❌ Loading failed: {error}.{hint}"
         if step:
-            low_note = (" · low-VRAM mode (the GPU was short of memory, probably Fooocus): reading prompts is slower;"
-                        " press *Load Inkling* while Fooocus is idle for full speed")
+            low_note = (" · low-VRAM mode (the GPU was short of memory, probably Fooocus): slower;"
+                        " press *Load model* while Fooocus is idle for full speed")
     finally:
         _load_lock.release()
-    where = (f"VRAM budget {budget:g} GB, the rest in system RAM" if profile == "fit"
-             else "as much as fits on the GPU")
-    _loaded.update(profile=where, model=model)
-    return (f"✅ Loaded `{model}` with {'`' + mmproj + '`' if mmproj else 'no mmproj (no vision)'} · {where}"
-            + low_note + "." + vision_note)
+    if all_gpu and not (step and step.get("fit")):
+        where = "all on the GPU (fixed size)"
+    elif profile == "fit" or all_gpu:
+        where = f"VRAM budget {budget:g} GB, the rest in system RAM"
+    else:
+        where = "as much as fits on the GPU"
+    style = (p or {}).get("style", "rules")
+    _loaded.update(profile=where, model=model, style=style, label=(p or {}).get("label", ""), lora=lora)
+    name = f"{p['label']}** (`{model}`)" if p else f"`{model}`**"
+    return (f"✅ Loaded **{name} with {'`' + mmproj + '`' if mmproj else 'no vision file (no pictures)'}"
+            + (f" and the LoRA `{lora}`" if lora else "") + f" · {where}" + low_note + "." + vision_note)
 
 
 # retries after running out of GPU memory: smaller prompt-reading buffers, and no copies of the weights kept
@@ -384,21 +415,39 @@ LOW_VRAM_STEPS = (
     {"ubatch_size": 512, "cpu_moe": False, "flags": ["--no-op-offload"]},
     {"ubatch_size": 256, "cpu_moe": True, "flags": ["--no-op-offload"]},
 )
+# the same for a model that normally sits wholly on the GPU: smaller buffers, then part of it in RAM
+ALL_GPU_STEPS = (
+    {"ubatch_size": 256, "cpu_moe": False, "flags": []},
+    {"ubatch_size": 256, "cpu_moe": False, "flags": ["--no-op-offload"], "fit": True},
+)
 
 
-def _attempt(model, mmproj, profile, budget, step=None):
+def _attempt(model, mmproj, profile, budget, step=None, lora="", all_gpu=False, ctx=None):
     """One load. None on success, else a short error text."""
-    margin = sysinfo.fit_margin_mb(profile, budget, _mmproj_mb(mmproj) if mmproj else 0, sysinfo.gpu_info())
-    args = sysinfo.load_args(mmproj, params["ctx_size"], margin)
+    all_gpu = all_gpu and not (step and step.get("fit"))
+    margin = sysinfo.fit_margin_mb("fit" if (step and step.get("fit")) else profile, budget,
+                                   _mmproj_mb(mmproj) if mmproj else 0, sysinfo.gpu_info())
+    args = sysinfo.load_args(mmproj, ctx or params["ctx_size"], margin)
+    if all_gpu:
+        args["gpu_layers"] = 999   # TextGen: --gpu-layers 999 --fit off: every layer on the GPU, a fixed size
     if step:
         args.update(ubatch_size=step["ubatch_size"], cpu_moe=step["cpu_moe"])
-    logger.info(f"H3 I2V Director: loading {model} (mmproj {mmproj or 'none'}, profile {profile}, "
-                f"leaving {margin} MiB of VRAM free{', low-VRAM settings' if step else ''})")
-    _extra_server_flags[:] = step["flags"] if step else []
+    where = "all on the GPU" if all_gpu else f"profile {profile}, leaving {margin} MiB of VRAM free"
+    logger.info(f"H3 I2V Director: loading {model} (mmproj {mmproj or 'none'}{', LoRA ' + lora if lora else ''}, "
+                f"{where}{', low-VRAM settings' if step else ''})")
+    lora_flags = ["--lora", str(Path(shared.user_data_dir) / "loras" / lora)] if lora else []
+    _extra_server_flags[:] = lora_flags + (step["flags"] if step else [])
     try:
         return _try_load(model, args)
     finally:
         _extra_server_flags.clear()
+
+
+def _style():
+    """How the loaded model is prompted: "rewriter" (the H3 Rewriter's own format) or "rules" (the tab's rules)."""
+    if shared.model is not None and shared.model_name == _loaded.get("model"):
+        return _loaded.get("style", "rules")
+    return "rules"
 
 
 def _try_load(model, args):
@@ -519,13 +568,20 @@ def model_status():
         return f"Backend: server at `{_api_base(params['api_url'])}`  \n{gpu}"
     name = shared.model_name if shared.model_name not in (None, "None") and shared.model is not None else None
     if not name and (_load_lock.locked() or _autoload_pending.is_set()):
-        return f"Backend: TextGen · ⏳ **loading Inkling…** (this line updates by itself)  \n{gpu}"
+        return f"Backend: TextGen · ⏳ **loading the model…** (this line updates by itself)  \n{gpu}"
     if not name:
-        return f"Backend: TextGen · **no model loaded** (use *Load Inkling* below)  \n{gpu}"
+        return f"Backend: TextGen · **no model loaded** (use *Load model* below)  \n{gpu}"
     vision = "vision on" if getattr(shared, "is_multimodal", False) else "**no vision** (load it with its mmproj file)"
-    fmt = "Inkling native format" if core.is_inkling(name, shared.settings.get("instruction_template_str", "")) else "model's chat template"
-    moe = f" · {_loaded['profile']}" if _loaded["profile"] and name == _loaded.get("model") else ""
-    return f"Backend: TextGen · `{name}` · {vision} · {fmt}{moe}  \n{gpu}"
+    if _style() == "rewriter":
+        fmt = "H3 Rewriter format (its trained instructions)"
+    elif core.is_inkling(name, shared.settings.get("instruction_template_str", "")):
+        fmt = "Inkling native format"
+    else:
+        fmt = "model's chat template"
+    mine = name == _loaded.get("model")
+    moe = f" · {_loaded['profile']}" if _loaded["profile"] and mine else ""
+    shown = f"**{_loaded['label']}** (`{name}`)" if mine and _loaded.get("label") else f"`{name}`"
+    return f"Backend: TextGen · {shown} · {vision} · {fmt}{moe}  \n{gpu}"
 
 
 def _context_size():
@@ -540,7 +596,7 @@ def _fit_max_tokens(used, wanted):
     room = ctx - used - 32
     if room < 400:
         raise H3Error(f"The request needs about {used} tokens, but the model was loaded with a context of {ctx}. "
-                      "Load it with *Load Inkling* in *Model and GPU* (12k context), or shorten the idea.")
+                      "Load it with *Load model* in *Model and GPU* (12k context), or shorten the idea.")
     return min(int(wanted), room)
 
 
@@ -603,13 +659,18 @@ def _llama_server_stream(prompt, uris, image_tokens, cfg):
 
 def _textgen_stream(system, turns, uris, cfg, image_tokens=0):
     if (shared.model is None or shared.model_name in (None, "None")) and (_load_lock.locked() or _autoload_pending.is_set()):
-        raise H3Error("Inkling is still loading. Wait until the status line at the top shows it, then press Generate again.")
+        raise H3Error("The model is still loading. Wait until the status line at the top shows it, then press Generate again.")
     if shared.model is None or shared.model_name in (None, "None"):
-        raise H3Error("No model is loaded. Press *Load Inkling* (in the H3 I2V Director tab it is under *Model and GPU*).")
+        raise H3Error("No model is loaded. Press *Load model* (in the H3 I2V Director tab it is under *Model and GPU*).")
     if uris and not getattr(shared, "is_multimodal", False):
-        raise H3Error("The loaded model can't see pictures: no mmproj (vision file) is loaded. Press *Load Inkling* to "
+        raise H3Error("The loaded model can't see pictures: no mmproj (vision file) is loaded. Press *Load model* to "
                       "load it again with its vision file (the file is chosen under *Model and GPU* in the H3 I2V "
                       "Director tab).")
+
+    if _style() == "rewriter" and getattr(shared.model, "port", None):
+        # the H3 Rewriter LoRA: its trained Qwen chat layout, with each picture right after its caption
+        yield from _llama_server_stream(core.chatml_prompt(system, turns), uris, image_tokens, cfg)
+        return
 
     if core.is_inkling(shared.model_name, shared.settings.get("instruction_template_str", "")):
         if getattr(shared.model, "port", None):
@@ -818,7 +879,7 @@ def banned_ui(folder=HERE, rules_file="system_prompt.md"):
     return box
 
 
-def _pipeline(req, encoded, cfg, system=None, message=None, validate=None, checks=None, banned=None):
+def _pipeline(req, encoded, cfg, system=None, message=None, validate=None, checks=None, banned=None, brief=""):
     """Write the prompt, check it, and let the model fix it once if needed.
 
     Other tabs (the POV tab) pass their own rules (system), request text (message) and
@@ -827,6 +888,11 @@ def _pipeline(req, encoded, cfg, system=None, message=None, validate=None, check
     Yields ("progress", label, answer, reasoning) while the model writes, then
     ("done", prompt, notes, issues, checks, thinking) or ("stopped", answer, reasoning).
     """
+    if cfg.get("backend") != "openai" and _style() == "rewriter":
+        # the H3 Rewriter: its own trained instructions and request layout (another tab's wishes, like the POV
+        # camera, go into the request in plain words, as brief); it was trained for greedy decoding
+        system, message = core.load_rewriter_system_prompt(), core.rewriter_message(req, brief)
+        cfg = dict(cfg, temperature=0.0)
     system = system or core.load_system_prompt()
     banned = banned_words() if banned is None else banned
     own_checks = checks or core.fidelity
@@ -898,7 +964,7 @@ def generate(mode_label, img1, img2, idea, duration, aspect, shots, camera, ampl
         return
     if blind and not (notes or "").strip():
         yield gr.update(), "", "", ("❌ Inkling is loaded without its vision file, so it can't see the picture. Open "
-                                    "*Model and GPU* above, pick the mmproj file and press *Load Inkling*, or describe "
+                                    "*Model and GPU* above, pick the mmproj file and press *Load model*, or describe "
                                     "the picture in *Picture notes*.")
         return
     try:
@@ -994,25 +1060,87 @@ def run_selftest(img1, backend_label, api_url, api_key, api_model, thinking, tem
             results.append(selftest.Result(case, skipped="add a picture as Picture 1 to run this one"))
             continue
         yield selftest.summary_markdown(results) + f"\n\n⏳ Running **{case.name}**…", selftest.details_text(results)
-        req = selftest.make_request(case, n_images=len(encoded) if case.needs_picture else 0)
-        try:
-            outcome = None
-            for event in _pipeline(req, encoded if case.needs_picture else [], cfg):
-                if event[0] == "done":
-                    outcome = event
-            if outcome is None:
-                results.append(selftest.Result(case, error="stopped"))
-                continue
-            _, prompt, _notes, issues, checks, _thoughts = outcome
-            results.append(selftest.Result(case, prompt, issues, checks))
-        except H3Error as exc:
-            results.append(selftest.Result(case, error=str(exc)))
-            if "No model is loaded" in str(exc) or "Could not reach" in str(exc):
-                break
-        except Exception as exc:
-            logger.exception("H3 I2V Director: self-test case failed")
-            results.append(selftest.Result(case, error=f"{type(exc).__name__}: {exc}"))
+        results.append(_selftest_case(case, encoded, cfg))
+        if any(w in results[-1].error for w in ("No model is loaded", "Could not reach")):
+            break
     yield selftest.summary_markdown(results), selftest.details_text(results)
+
+
+def _selftest_case(case, encoded, cfg):
+    """One self-test case through the model, exactly like Generate. Returns a selftest.Result."""
+    req = selftest.make_request(case, n_images=len(encoded) if case.needs_picture else 0)
+    try:
+        outcome = None
+        for event in _pipeline(req, encoded if case.needs_picture else [], cfg):
+            if event[0] == "done":
+                outcome = event
+        if outcome is None:
+            return selftest.Result(case, error="stopped")
+        _, prompt, _notes, issues, checks, _thoughts = outcome
+        return selftest.Result(case, prompt, issues, checks)
+    except H3Error as exc:
+        return selftest.Result(case, error=str(exc))
+    except Exception as exc:
+        logger.exception("H3 I2V Director: self-test case failed")
+        return selftest.Result(case, error=f"{type(exc).__name__}: {exc}")
+
+
+def compare_models(img1, backend_label, api_url, api_key, api_model, thinking, temperature, top_p, min_p, max_tokens,
+                   auto_repair, save_prompts):
+    """Load each downloaded small model in turn, run the self-test with it, and compare: passed cases,
+    seconds per prompt and the GPU memory it takes. Yields (table, details)."""
+    _stop.clear()
+    cfg = dict(_cfg(backend_label, api_url, api_key, api_model, thinking, temperature, top_p, min_p, max_tokens,
+                    auto_repair, save_prompts), save_prompts=False, backend="textgen")
+    encoded = [_image_data_uri(img1, params["max_image_side"])] if img1 is not None else []
+    models, mmprojs = _available_files()
+    keys = [k for k, p in sysinfo.MODEL_PRESETS.items()
+            if p.get("gpu") == "all" and sysinfo.preset_files(k, models, mmprojs, _available_loras())]
+    if not keys:
+        yield ("No model from the list is downloaded yet: run the setup script with `--models all`, then press "
+               "*Refresh lists*."), ""
+        return
+    before = params.get("preset", "")
+    rows, details = [], []
+
+    def table(note=""):
+        head = ["| Model | Self-test passed | Seconds per prompt | GPU memory | Notes |", "|---|---|---|---|---|"]
+        body = [f"| {r[0]} | {r[1]} | {r[2]} | {r[3]} | {r[4]} |" for r in rows]
+        tip = "" if encoded else "\n\nAdd a picture as Picture 1 to include the picture tests."
+        return "\n".join(head + body) + tip + (f"\n\n{note}" if note else "")
+
+    for key in keys:
+        label = sysinfo.MODEL_PRESETS[key]["label"]
+        if _stop.is_set():
+            break
+        yield table(f"⏳ Loading **{label}**…"), "\n".join(details)
+        status = load_inkling(preset=key)
+        if status.startswith("❌"):
+            rows.append((label, "—", "—", "—", status.replace("|", "/")[:200]))
+            continue
+        results, seconds = [], []
+        for case in selftest.CASES:
+            if _stop.is_set():
+                break
+            if case.needs_picture and not encoded:
+                results.append(selftest.Result(case, skipped="no picture"))
+                continue
+            yield table(f"⏳ **{label}**: {case.name}…"), "\n".join(details)
+            t0 = time.time()
+            results.append(_selftest_case(case, encoded, cfg))
+            seconds.append(time.time() - t0)
+        run = [r for r in results if not r.skipped]
+        vram = _model_vram_mb()
+        notes = "low-VRAM mode" if "low-VRAM" in status else ""
+        rows.append((label, f"{sum(r.passed for r in run)}/{len(run)}",
+                     f"{sum(seconds) / len(seconds):.1f}" if seconds else "—",
+                     f"{vram / 1024:.1f} GB" if vram else "?", notes))
+        details.append(f"########## {label} ##########\n" + selftest.details_text(results))
+    if before in sysinfo.MODEL_PRESETS and before != (keys[-1] if keys else ""):
+        yield table(f"⏳ Loading your model again ({sysinfo.MODEL_PRESETS[before]['label']})…"), "\n".join(details)
+        load_inkling(preset=before)
+    yield table("Done. Pick the model under *Model and GPU*, press *Load model*, then *Save settings*."), \
+        "\n".join(details)
 
 
 def stop():
@@ -1022,7 +1150,7 @@ def stop():
 
 def save_settings(backend_label, api_url, api_key, api_model, thinking, temperature, top_p, min_p, max_tokens,
                   auto_repair, save_prompts, llama_server_path, model_file, mmproj_file, profile_label, budget,
-                  autoload):
+                  autoload, preset_label=""):
     _cfg(backend_label, api_url, api_key, api_model, thinking, temperature, top_p, min_p, max_tokens, auto_repair,
          save_prompts)
     params["llama_server_path"] = (llama_server_path or "").strip()
@@ -1031,6 +1159,7 @@ def save_settings(backend_label, api_url, api_key, api_model, thinking, temperat
     params["gpu_profile"] = PROFILE_BY_LABEL.get(profile_label, sysinfo.DEFAULT_PROFILE)
     params["vram_budget_gb"] = float(budget)
     params["autoload"] = bool(autoload)
+    params["preset"] = sysinfo.preset_by_label(preset_label)
     SETTINGS_FILE.write_text(json.dumps({k: params[k] for k in SAVED_KEYS}, indent=2), encoding="utf-8")
     msg = f"Saved to `{SETTINGS_FILE}`."
     path = _find_llama_server()
@@ -1046,6 +1175,35 @@ def save_settings(backend_label, api_url, api_key, api_model, thinking, temperat
 # UI
 # --------------------------------------------------------------------------------------
 
+def _preset_label(key, choices):
+    p = sysinfo.MODEL_PRESETS.get(key)
+    return next((c for c in choices if p and c.startswith(p["label"])), sysinfo.OTHER_PRESET)
+
+
+def _preset_info(key):
+    p = sysinfo.MODEL_PRESETS.get(key)
+    if not p:
+        return "Any model file with the vision file made for it; the GPU profile below applies."
+    models, mmprojs = _available_files()
+    files = sysinfo.preset_files(key, models, mmprojs, _available_loras())
+    if not files:
+        return f"{p['note']} **Not downloaded yet:** run the setup script with `--models {key}` (or `--models all`)."
+    used = f"`{files['model']}` + `{files['mmproj']}`" + (f" + LoRA `{files['lora']}`" if files["lora"] else "")
+    return f"{p['note']} Files: {used}."
+
+
+def _preset_ui_values():
+    """(choices, chosen label, model file, vision file) for the Model and GPU section."""
+    models, mmprojs = _available_files()
+    choices = sysinfo.preset_choices(models, mmprojs, _available_loras())
+    key = params.get("preset", "")
+    model, mmproj = _chosen_files()
+    files = sysinfo.preset_files(key, models, mmprojs, _available_loras()) if key in sysinfo.MODEL_PRESETS else None
+    if files:
+        model, mmproj = files["model"], files["mmproj"]
+    return choices, _preset_label(key, choices), model, mmproj
+
+
 def ui():
     gr.Markdown(
         "### H3 I2V Director\n"
@@ -1055,19 +1213,23 @@ def ui():
     status_model = gr.Markdown(model_status())
 
     models, mmprojs = _available_files()
-    chosen_model, chosen_mmproj = _chosen_files()
+    preset_list, preset_value, chosen_model, chosen_mmproj = _preset_ui_values()
     with gr.Accordion("Model and GPU", open=shared.model is None and not params.get("autoload")):
+        preset = gr.Dropdown(preset_list, value=preset_value, label="Model",
+                             info="Each model comes with its own vision file and settings.")
+        preset_info = gr.Markdown(_preset_info(sysinfo.preset_by_label(preset_value)))
         with gr.Row():
-            model_file = gr.Dropdown(models, value=chosen_model or None, label="Inkling 2 GGUF (user_data/models)")
-            mmproj_file = gr.Dropdown(mmprojs, value=chosen_mmproj or None, label="Vision file / mmproj (user_data/mmproj)")
+            model_file = gr.Dropdown(models, value=chosen_model or None, label="Model file (user_data/models)")
+            mmproj_file = gr.Dropdown(mmprojs, value=chosen_mmproj or None,
+                                      label="Vision file (user_data/mmproj), matched to the model file")
         gpu_profile = gr.Radio(list(sysinfo.PROFILES.values()),
                                value=sysinfo.PROFILES[sysinfo.resolve_profile(params["gpu_profile"])],
                                label="GPU profile")
         vram_budget = gr.Slider(2, 15, value=params["vram_budget_gb"], step=0.5,
-                                label="VRAM budget for Inkling in GB (Fit profile; model + vision + context)",
-                                info="16 GB card with Fooocus open: about 6.5. Watch 'Inkling uses' in the status line.")
+                                label="VRAM budget in GB (Inkling and other files: Fit profile; model + vision + context)",
+                                info="16 GB card with Fooocus open: about 6.5. Watch 'the model uses' in the status line.")
         with gr.Row():
-            load_btn = gr.Button("Load Inkling", variant="primary")
+            load_btn = gr.Button("Load model", variant="primary")
             unload_btn = gr.Button("Unload (free the GPU)")
             refresh_files_btn = gr.Button("Refresh lists")
         autoload = gr.Checkbox(params["autoload"], label="Load automatically when TextGen starts (saved with 'Save settings')")
@@ -1138,6 +1300,16 @@ def ui():
         selftest_summary = gr.Markdown("")
         selftest_details = gr.Textbox(label="Prompts and findings", lines=14, interactive=False, show_copy_button=True)
 
+    with gr.Accordion("⚖️ Compare the downloaded models", open=False):
+        gr.Markdown("Loads each downloaded model from the list in turn (all on the GPU), runs the self-test with it "
+                    "and shows how many tests passed, how long a prompt takes and how much GPU memory it uses. "
+                    "Add a picture as Picture 1 first, and keep Fooocus open so the numbers are real. "
+                    "Takes a few minutes; your model is loaded again at the end.")
+        compare_btn = gr.Button("Compare models")
+        compare_table = gr.Markdown("")
+        compare_details = gr.Textbox(label="Prompts and findings per model", lines=14, interactive=False,
+                                     show_copy_button=True)
+
     with gr.Accordion("Model and backend settings", open=False):
         with gr.Row():
             backend = gr.Radio(list(BACKENDS), value=BACKEND_LABEL.get(params["backend"], "TextGen (loaded model)"),
@@ -1183,24 +1355,52 @@ def ui():
     clear_notes.click(lambda: "", None, notes, queue=False)
     stop_btn.click(stop, None, None, queue=False)
     selftest_btn.click(run_selftest, [img1] + settings_inputs, [selftest_summary, selftest_details])
+    compare_btn.click(compare_models, [img1] + settings_inputs, [compare_table, compare_details]).then(
+        model_status, None, status_model, queue=False)
     recheck_btn.click(recheck, [prompt] + request_inputs, [prompt, report])
     save_btn.click(save_settings, settings_inputs + [llama_server_path, model_file, mmproj_file, gpu_profile,
-                                                     vram_budget, autoload], save_status)
+                                                     vram_budget, autoload, preset], save_status)
 
-    def _load(model, mmproj, profile_label, budget):
+    def _load(preset_label, model, mmproj, profile_label, budget):
         params["gpu_profile"] = PROFILE_BY_LABEL.get(profile_label, sysinfo.DEFAULT_PROFILE)
         params["vram_budget_gb"] = float(budget)
-        return load_inkling(model or "", mmproj or "", params["gpu_profile"], params["vram_budget_gb"])
+        params["preset"] = sysinfo.preset_by_label(preset_label)   # the other tabs' Load buttons use it too
+        if params["preset"]:
+            return load_inkling(profile_key=params["gpu_profile"], budget_gb=params["vram_budget_gb"],
+                                preset=params["preset"])
+        return load_inkling(model or "", mmproj or "", params["gpu_profile"], params["vram_budget_gb"], preset="")
 
     def _refresh_files():
         models, mmprojs = _available_files()
-        model, mmproj = _chosen_files()
-        return gr.update(choices=models, value=model or None), gr.update(choices=mmprojs, value=mmproj or None)
+        choices, label, model, mmproj = _preset_ui_values()
+        return (gr.update(choices=models, value=model or None), gr.update(choices=mmprojs, value=mmproj or None),
+                gr.update(choices=choices, value=label), _preset_info(sysinfo.preset_by_label(label)))
 
-    load_btn.click(lambda: "⏳ Loading… (a 10 GB model takes a little while)", None, load_status, queue=False).then(
-        _load, [model_file, mmproj_file, gpu_profile, vram_budget], load_status).then(model_status, None, status_model, queue=False)
+    def _on_preset(label):
+        key = sysinfo.preset_by_label(label)
+        models, mmprojs = _available_files()
+        files = sysinfo.preset_files(key, models, mmprojs, _available_loras()) if key else None
+        if not files:
+            return gr.update(), gr.update(), _preset_info(key)
+        return gr.update(value=files["model"]), gr.update(value=files["mmproj"]), _preset_info(key)
+
+    def _on_model_file(model, label):
+        """Pick the vision file made for this model; a model outside the chosen entry makes it "Other"."""
+        _models, mmprojs = _available_files()
+        vision = sysinfo.pair_mmproj(model or "", mmprojs)
+        p = sysinfo.MODEL_PRESETS.get(sysinfo.preset_by_label(label))
+        same = p and model and (sysinfo.model_family(model) == p.get("family")
+                                or (p.get("family") == "Inkling-2-Mini" and "inkling" in model.lower()))
+        return (gr.update(value=vision) if vision else gr.update(),
+                gr.update() if same or not model else gr.update(value=sysinfo.OTHER_PRESET))
+
+    preset.change(_on_preset, preset, [model_file, mmproj_file, preset_info], queue=False)
+    model_file.change(_on_model_file, [model_file, preset], [mmproj_file, preset], queue=False)
+
+    load_btn.click(lambda: "⏳ Loading the model… (a few seconds to a minute)", None, load_status, queue=False).then(
+        _load, [preset, model_file, mmproj_file, gpu_profile, vram_budget], load_status).then(model_status, None, status_model, queue=False)
     unload_btn.click(unload_inkling, None, load_status).then(model_status, None, status_model, queue=False)
-    refresh_files_btn.click(_refresh_files, None, [model_file, mmproj_file]).then(
+    refresh_files_btn.click(_refresh_files, None, [model_file, mmproj_file, preset, preset_info]).then(
         model_status, None, status_model, queue=False)
     refresh_btn.click(model_status, None, status_model, queue=False)
     # keep the status line current (Inkling loads in the background at start-up), without a busy indicator

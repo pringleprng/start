@@ -73,7 +73,7 @@ class Vram(unittest.TestCase):
         gpu = [{"name": "NVIDIA GeForce RTX 5080", "used_mb": 11264, "total_mb": 16303, "driver": "580.95"}]
         self.assertEqual(s.gpu_summary(gpu), "GPU: NVIDIA GeForce RTX 5080 · 11.0 / 15.9 GB in use")
         self.assertEqual(s.gpu_summary(gpu, 3412),
-                         "GPU: NVIDIA GeForce RTX 5080 · 11.0 / 15.9 GB in use · Inkling uses 3.3 GB of it")
+                         "GPU: NVIDIA GeForce RTX 5080 · 11.0 / 15.9 GB in use · the model uses 3.3 GB of it")
 
 
 if __name__ == "__main__":

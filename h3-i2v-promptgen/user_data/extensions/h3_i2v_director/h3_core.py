@@ -593,6 +593,76 @@ def is_inkling(model_name: str = "", template: str = "") -> bool:
     return "inkling" in (model_name or "").lower() or (INK_USER in (template or "") and INK_TEXT in (template or ""))
 
 
+# ---- MiniMax H3 Prompt Rewriter (lightx2v LoRA for Qwen3-VL-8B): its own trained instructions and layout ----
+
+REWRITER_TASKS = {"T2VA": "t2av", "I2VA": "i2av", "L2VA": "l2av", "FL2VA": "fl2av"}
+_REWRITER_PICTURES = {
+    "t2av": [],
+    "i2av": ["Picture 1 — exact first frame at 0.00 seconds:"],
+    "l2av": ["Picture 1 — exact final frame at the end of the target video:"],
+    "fl2av": ["Picture 1 — exact first frame at 0.00 seconds:",
+              "Picture 2 — exact final frame at the end of the target video:"],
+}
+
+
+_REWRITER_NO_IDEA = {"t2av": "", "i2av": "Animate the picture naturally.",
+                     "l2av": "Show naturally how the scene arrives at the picture.",
+                     "fl2av": "Move naturally from the first picture to the last."}
+
+
+def load_rewriter_system_prompt() -> str:
+    """The exact system prompt the Rewriter was trained on (prompt_template.py in its repository)."""
+    return (Path(__file__).with_name("rewriter_system_prompt.txt")).read_text(encoding="utf-8")
+
+
+def rewriter_message(req: Request, extra: str = "") -> str:
+    """The user turn in the trained layout: each picture after its caption line, then
+    task / resolution / duration / original_prompt. The tab's settings go into original_prompt in plain words."""
+    req.clamp()
+    task = REWRITER_TASKS.get(req.mode, "i2av")
+    idea = " ".join(req.idea.split())
+    if idea and idea[-1] not in ".!?\"'":
+        idea += "."
+    bits = [idea or _REWRITER_NO_IDEA[task]]
+    people = parse_people(req.idea)
+    if people:
+        names = dict.fromkeys(" ".join([*p.adjectives, p.cls]) for p in people)
+        bits.append("Call the people only " + ", ".join(f'"the {n}"' for n in names) + ", and add no ages.")
+    lines = [ln.strip() for ln in (req.dialogue or "").splitlines() if ln.strip()]
+    if lines:
+        bits.append("Dialogue, word for word: " + " / ".join(lines))
+    if req.silent:
+        bits.append("Complete silence: no sound and no music.")
+    elif req.music == "none":
+        bits.append("No background music.")
+    elif req.music == "custom" and req.music_text.strip():
+        bits.append(f"Background music: {req.music_text.strip()}.")
+    if str(req.shots).isdigit():
+        bits.append("One continuous shot, no cuts." if str(req.shots) == "1" else f"Exactly {req.shots} shots.")
+    if req.camera not in ("", "auto"):
+        how = [f"{w} {k}" for w, k in ((req.amplitude, "amplitude"), (req.speed, "speed")) if w not in ("", "auto")]
+        bits.append(f"Camera: {', '.join([req.camera] + how)}.")
+    if req.style.strip():
+        bits.append(f"Style: {req.style.strip()}.")
+    if req.image_notes.strip():
+        bits.append(f"The picture shows: {' '.join(req.image_notes.split())}")
+    if extra:
+        bits.append(extra)
+    request = (f"task: {task}\nresolution: {req.aspect_ratio or 'adaptive'}\nduration: {int(req.duration)}s\n"
+               f"original_prompt: {' '.join(b for b in bits if b)}")
+    pictures = "".join(f"{caption}\n{MEDIA_MARKER}\n" for caption in _REWRITER_PICTURES[task])
+    return pictures + request
+
+
+def chatml_prompt(system: str, turns: list[tuple]) -> str:
+    """Qwen chat format (<|im_start|>role ... <|im_end|>), ending with the assistant's turn.
+    User turns carry their picture markers already (rewriter_message)."""
+    out = [f"<|im_start|>system\n{system}<|im_end|>\n"]
+    for turn in turns:
+        out.append(f"<|im_start|>{'user' if turn[0] == 'user' else 'assistant'}\n{turn[1]}<|im_end|>\n")
+    return "".join(out) + "<|im_start|>assistant\n"
+
+
 def inkling_prompt(system: str, turns: list[tuple], thinking: str = "off") -> str:
     """turns: ("user", text, n_images) or ("assistant", text). Ends with the generation prompt.
 

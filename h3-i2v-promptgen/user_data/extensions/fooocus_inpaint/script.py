@@ -101,6 +101,9 @@ def _run(req, encoded, cfg):
     Yields ("progress", label, answer, reasoning), then ("done", fields, notes, issues, checks, thinking)
     or ("stopped", answer, reasoning)."""
     e = _engine()
+    if cfg.get("backend") != "openai" and e._style() == "rewriter":
+        raise e.H3Error("The MiniMax H3 Rewriter only writes H3 video prompts. For Fooocus prompts, load another "
+                        "model (H3 I2V Director tab → Model and GPU), for example Qwen3.5-9B RANA abliterated.")
     system = fc.load_system_prompt()
     banned = e.banned_words(HERE)
     turns = [("user", core.add_banned_requirement(fc.build_user_message(req), banned), len(encoded))]
@@ -169,7 +172,7 @@ def generate(img, mask, method_label, outpaint, area, idea, style, negative, not
                  and not getattr(shared, "is_multimodal", False))
     if blind and not (notes or "").strip():
         yield keep, keep, keep, keep, "", "", ("❌ Inkling is loaded without its vision file, so it can't see the "
-                                               "picture. Press *Load Inkling* above to load it again with its vision "
+                                               "picture. Press *Load model* above to load it again with its vision "
                                                "file, or describe the picture in *Picture notes*.")
         return
     stop_reason = fc.blocked_reason(idea, area)
@@ -311,7 +314,7 @@ def ui():
     )
     status_model = gr.Markdown(e.model_status())
     with gr.Row():
-        load_btn = gr.Button("Load Inkling", size="sm")
+        load_btn = gr.Button("Load model", size="sm")
         load_status = gr.Markdown("")
 
     with gr.Row():
@@ -382,7 +385,7 @@ def ui():
     recheck_btn.click(recheck, [out_prompt, out_additional, out_negative, method, outpaint, area, idea, style, negative,
                                 notes], [out_prompt, out_additional, out_negative, settings, report])
     selftest_btn.click(run_selftest, img, [selftest_summary, selftest_details])
-    load_btn.click(lambda: "⏳ Loading… (a 10 GB model takes a little while)", None, load_status, queue=False).then(
+    load_btn.click(lambda: "⏳ Loading the model… (a few seconds to a minute)", None, load_status, queue=False).then(
         lambda: e.load_inkling(), None, load_status).then(e.model_status, None, status_model, queue=False)
     interface = shared.gradio.get("interface") if isinstance(getattr(shared, "gradio", None), dict) else None
     if interface is not None:
