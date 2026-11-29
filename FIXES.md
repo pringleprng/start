@@ -10,7 +10,9 @@ grep -rn "\[DumbTube\]" --include=*.java .         # every hook inside upstream 
 ```
 
 **Base:** all changes were last applied to upstream release **32.85** (a SmartTube beta tag, integrated
-on request; upstream commit `ccc6800f9`, versionCode 2475; before that 32.83, 32.80s). Update the "Last applied to" column after each
+on request; versionCode 2475; before that 32.83, 32.80s) **plus upstream commit `d158f99dc`** (master,
+2026-11-28, not released yet: the new SABR error check only acts when the video isn't buffering). The
+exact base is always the newest non-`[DumbTube]` commit: `git log -1 --invert-grep --grep='^\[DumbTube\]'`. Update the "Last applied to" column after each
 upstream merge (see [UPDATING.md](UPDATING.md)).
 
 Most code lives in new files: `common/.../common/dumbtube/*` (Java),
