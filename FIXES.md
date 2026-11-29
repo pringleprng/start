@@ -398,7 +398,8 @@ YouTube language, add its word there. Test: `LiveSectionTest` (plain JUnit).
 
 **Commits:** `[DumbTube] Sidebar: icons only mode and icon size`,
 `[DumbTube] Sidebar: round pictures for pinned channels and playlists`,
-`[DumbTube] Sidebar: focused icon zooms in place`
+`[DumbTube] Sidebar: focused icon zooms in place`,
+`[DumbTube] Sidebar: don't cut off the left of zoomed round pictures`
 
 **What it does**
 - Settings › DumbTube › **Sidebar: icons only** (off by default) hides the section names. The sidebar
@@ -413,7 +414,10 @@ YouTube language, add its word there. Test: `LiveSectionTest` (plain JUnit).
 - **Focus zoom from the icon's center**: leanback zooms the focused item 1.2× around a pivot on the
   item's left edge (`HeadersSupportFragment.sLayoutChangeListener`, set again on every layout), so the
   icon grew and moved right. An extra layout listener on the zoomed item wrapper runs after leanback's
-  and moves the pivot to the icon's center. The zoom is the same; the icon stays in place.
+  and moves the pivot to the icon's center. The zoom is the same; the icon stays in place. The zoomed icon
+  then reaches a few dp into the headers list's start padding (56dp), which RecyclerView doesn't draw by
+  default: that cut a slice off the left of round channel pictures. The list now has `clipToPadding=false`
+  (set once at runtime; items never scroll sideways, so nothing else draws there).
 - Icons only and icon size apply after an app restart; DumbTube shows a message when you leave its settings.
 
 **Files**
