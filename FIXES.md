@@ -38,6 +38,7 @@ fully qualified class name, so no import lines change.
 | 13 | [Content starts higher without the clock](#13-content-area-starts-higher-when-the-clock-is-hidden) | 32.86 |
 | 14 | [Cards per line instead of Video grid scale](#14-cards-per-line-instead-of-video-grid-scale) | 32.86 |
 | 15 | [Pinned channels show the channel icon](#15-pinned-channels-show-the-channel-icon) | 32.86 |
+| 16 | [Blocked keywords](#16-blocked-keywords) | 32.86 |
 
 ---
 
@@ -534,3 +535,33 @@ next start.
 
 **Drop it when:** pinning a channel from a video shows the channel avatar in upstream (check
 `createPinnedChannel()` in `BaseMenuPresenter.java`).
+
+## 16. Blocked keywords
+
+**Commit:** `[DumbTube] Blocked keywords: hide videos by title or channel name`
+
+**What it does:** Settings › DumbTube › *Blocked keywords: add…* opens a text box. Type keywords separated by
+commas, e.g. `spoiler, minecraft, game*`. Videos whose **title** contains one are hidden. So are videos
+whose **channel name** contains one (switch *also hide by channel name*, on by default). The current keywords
+are listed under *Blocked keywords (N)*: uncheck one to remove it. The tab on screen reloads when you close
+the DumbTube settings.
+
+- **Where:** the sidebar tabs Home, Subscriptions, LIVE!, Shorts, Trending, Music, News, Gaming, Sports,
+  Movies, Live, Kids and Notifications. **Not** Channels, Playlists, pinned channels/playlists, History,
+  My videos, channel pages, search or the player's suggestions.
+- **Matching:** case doesn't matter, whole words or phrases only (`cat` doesn't hide "education"); a
+  trailing `*` also matches longer words (`game*` hides "games", "gameplay", but not "endgame"). Symbols are
+  matched as typed (`#ad`, `c++`). Phrases work (`the last of us`).
+- Works like SmartTube's own *blocked channels*: a matching video is never added to the tab's list, so rows,
+  grids, loading more pages and Subscriptions autoplay all skip it. When a whole page is filtered away,
+  SmartTube loads the next one by itself.
+- Saved per account profile (DumbTube prefs, one keyword per line).
+
+**Files**
+- `common/.../app/models/data/VideoGroup.java`: `add(int, Video)`, right after SmartTube's blocked-channel
+  check → `KeywordFilter.isHidden(this, video)` (1 hook)
+- `common/.../dumbtube/DumbTubeSettingsPresenter.java`: settings + reload on close (DumbTube file)
+- new: `common/.../dumbtube/KeywordFilter.java`, strings in `dumbtube_strings.xml`; tests `KeywordFilterTest`
+  (plain JUnit) and `KeywordFilterFlowTest` (Robolectric, real `VideoGroup`)
+
+**Drop it when:** upstream adds keyword/title filtering (check `VideoGroup.add()` and `BlockedChannelData`).

@@ -107,6 +107,7 @@ Conflicts can only happen in the few upstream files that carry a hook. List them
 | `common/.../controllers/PlayerUIController.java` | 5 `ChannelCaptions...` lines in `onSubtitleClicked()` / `onSubtitleLongClicked()` |
 | `common/.../controllers/ErrorFixerController.java` | `ChannelCaptions...suspendFor(...)` in `disableSubtitles()` |
 | `common/.../app/models/data/Video.java` | first line of `isSectionPlaylistEnabled()` |
+| `common/.../app/models/data/VideoGroup.java` | `KeywordFilter.isHidden(this, video)` right after the blocked-channel check in `add(int, Video)` |
 | `common/.../misc/MotherActivity.java` | `DumbTubeDefaults.applyOnce(this)` before and `OledNeonTheme.applyColors(this)` + `SidebarStyle.applyTheme(this)` + `ContentTop.applyTheme(this)` after `initDpi(); initTheme();` in `onCreate()`; `TextDimmer.attach(this)`, `OledNeonTheme.attach(this)`, `TopBarIcons.attach(this)` in `onResume()` |
 | `common/.../exoplayer/other/SubtitleManager.java` | `TextDimmer.dimCaptionStyle(...)` before both `mSubtitleView.setStyle(style)` |
 | `common/.../prefs/MainUIData.java` | one line at the top of `getColorSchemes()`, `getColorScheme()`, `setColorScheme()`, `getVideoGridScale()` |
@@ -142,11 +143,11 @@ git submodule update --init --recursive
 
 ```bash
 grep -rn "\[DumbTube\]" --include=*.java --include=build.gradle . | grep -v "/dumbtube/\|/build/" | wc -l
-# expected: 46  (MotherActivity 7, PlayerUIController 5, BrowsePresenter 4, MainUIData 4, MultipleRowsFragment 2,
+# expected: 47  (MotherActivity 7, PlayerUIController 5, BrowsePresenter 4, MainUIData 4, MultipleRowsFragment 2,
 #                AppDataSourceManager 2, SubtitleManager 2, ComplexImageView 2, 4 card presenters x 2,
 #                VideoStateController 1, ErrorFixerController 1, HQDialogController 1, Video 1,
 #                SidebarService 1, IconHeaderItemPresenter 1, MainUISettingsPresenter 1,
-#                UIScaleSettingsPresenter 1, BaseMenuPresenter 1, build.gradle 1)
+#                UIScaleSettingsPresenter 1, BaseMenuPresenter 1, VideoGroup 1, build.gradle 1)
 git diff --stat "$NEW" HEAD -- $(git diff --name-only "$NEW" HEAD | grep -vi dumbtube)
 # expected: only the files from the table above, only added lines
 ```

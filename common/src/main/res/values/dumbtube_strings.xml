@@ -65,6 +65,14 @@
     <string translatable="false" name="dumbtube_top_medium">Medium (%d dp)</string>
     <string translatable="false" name="dumbtube_top_smarttube">SmartTube (%d dp)</string>
 
+    <!-- Blocked keywords -->
+    <string translatable="false" name="dumbtube_kw_title">Blocked keywords</string>
+    <string translatable="false" name="dumbtube_kw_add">Blocked keywords: add… (%d blocked)</string>
+    <string translatable="false" name="dumbtube_kw_hint">e.g. spoiler, minecraft, game* (commas between them; * = any ending)</string>
+    <string translatable="false" name="dumbtube_kw_list">Blocked keywords (%d): uncheck to remove</string>
+    <string translatable="false" name="dumbtube_kw_channels">Blocked keywords: also hide by channel name</string>
+    <string translatable="false" name="dumbtube_kw_added">Keywords added: %d</string>
+
     <!-- Cards per line (replaces SmartTube's Video grid scale) -->
     <string translatable="false" name="dumbtube_cards_per_line">Cards per line (card size)</string>
     <string translatable="false" name="dumbtube_cards_default">%d (default)</string>
