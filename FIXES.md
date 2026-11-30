@@ -9,10 +9,11 @@ git log --oneline --grep='^\[DumbTube\]'          # all DumbTube commits
 grep -rn "\[DumbTube\]" --include=*.java .         # every hook inside upstream files
 ```
 
-**Base:** all changes were last applied to upstream release **32.85** (a SmartTube beta tag, integrated
-on request; versionCode 2475; before that 32.83, 32.80s) **plus upstream commit `d158f99dc`** (master,
-2026-11-28, not released yet: the new SABR error check only acts when the video isn't buffering). The
-exact base is always the newest non-`[DumbTube]` commit: `git log -1 --invert-grep --grep='^\[DumbTube\]'`. Update the "Last applied to" column after each
+**Base:** all changes were last applied to upstream release **32.86** (a SmartTube beta tag, integrated
+on request; versionCode 2476; before that 32.85, 32.83, 32.80s) **plus upstream commits up to `a60f213fb`**
+(master, 2026-11-30, not released yet: SABR fix for Android below 7, error fixer skips paused videos and the
+first minute). The exact base is always the newest non-`[DumbTube]` commit:
+`git log -1 --invert-grep --grep='^\[DumbTube\]'`. Update the "Last applied to" column after each
 upstream merge (see [UPDATING.md](UPDATING.md)).
 
 Most code lives in new files: `common/.../common/dumbtube/*` (Java),
@@ -22,21 +23,21 @@ fully qualified class name, so no import lines change.
 
 | # | Change | Last applied to |
 |---|--------|-----------------|
-| 1 | [Rebrand + fork updater](#1-rebrand-to-dumbtube--fork-update-checker) | 32.85 |
-| 2 | [Settings tile + prefs store](#2-dumbtube-settings-tile-and-prefs-store-infrastructure) (infrastructure) | 32.85 |
-| 3 | [Per-channel captions / auto-translate](#3-per-channel-captions-and-auto-translate) | 32.85 |
-| 4 | [Subscriptions feed autoplay order](#4-subscriptions-feed-autoplay-order) | 32.85 |
-| 5 | [Text, player text and caption brightness](#5-text-player-text-and-caption-brightness) | 32.85 |
-| 6 | [OLED theme (default), focus/accent colors](#6-oled-theme-default-with-focus-and-accent-colors) | 32.85 |
-| 7 | [Release CI, Termux installer, docs](#7-release-ci-termux-installer-docs) | 32.85 |
-| 8 | [Top bar icons: no circles, own brightness](#8-top-bar-icons-no-circle-backgrounds-own-brightness) | 32.85 |
-| 9 | [Clock hidden by default](#9-top-right-clock-hidden-by-default) | 32.85 |
-| 10 | [Card video length badge style](#10-card-video-length-badge-outlined-text-color-brightness) | 32.85 |
-| 11 | [LIVE! sidebar section](#11-live-sidebar-section-live-and-past-streams-of-subscriptions) | 32.85 |
-| 12 | [Sidebar icons only + icon size](#12-sidebar-icons-only-mode-and-icon-size) | 32.85 |
-| 13 | [Content starts higher without the clock](#13-content-area-starts-higher-when-the-clock-is-hidden) | 32.85 |
-| 14 | [Cards per line instead of Video grid scale](#14-cards-per-line-instead-of-video-grid-scale) | 32.85 |
-| 15 | [Pinned channels show the channel icon](#15-pinned-channels-show-the-channel-icon) | 32.85 |
+| 1 | [Rebrand + fork updater](#1-rebrand-to-dumbtube--fork-update-checker) | 32.86 |
+| 2 | [Settings tile + prefs store](#2-dumbtube-settings-tile-and-prefs-store-infrastructure) (infrastructure) | 32.86 |
+| 3 | [Per-channel captions / auto-translate](#3-per-channel-captions-and-auto-translate) | 32.86 |
+| 4 | [Subscriptions feed autoplay order](#4-subscriptions-feed-autoplay-order) | 32.86 |
+| 5 | [Text, player text and caption brightness](#5-text-player-text-and-caption-brightness) | 32.86 |
+| 6 | [OLED theme (default), focus/accent colors](#6-oled-theme-default-with-focus-and-accent-colors) | 32.86 |
+| 7 | [Release CI, Termux installer, docs](#7-release-ci-termux-installer-docs) | 32.86 |
+| 8 | [Top bar icons: no circles, own brightness](#8-top-bar-icons-no-circle-backgrounds-own-brightness) | 32.86 |
+| 9 | [Clock hidden by default](#9-top-right-clock-hidden-by-default) | 32.86 |
+| 10 | [Card video length badge style](#10-card-video-length-badge-outlined-text-color-brightness) | 32.86 |
+| 11 | [LIVE! sidebar section](#11-live-sidebar-section-live-and-past-streams-of-subscriptions) | 32.86 |
+| 12 | [Sidebar icons only + icon size](#12-sidebar-icons-only-mode-and-icon-size) | 32.86 |
+| 13 | [Content starts higher without the clock](#13-content-area-starts-higher-when-the-clock-is-hidden) | 32.86 |
+| 14 | [Cards per line instead of Video grid scale](#14-cards-per-line-instead-of-video-grid-scale) | 32.86 |
+| 15 | [Pinned channels show the channel icon](#15-pinned-channels-show-the-channel-icon) | 32.86 |
 
 ---
 
