@@ -457,6 +457,7 @@ public class VideoGroup {
         if (video == null || video.isEmpty() || isChannelBlocked(video) || isWatchedSuggestion(video)) {
             return;
         }
+        if (com.liskovsoft.smartyoutubetv2.common.dumbtube.KeywordFilter.isHidden(this, video)) return; // [DumbTube]
 
         if (mVideos == null) {
             mVideos = new ArrayList<>();
