@@ -33,6 +33,7 @@ public class DumbTubeSettingsPresenter extends BasePresenter<Void> {
         ChannelCaptions.instance(context).appendSettings(dialog);
         SubscriptionsAutoplay.appendSettings(context, dialog);
         LiveSection.appendSettings(context, dialog);
+        KeywordFilter.appendSettings(context, dialog);
         TextDimmer.appendSettings(context, dialog);
         OledNeonTheme.appendSettings(context, dialog);
         TopBarIcons.appendSettings(context, dialog);
@@ -40,6 +41,9 @@ public class DumbTubeSettingsPresenter extends BasePresenter<Void> {
         SidebarStyle.appendSettings(context, dialog);
         ContentTop.appendSettings(context, dialog);
 
-        dialog.showDialog(context.getString(R.string.dumbtube_settings_title), () -> OledNeonTheme.onSettingsClosed(context));
+        dialog.showDialog(context.getString(R.string.dumbtube_settings_title), () -> {
+            OledNeonTheme.onSettingsClosed(context);
+            KeywordFilter.onSettingsClosed(context);
+        });
     }
 }
