@@ -6,8 +6,8 @@ hook lines if they conflict, then build, release and install.
 
 Upstream releases: https://github.com/yuliskov/SmartTube/releases. Stable tags end in `s`
 (e.g. `32.80s` = "32.80 Stable"); tags without `s` are betas. DumbTube follows the **stable** tags. A beta
-can be integrated on request (32.83 and 32.85 were), even a single unreleased upstream commit (d158f99dc
-was); the daily task then waits for the next stable tag above it.
+can be integrated on request (32.83, 32.85 and 32.86 were), even unreleased upstream commits (d158f99dc,
+a60f213fb were); the daily task then waits for the next stable tag above it.
 
 ## Automatic updates (scheduled task)
 
