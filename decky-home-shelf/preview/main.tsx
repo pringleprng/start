@@ -31,8 +31,19 @@ const overviews = GAMES.map((g: any) => {
 
 const { HomeShelf } = await import("../src/HomeShelf");
 const { Panel } = await import("../src/Panel");
-const { initSettings } = await import("../src/settings");
+const { initSettings, watchSettings } = await import("../src/settings");
+const { OledTheme } = await import("../src/theme");
+const ui = await import("./mock-decky-ui");
 await initSettings();
+
+// The plugin's real OLED theme, applied to this mock exactly as index.tsx does on the Deck.
+const theme = new OledTheme();
+let themeOn = false;
+watchSettings((s) => {
+  if (s.oledTheme && !themeOn) theme.start();
+  if (!s.oledTheme && themeOn) theme.stop();
+  themeOn = s.oledTheme;
+});
 
 const Glyph = ({ k }: { k: string }) => <span className={`glyph glyph-${k}`}>{k === "menu" ? "☰" : k.toUpperCase()}</span>;
 
@@ -48,7 +59,7 @@ function Footer() {
     return () => document.removeEventListener("focusin", update);
   }, []);
   return (
-    <div className="steam-footer mock-basic-footer">
+    <div className={`steam-footer ${ui.footerClasses.BasicFooter}`}>
       {legend.menu && (
         <span>
           <Glyph k="menu" /> {legend.menu}
@@ -71,7 +82,7 @@ function Footer() {
 
 function Header() {
   return (
-    <div className="steam-header">
+    <div className={`steam-header ${ui.headerClasses.Header}`}>
       <div className="steam-header-right">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2">
           <circle cx="10.5" cy="10.5" r="6.5" />
@@ -100,7 +111,7 @@ function Toasts() {
   }, []);
   if (!toast) return null;
   return (
-    <div className="steam-toast">
+    <div className={`steam-toast ${ui.toastClasses.StandardTemplateContainer}`}>
       <div className="steam-toast-icon">▦</div>
       <div>
         <div className="steam-toast-title">{toast.title}</div>
@@ -114,15 +125,15 @@ function QuickAccess() {
   return (
     <>
       <div className="qam-dim" />
-      <div className="qam">
+      <div className={`qam ${ui.quickAccessMenuClasses.QuickAccessMenu}`}>
         <div className="qam-content">
           <div className="qam-title">Home Shelf</div>
           <Panel />
         </div>
         <div className="qam-tabs">
           {["🔔", "⚡", "⚙", "🔊", "🔌"].map((t, i) => (
-            <div key={i} className={`qam-tab${i === 4 ? " active" : ""}`}>
-              {t}
+            <div key={i} className={`qam-tab ${ui.quickAccessMenuClasses.Tab}${i === 4 ? ` active ${ui.quickAccessMenuClasses.Selected}` : ""}`}>
+              <span className="qam-tab-icon">{t}</span>
             </div>
           ))}
         </div>
@@ -133,12 +144,66 @@ function QuickAccess() {
 
 const showQam = new URLSearchParams(location.search).has("qam");
 
-function App() {
+/**
+ * Stand-in for Steam's own game page in the Library (where Navigation.Navigate("/library/app/ID")
+ * goes). It's a rough mock of Steam's page, only here to show where selecting a game takes you
+ * and how the theme colours Steam's Play button and page.
+ */
+function GamePage({ appid, onBack }: { appid: number; onBack: () => void }) {
+  const g = byId.get(appid);
+  useEffect(() => {
+    (document.querySelector(".mock-play") as HTMLElement | null)?.focus();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onBack();
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [appid]);
   return (
-    <div className="steam-screen">
-      <div className="steam-route">
-        <HomeShelf />
+    <div className={`mock-app ${ui.basicAppDetailsSectionStylerClasses.AppDetailsRoot}`}>
+      <div className="mock-app-hero">
+        <img src={g?.noHero ? `art/${appid}_p.svg` : `art/${appid}_hero.svg`} alt="" />
+        {!g?.noLogo && <img className="mock-app-logo" src={`art/${appid}_logo.svg`} alt="" />}
       </div>
+      <div className="mock-app-bar">
+        <div className={`mock-play-wrap ${ui.appActionButtonClasses.PlayButton} ${ui.appActionButtonClasses.Green}`}>
+          <div className={`mock-play ${ui.appActionButtonClasses.ButtonChild}`} tabIndex={0}>
+            ▶&nbsp;&nbsp;Play
+          </div>
+        </div>
+        <div className="mock-app-stats">
+          <div>
+            <span>Last played</span>
+            {g ? new Date(Date.now() - g.hoursAgo * 3600e3).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : ""}
+          </div>
+          <div>
+            <span>Play time</span>
+            {g ? `${(g.minutes / 60).toFixed(1)} hours` : ""}
+          </div>
+        </div>
+      </div>
+      <div className={`mock-app-tabs ${ui.gamepadTabbedPageClasses.TabHeaderRowWrapper}`}>
+        {["Activity", "Your stuff", "Community", "Game info"].map((t, i) => (
+          <span key={t} className={`mock-app-tab ${ui.gamepadTabbedPageClasses.Tab}${i === 0 ? ` ${ui.gamepadTabbedPageClasses.Selected}` : ""}`}>
+            {t}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function App() {
+  const [app, setApp] = useState<number | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const m = /^\/library\/app\/(\d+)/.exec((e as CustomEvent).detail);
+      if (m) setApp(Number(m[1]));
+    };
+    window.addEventListener("mock-navigate", on);
+    return () => window.removeEventListener("mock-navigate", on);
+  }, []);
+  return (
+    <div className={`steam-screen ${ui.gamepadUIClasses.BasicUiRoot}`}>
+      <div className="steam-route">{app == null ? <HomeShelf /> : <GamePage appid={app} onBack={() => setApp(null)} />}</div>
       <Header />
       {showQam && <QuickAccess />}
       <Toasts />

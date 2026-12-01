@@ -4,7 +4,8 @@ import { Component, ReactNode } from "react";
 import { MdViewCarousel } from "react-icons/md";
 import { HomeShelf } from "./HomeShelf";
 import { Panel } from "./Panel";
-import { flushSettings, initSettings } from "./settings";
+import { flushSettings, initSettings, watchSettings } from "./settings";
+import { OledTheme } from "./theme";
 
 const HOME_ROUTE = "/library/home";
 
@@ -29,7 +30,17 @@ const withShelf = (stock: ReactNode) => (
 );
 
 export default definePlugin(() => {
-  initSettings();
+  // The OLED theme follows its setting (on by default) once settings have loaded.
+  const theme = new OledTheme();
+  let themeOn = false;
+  let stopWatching: (() => void) | undefined;
+  initSettings().then(() => {
+    stopWatching = watchSettings((s) => {
+      if (s.oledTheme && !themeOn) theme.start();
+      if (!s.oledTheme && themeOn) theme.stop();
+      themeOn = s.oledTheme;
+    });
+  });
 
   const patch = routerHook.addPatch(HOME_ROUTE, (props: any) => {
     const child = props?.children;
@@ -50,6 +61,8 @@ export default definePlugin(() => {
     icon: <MdViewCarousel />,
     onDismount() {
       flushSettings();
+      stopWatching?.();
+      theme.stop();
       routerHook.removePatch(HOME_ROUTE, patch);
     },
   };

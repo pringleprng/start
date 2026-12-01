@@ -3,7 +3,7 @@ import { toaster } from "@decky/api";
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Art } from "./Art";
 import { Bars } from "./bars";
-import { Game, artUrls, getGames, openGame, playGame } from "./games";
+import { Game, artUrls, getGames, openGame } from "./games";
 import { hideFromHome, useSettings } from "./settings";
 import { CSS } from "./styles";
 
@@ -13,7 +13,6 @@ const DIR_DOWN = 10;
 function showGameMenu(game: Game, target: EventTarget | undefined, onHide: (g: Game) => void) {
   showContextMenu(
     <Menu label={game.name} cancelText="Cancel">
-      <MenuItem onSelected={() => playGame(game)}>{game.installed ? "Play" : "Install"}</MenuItem>
       <MenuItem onSelected={() => openGame(game)}>Game page</MenuItem>
       <MenuItem tone="destructive" onSelected={() => onHide(game)}>
         Hide from Home (finished)

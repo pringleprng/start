@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { getGame, getGames, timeAgo } from "./games";
 import { hideFromHome, showOnHome, updateSettings, useSettings } from "./settings";
 
-const note = { fontSize: 12, lineHeight: 1.4, color: "#9aa4b1", padding: "2px 0 6px" } as const;
+const note = { fontSize: 12, lineHeight: 1.4, color: "#b9a7d1", padding: "2px 0 6px" } as const;
 
 const IDLE_STEPS = [0, 30, 60, 120, 300];
 const idleLabel = (s: number) => (s === 0 ? "Never" : s < 60 ? `${s}s` : `${s / 60} min`);
@@ -28,7 +28,7 @@ export function Panel() {
         <PanelSectionRow>
           <ToggleField
             label="Home Shelf"
-            description="Every game as box art, last played first."
+            description="Every game as box art, last played first. Select one to go to its page in your Library."
             checked={s.enabled}
             onChange={(enabled) => updateSettings({ enabled })}
           />
@@ -70,6 +70,14 @@ export function Panel() {
       </PanelSection>
 
       <PanelSection title="Background and OLED">
+        <PanelSectionRow>
+          <ToggleField
+            label="OLED black theme for all of Steam"
+            description="Black backgrounds and purple highlights in menus, Quick Access, the Library and game pages. Off: Steam's normal colours."
+            checked={s.oledTheme}
+            onChange={(oledTheme) => updateSettings({ oledTheme })}
+          />
+        </PanelSectionRow>
         <PanelSectionRow>
           <ToggleField
             label="Game art background"

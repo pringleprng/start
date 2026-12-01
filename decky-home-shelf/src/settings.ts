@@ -21,6 +21,8 @@ export interface Settings {
   dim: number;
   /** Seconds without input before Home dims itself (0 = never). */
   idleSeconds: number;
+  /** Black backgrounds and purple highlights across all of Steam's Game Mode UI. */
+  oledTheme: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -35,6 +37,7 @@ export const DEFAULTS: Settings = {
   blur: 0,
   dim: 60,
   idleSeconds: 60,
+  oledTheme: true,
 };
 
 const loadFromBackend = callable<[], Partial<Settings> | null>("get_settings");
@@ -62,6 +65,7 @@ function normalize(raw: Partial<Settings> | null | undefined): Settings {
     blur: clamp(s.blur, 0, 30, DEFAULTS.blur),
     dim: clamp(s.dim, 0, 95, DEFAULTS.dim),
     idleSeconds: clamp(s.idleSeconds, 0, 600, DEFAULTS.idleSeconds),
+    oledTheme: bool(s.oledTheme, DEFAULTS.oledTheme),
   };
 }
 
@@ -99,6 +103,15 @@ export function flushSettings() {
 }
 
 export const getSettings = () => current;
+
+/** Calls `fn` now and on every change; returns an unsubscribe function. */
+export function watchSettings(fn: (s: Settings) => void): () => void {
+  listeners.add(fn);
+  fn(current);
+  return () => {
+    listeners.delete(fn);
+  };
+}
 
 export function updateSettings(patch: Partial<Settings>) {
   current = normalize({ ...current, ...patch });

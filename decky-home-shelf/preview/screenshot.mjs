@@ -72,22 +72,32 @@ await page.keyboard.press("ArrowUp");
 await settle(page, 700);
 await shot(page, "bars-shown.jpg");
 
-// 4. ☰ (Options) on a game: Play, Game page, Hide from Home.
+// 4. ☰ (Options) on a game: Game page, Hide from Home (black menu, purple focus).
 await page.keyboard.press("ArrowRight");
 await settle(page, 700);
 await page.keyboard.press("m");
-await settle(page, 500);
+await settle(page, 300);
+await page.locator(".mock-menu-item").first().focus();
+await settle(page, 300);
 await shot(page, "options-menu.jpg");
 await page.close();
 
-// 5. Idle: the art fades to black and the boxes dim (shortest setting, 30 s).
+// 5. Select a game (A / tap): straight to its page in the Library, themed black + purple.
+page = await open();
+await focusTile(page, 1);
+await page.keyboard.press("Enter");
+await settle(page, 1200);
+await shot(page, "game-page.jpg");
+await page.close();
+
+// 6. Idle: the art fades to black and the boxes dim (shortest setting, 30 s).
 page = await open("", { hidden: [1013, 1014], idleSeconds: 30 });
 await focusTile(page, 0);
 await page.waitForTimeout(32000);
 await shot(page, "idle.jpg");
 await page.close();
 
-// 6. Quick Access (⋯) › Home Shelf: settings, then the hidden list further down.
+// 7. Quick Access (⋯) › Home Shelf: settings, then the hidden list further down.
 page = await open("?qam");
 await page.locator(".mock-field[tabindex]").first().focus(); // as on the Deck: focus is in Quick Access
 await settle(page, 600);
@@ -95,6 +105,7 @@ await shot(page, "quick-access.jpg");
 await page.evaluate(() => {
   const c = document.querySelector(".qam-content");
   const hidden = [...document.querySelectorAll(".mock-section-title")].find((e) => e.textContent.startsWith("Hidden"));
+  hidden?.parentElement?.querySelector("button")?.focus();
   if (hidden) c.scrollTop = hidden.offsetTop - c.offsetTop - 10;
 });
 await settle(page, 400);

@@ -1,10 +1,42 @@
 // Browser stand-ins for @decky/ui so the real Home Shelf components can render outside Steam.
 // Only the preview uses this file; on the Deck, Decky Loader provides the real components.
+//
+// Steam's CSS class modules are mocked with made-up class names, and the mock components below
+// carry them, styled in Steam's default grey/blue (see build.mjs). That way the plugin's real
+// OLED theme (src/theme.ts) builds its selectors from these maps exactly as it does on the Deck.
 import { ReactNode, forwardRef, useState } from "react";
 import { createRoot, Root } from "react-dom/client";
 
+const mod = (name: string, keys: string[]) => Object.fromEntries(keys.map((k) => [k, `${name}_${k}_x1`]));
+
 export const staticClasses = { Title: "mock-title" };
-export const footerClasses = { BasicFooter: "mock-basic-footer" };
+export const footerClasses = mod("footer", ["BasicFooter"]);
+export const gamepadUIClasses = mod("gamepadui", ["BasicUiRoot", "BasicHome", "OpaqueBackground", "GamepadDialogOverlay", "ItemFocusAnim-darkerGrey"]);
+export const gamepadTabbedPageClasses = mod("gamepadtabbedpage", ["GamepadTabbedPage", "Tab", "Selected", "TabContents", "TabContentsScroll", "TabHeaderRowWrapper"]);
+export const gamepadContextMenuClasses = mod("gamepadcontextmenu", ["BasicContextMenuModal", "contextMenu", "contextMenuContents", "contextMenuItem", "Focused"]);
+export const quickAccessMenuClasses = mod("quickaccessmenu", ["QuickAccessMenu", "Tab", "Selected", "Title", "Menu"]);
+export const mainMenuAppRunningClasses = mod("mainmenu", ["Menu", "Item", "ActiveDot"]);
+export const gamepadDialogClasses = mod("gamepaddialog", ["Field", "HighlightOnFocus", "WithBottomSeparatorStandard", "ToggleRail", "Toggle", "ModalPosition", "GamepadDialogContent"]);
+export const gamepadSliderClasses = mod("gamepadslider", ["SliderNotchTick", "TickActive", "SliderHandle"]);
+export const gamepadLibraryClasses = mod("gamepadlibrary", ["GamepadLibrary"]);
+export const basicAppDetailsSectionStylerClasses = mod("basicappdetailssectionstyler", ["AppDetailsRoot", "AppDetailsContent"]);
+export const appDetailsClasses = mod("appdetails", ["ScrollContainer", "Glassy"]);
+export const appActionButtonClasses = mod("appactionbutton", ["Green", "ButtonChild", "PlayButton"]);
+export const searchBarClasses = mod("searchbar", ["SearchFieldBackground", "SearchBox"]);
+export const toastClasses = mod("toast", ["StandardTemplateContainer", "StandardTemplate", "ShortTemplate", "PinnedTemplate"]);
+export const libraryAssetImageClasses = mod("libraryassetimage", ["GreyBackground"]);
+export const headerClasses = mod("header", ["Header", "InQuickAccess"]);
+export const sliderTrackClasses = mod("gamepadslidertrack", ["SliderTrack", "SliderControl"]);
+
+const ALL_MODULES = [
+  footerClasses, gamepadUIClasses, gamepadTabbedPageClasses, gamepadContextMenuClasses, quickAccessMenuClasses,
+  mainMenuAppRunningClasses, gamepadDialogClasses, gamepadSliderClasses, gamepadLibraryClasses,
+  basicAppDetailsSectionStylerClasses, appDetailsClasses, appActionButtonClasses, searchBarClasses, toastClasses,
+  libraryAssetImageClasses, headerClasses, sliderTrackClasses,
+];
+export const findClassModule = (filter: (m: any) => boolean) => ALL_MODULES.find(filter);
+export const findSP = () => window;
+
 export enum NavEntryPositionPreferences {
   FIRST,
   LAST,
@@ -12,10 +44,18 @@ export enum NavEntryPositionPreferences {
   MAINTAIN_Y,
   PREFERRED_CHILD,
 }
-export const Navigation = { Navigate: (path: string) => console.log("[mock] navigate", path) };
+export const Navigation = {
+  Navigate: (path: string) => window.dispatchEvent(new CustomEvent("mock-navigate", { detail: path })),
+};
 export function afterPatch() {
   return { unpatch() {} };
 }
+
+/** Steam marks the focused element with .gpfocus; do the same on DOM focus. */
+const gpfocus = {
+  onFocus: (e: any) => e.currentTarget.classList.add("gpfocus"),
+  onBlur: (e: any) => e.currentTarget.classList.remove("gpfocus"),
+};
 
 export const Focusable = forwardRef<HTMLDivElement, any>(function Focusable(props, ref) {
   const {
@@ -103,6 +143,7 @@ export const Focusable = forwardRef<HTMLDivElement, any>(function Focusable(prop
 });
 
 // ---------- context menu ----------
+const ctx = gamepadContextMenuClasses;
 let menuRoot: Root | null = null;
 let menuHost: HTMLDivElement | null = null;
 const closeMenu = () => {
@@ -129,7 +170,7 @@ export function showContextMenu(children: ReactNode, parent?: EventTarget) {
 
 export function Menu({ label, children }: { label: string; children?: ReactNode }) {
   return (
-    <div className="mock-menu">
+    <div className={`mock-menu ${ctx.contextMenuContents}`}>
       <div className="mock-menu-label">{label}</div>
       {children}
     </div>
@@ -139,8 +180,10 @@ export function Menu({ label, children }: { label: string; children?: ReactNode 
 export function MenuItem({ children, onSelected, tone }: { children?: ReactNode; onSelected?: () => void; tone?: string }) {
   return (
     <div
-      className={`mock-menu-item${tone === "destructive" ? " mock-destructive" : ""}`}
+      className={`mock-menu-item ${ctx.contextMenuItem}${tone === "destructive" ? " mock-destructive" : ""}`}
       tabIndex={0}
+      onFocus={(e) => e.currentTarget.classList.add(ctx.Focused)}
+      onBlur={(e) => e.currentTarget.classList.remove(ctx.Focused)}
       onClick={() => {
         closeMenu();
         onSelected?.();
@@ -152,6 +195,9 @@ export function MenuItem({ children, onSelected, tone }: { children?: ReactNode;
 }
 
 // ---------- Quick Access panel pieces ----------
+const dlg = gamepadDialogClasses;
+const field = `mock-field ${dlg.Field} ${dlg.HighlightOnFocus} ${dlg.WithBottomSeparatorStandard}`;
+
 export function PanelSection({ title, children }: { title?: string; children?: ReactNode }) {
   return (
     <div className="mock-section">
@@ -167,11 +213,12 @@ export function PanelSectionRow({ children }: { children?: ReactNode }) {
 
 export function ToggleField({ label, description, checked, onChange }: any) {
   return (
-    <div className="mock-field" tabIndex={0} onClick={() => onChange?.(!checked)}>
+    <div className={field} tabIndex={0} {...gpfocus} onClick={() => onChange?.(!checked)}>
       <div className="mock-field-top">
         <div className="mock-label">{label}</div>
-        <div className={`mock-toggle${checked ? " on" : ""}`}>
-          <div />
+        <div className={`mock-toggle ${dlg.Toggle}${checked ? " on" : ""}`}>
+          <div className={`mock-toggle-rail ${dlg.ToggleRail}`} />
+          <div className="mock-toggle-knob" />
         </div>
       </div>
       {description && <div className="mock-desc">{description}</div>}
@@ -182,7 +229,7 @@ export function ToggleField({ label, description, checked, onChange }: any) {
 export function SliderField({ label, value, min = 0, max = 100, showValue, valueSuffix = "", notchLabels }: any) {
   const pct = ((value - min) / (max - min)) * 100;
   return (
-    <div className="mock-field">
+    <div className={field} tabIndex={0} {...gpfocus}>
       <div className="mock-field-top">
         <div className="mock-label">{label}</div>
         {showValue && (
@@ -192,8 +239,7 @@ export function SliderField({ label, value, min = 0, max = 100, showValue, value
           </div>
         )}
       </div>
-      <div className="mock-slider">
-        <div className="mock-slider-fill" style={{ width: `${pct}%` }} />
+      <div className={`mock-slider ${sliderTrackClasses.SliderTrack}`} style={{ ["--pct" as any]: `${pct}%` }}>
         <div className="mock-slider-knob" style={{ left: `${pct}%` }} />
       </div>
       {notchLabels && (
@@ -209,12 +255,12 @@ export function SliderField({ label, value, min = 0, max = 100, showValue, value
 
 export function ButtonItem({ label, description, children, onClick }: any) {
   return (
-    <div className="mock-field">
+    <div className={field}>
       {label && <div className="mock-label">{label}</div>}
       {description && <div className="mock-desc">{description}</div>}
-      <div className="mock-button" tabIndex={0} onClick={onClick}>
+      <button className="DialogButton mock-button" {...gpfocus} onClick={onClick}>
         {children}
-      </div>
+      </button>
     </div>
   );
 }

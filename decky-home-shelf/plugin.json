@@ -8,9 +8,9 @@
       "home",
       "library",
       "oled",
-      "style"
+      "theme"
     ],
-    "description": "Steam's Home as a grid of your games' box art, newest played first, with no text. Auto-hiding top and bottom bars, true-black OLED-safe styling, and finished games hidden from Home (never from your Library).",
+    "description": "Steam's Home as a grid of your games' box art, newest played first, with no text; select one to go to its Library page. OLED black theme with purple highlights for all of Steam, auto-hiding bars, and finished games hidden from Home (never from your Library).",
     "image": ""
   }
 }

@@ -1,12 +1,13 @@
 import { footerClasses } from "@decky/ui";
+import { cls, findMod } from "./classes";
 
 /**
  * Slides Steam's top bar (clock, battery, search) and bottom bar (button hints) out of the way
  * while Home Shelf is on screen, and back in when asked. Everything is undone on dispose().
  *
- * The bottom bar is found by Steam's own class name; the top bar by what it looks like: the
- * full-width strip touching the top edge of the window. If either can't be found, it's simply
- * left alone.
+ * Both bars are found by Steam's own class names; as a fallback, by what they look like: the
+ * full-width strips touching the top and bottom edges of the window. If neither works, the bar
+ * is simply left alone.
  */
 export class Bars {
   private doc: Document;
@@ -69,8 +70,13 @@ export class Bars {
       this.mark(this.strip("top"), "top");
       this.mark(this.strip("bottom"), "bottom");
     }
-    const cls = footerClasses?.BasicFooter;
-    if (cls) this.doc.querySelectorAll<HTMLElement>(`.${cls}`).forEach((el) => this.mark(el, "bottom"));
+    const footer = cls(footerClasses as any, "BasicFooter");
+    if (footer) this.doc.querySelectorAll<HTMLElement>(footer).forEach((el) => this.mark(el, "bottom"));
+    // The top bar; the same component also heads Quick Access, which must be left alone.
+    const header = findMod((m) => m.Header && m.InQuickAccess);
+    const top = cls(header, "Header");
+    const inQam = cls(header, "InQuickAccess");
+    if (top && inQam) this.doc.querySelectorAll<HTMLElement>(`${top}:not(${inQam})`).forEach((el) => this.mark(el, "top"));
   }
 
   show() {

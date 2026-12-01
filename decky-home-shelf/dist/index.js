@@ -107,13 +107,37 @@ function Art({ urls, className, fallback, lazy, }) {
         }, onError: () => setState({ key, i: i + 1, loaded: false }) }, urls[i]));
 }
 
+/** Finds a Steam class module by the classes it's known to contain. */
+const findMod = (filter) => {
+    try {
+        return DFL.findClassModule(filter);
+    }
+    catch {
+        return undefined;
+    }
+};
+/** ".a.b" selector for a class map entry (entries can hold several space-separated classes). */
+const cls = (mod, key) => {
+    const v = mod?.[key];
+    if (typeof v !== "string" || !v.trim())
+        return undefined;
+    const esc = (s) => (globalThis.CSS?.escape ? globalThis.CSS.escape(s) : s);
+    return v
+        .trim()
+        .split(/\s+/)
+        .map((c) => "." + esc(c))
+        .join("");
+};
+/** Selector template: S`${a}${b}.gpfocus` gives undefined if any class is missing. */
+const S = (strings, ...parts) => parts.some((p) => !p) ? undefined : strings.reduce((acc, s, i) => acc + s + (parts[i] ?? ""), "");
+
 /**
  * Slides Steam's top bar (clock, battery, search) and bottom bar (button hints) out of the way
  * while Home Shelf is on screen, and back in when asked. Everything is undone on dispose().
  *
- * The bottom bar is found by Steam's own class name; the top bar by what it looks like: the
- * full-width strip touching the top edge of the window. If either can't be found, it's simply
- * left alone.
+ * Both bars are found by Steam's own class names; as a fallback, by what they look like: the
+ * full-width strips touching the top and bottom edges of the window. If neither works, the bar
+ * is simply left alone.
  */
 class Bars {
     constructor(root) {
@@ -191,9 +215,15 @@ class Bars {
             this.mark(this.strip("top"), "top");
             this.mark(this.strip("bottom"), "bottom");
         }
-        const cls = DFL.footerClasses?.BasicFooter;
-        if (cls)
-            this.doc.querySelectorAll(`.${cls}`).forEach((el) => this.mark(el, "bottom"));
+        const footer = cls(DFL.footerClasses, "BasicFooter");
+        if (footer)
+            this.doc.querySelectorAll(footer).forEach((el) => this.mark(el, "bottom"));
+        // The top bar; the same component also heads Quick Access, which must be left alone.
+        const header = findMod((m) => m.Header && m.InQuickAccess);
+        const top = cls(header, "Header");
+        const inQam = cls(header, "InQuickAccess");
+        if (top && inQam)
+            this.doc.querySelectorAll(`${top}:not(${inQam})`).forEach((el) => this.mark(el, "top"));
     }
     show() {
         this.hidden = false;
@@ -339,27 +369,13 @@ function artUrls(game, kind) {
     return Array.from(new Set(urls));
 }
 let lastOpen = 0;
+/** Straight to the game's page in your Library (where you launch it). */
 function openGame(game) {
     const now = Date.now();
     if (now - lastOpen < 600)
         return; // A press and click can both arrive for one tap
     lastOpen = now;
     DFL.Navigation.Navigate(`/library/app/${game.appid}`);
-}
-function playGame(game) {
-    const run = window.SteamClient?.Apps?.RunGame;
-    if (!game.installed || typeof run !== "function") {
-        openGame(game); // Steam's game page offers Install / Play
-        return;
-    }
-    let gameId = String(game.appid);
-    try {
-        gameId = game.overview.GetGameID?.() ?? gameId;
-    }
-    catch {
-        /* keep appid */
-    }
-    run(gameId, "", -1, 100);
 }
 function timeAgo(unixSeconds) {
     if (!unixSeconds)
@@ -404,6 +420,7 @@ const DEFAULTS = {
     blur: 0,
     dim: 60,
     idleSeconds: 60,
+    oledTheme: true,
 };
 const loadFromBackend = callable("get_settings");
 const saveToBackend = callable("save_settings");
@@ -426,6 +443,7 @@ function normalize(raw) {
         blur: clamp(s.blur, 0, 30, DEFAULTS.blur),
         dim: clamp(s.dim, 0, 95, DEFAULTS.dim),
         idleSeconds: clamp(s.idleSeconds, 0, 600, DEFAULTS.idleSeconds),
+        oledTheme: bool(s.oledTheme, DEFAULTS.oledTheme),
     };
 }
 let current = { ...DEFAULTS };
@@ -456,6 +474,14 @@ function flushSettings() {
         saveTimer = undefined;
         saveToBackend(current).catch(() => { });
     }
+}
+/** Calls `fn` now and on every change; returns an unsubscribe function. */
+function watchSettings(fn) {
+    listeners.add(fn);
+    fn(current);
+    return () => {
+        listeners.delete(fn);
+    };
 }
 function updateSettings(patch) {
     current = normalize({ ...current, ...patch });
@@ -533,13 +559,13 @@ const CSS = `
   border-radius: 6px;
   overflow: hidden;
   background: #000;
-  box-shadow: 0 0 0 1px rgba(255,255,255,.06);
+  box-shadow: 0 0 0 1px rgba(168,85,247,.10);
   transition: transform .16s ease, box-shadow .16s ease, filter 1.5s ease;
   cursor: pointer;
 }
 .hs-tile.hs-focused, .hs-tile.gpfocus, .hs-tile:focus-visible {
   transform: scale(1.06);
-  box-shadow: 0 0 0 3px #fff, 0 10px 30px rgba(0,0,0,.9);
+  box-shadow: 0 0 0 3px #a855f7, 0 0 24px 2px rgba(168,85,247,.55), 0 10px 30px rgba(0,0,0,.9);
   z-index: 2; outline: none;
   transition: transform .16s ease, box-shadow .16s ease, filter .2s ease;
 }
@@ -554,7 +580,7 @@ const CSS = `
 /* ---------- idle: fade the art away, dim the boxes ---------- */
 .hs-idle .hs-backdrop { opacity: 0; }
 .hs-idle .hs-tile { filter: brightness(.3); }
-.hs-idle .hs-tile.hs-focused, .hs-idle .hs-tile.gpfocus { box-shadow: 0 0 0 2px rgba(255,255,255,.3); }
+.hs-idle .hs-tile.hs-focused, .hs-idle .hs-tile.gpfocus { box-shadow: 0 0 0 2px rgba(168,85,247,.35); }
 
 @keyframes hs-fade { from { opacity: 0; } to { opacity: 1; } }
 `;
@@ -562,7 +588,7 @@ const CSS = `
 const DIR_UP = 9;
 const DIR_DOWN = 10;
 function showGameMenu(game, target, onHide) {
-    DFL.showContextMenu(SP_JSX.jsxs(DFL.Menu, { label: game.name, cancelText: "Cancel", children: [SP_JSX.jsx(DFL.MenuItem, { onSelected: () => playGame(game), children: game.installed ? "Play" : "Install" }), SP_JSX.jsx(DFL.MenuItem, { onSelected: () => openGame(game), children: "Game page" }), SP_JSX.jsx(DFL.MenuItem, { tone: "destructive", onSelected: () => onHide(game), children: "Hide from Home (finished)" })] }), target);
+    DFL.showContextMenu(SP_JSX.jsxs(DFL.Menu, { label: game.name, cancelText: "Cancel", children: [SP_JSX.jsx(DFL.MenuItem, { onSelected: () => openGame(game), children: "Game page" }), SP_JSX.jsx(DFL.MenuItem, { tone: "destructive", onSelected: () => onHide(game), children: "Hide from Home (finished)" })] }), target);
 }
 /** Crossfading full-screen art of a game over true black: its hero image, or its box art blown up. */
 function Backdrop({ game, blur, dim }) {
@@ -736,7 +762,7 @@ function HomeShelf({ stock }) {
     return (SP_JSX.jsxs("div", { className: `hs-root${idle ? " hs-idle" : ""}`, ref: rootRef, children: [SP_JSX.jsx("style", { children: CSS }), settings.backdrop && SP_JSX.jsx(Backdrop, { game: background, blur: settings.blur, dim: settings.dim }), SP_JSX.jsx("div", { className: "hs-scroller", ref: scrollerRef, children: SP_JSX.jsx("div", { className: "hs-grid", style: { ["--hs-cols"]: cols, transform: `translate(${shift.x}px, ${shift.y}px)` }, children: rows.map((line, r) => (SP_JSX.jsx(DFL.Focusable, { className: "hs-grid-row", "flow-children": "right", navEntryPreferPosition: DFL.NavEntryPositionPreferences.MAINTAIN_X, children: line.map((g, c) => (SP_JSX.jsx(Tile, { game: g, row: r, col: c, setRef: setRef, onFocusTile: onFocusTile, onHide: hide, onVertical: onVertical }, g.appid))) }, r))) }) })] }));
 }
 
-const note = { fontSize: 12, lineHeight: 1.4, color: "#9aa4b1", padding: "2px 0 6px" };
+const note = { fontSize: 12, lineHeight: 1.4, color: "#b9a7d1", padding: "2px 0 6px" };
 const IDLE_STEPS = [0, 30, 60, 120, 300];
 const idleLabel = (s) => (s === 0 ? "Never" : s < 60 ? `${s}s` : `${s / 60} min`);
 /** The Quick Access (⋯) panel: settings, and the list of games hidden from Home. */
@@ -747,7 +773,213 @@ function Panel() {
         .sort((a, b) => (a.game?.name ?? "").localeCompare(b.game?.name ?? "")), [s.hidden]);
     const recent = SP_REACT.useMemo(() => getGames(s, { limit: 12 }), [s]);
     const idleIndex = Math.max(0, IDLE_STEPS.indexOf(s.idleSeconds));
-    return (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs(DFL.PanelSection, { title: "Home", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Home Shelf", description: "Every game as box art, last played first.", checked: s.enabled, onChange: (enabled) => updateSettings({ enabled }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "Box art per row", value: s.columns, min: 4, max: 10, step: 1, showValue: true, onChange: (columns) => updateSettings({ columns }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Include games you haven't played", description: "Added after the played ones, A to Z.", checked: s.includeUnplayed, onChange: (includeUnplayed) => updateSettings({ includeUnplayed }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Include non-Steam games", checked: s.includeNonSteam, onChange: (includeNonSteam) => updateSettings({ includeNonSteam }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Auto-hide top and bottom bars", description: "On Home they slide away. Press up from the top row, or touch the top or bottom edge, to bring them back.", checked: s.autoHideBars, onChange: (autoHideBars) => updateSettings({ autoHideBars }) }) })] }), SP_JSX.jsxs(DFL.PanelSection, { title: "Background and OLED", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Game art background", description: "Off: pure black.", checked: s.backdrop, onChange: (backdrop) => updateSettings({ backdrop }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Follow the selected game", description: "Off: always the game you played last.", checked: s.followFocus, onChange: (followFocus) => updateSettings({ followFocus }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "Darken", value: s.dim, min: 0, max: 95, step: 5, showValue: true, valueSuffix: "%", onChange: (dim) => updateSettings({ dim }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "Blur", value: s.blur, min: 0, max: 30, step: 1, showValue: true, valueSuffix: "px", onChange: (blur) => updateSettings({ blur }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "Dim Home when idle", description: "Fades the background to black and darkens the box art until you press something.", value: idleIndex, min: 0, max: IDLE_STEPS.length - 1, step: 1, notchCount: IDLE_STEPS.length, notchLabels: IDLE_STEPS.map((v, i) => ({ notchIndex: i, label: idleLabel(v), value: i })), notchTicksVisible: true, onChange: (i) => updateSettings({ idleSeconds: IDLE_STEPS[i] ?? 60 }) }) })] }), SP_JSX.jsx(DFL.PanelSection, { title: `Hidden from Home (${hidden.length})`, children: hidden.length === 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: note, children: "Nothing hidden. On Home, press X on a game you've finished (or \u2630 \u203A Hide from Home). It stays in your Library." }) })) : (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: note, children: "Hidden only from Home. They're still in your Library and collections." }) }), hidden.map(({ appid, game }) => (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", label: game?.name ?? `App ${appid}`, description: game ? timeAgo(game.lastPlayed) : "No longer in your library", onClick: () => showOnHome(appid), children: "Show on Home again" }) }, appid))), hidden.length > 1 && (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => updateSettings({ hidden: [] }), children: "Show all on Home again" }) }))] })) }), SP_JSX.jsx(DFL.PanelSection, { title: "Last played", children: recent.length === 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: note, children: "No games to show." }) })) : (recent.map((g) => (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", label: g.name, description: timeAgo(g.lastPlayed), onClick: () => hideFromHome(g.appid), children: "Hide from Home" }) }, g.appid)))) })] }));
+    return (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs(DFL.PanelSection, { title: "Home", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Home Shelf", description: "Every game as box art, last played first. Select one to go to its page in your Library.", checked: s.enabled, onChange: (enabled) => updateSettings({ enabled }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "Box art per row", value: s.columns, min: 4, max: 10, step: 1, showValue: true, onChange: (columns) => updateSettings({ columns }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Include games you haven't played", description: "Added after the played ones, A to Z.", checked: s.includeUnplayed, onChange: (includeUnplayed) => updateSettings({ includeUnplayed }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Include non-Steam games", checked: s.includeNonSteam, onChange: (includeNonSteam) => updateSettings({ includeNonSteam }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Auto-hide top and bottom bars", description: "On Home they slide away. Press up from the top row, or touch the top or bottom edge, to bring them back.", checked: s.autoHideBars, onChange: (autoHideBars) => updateSettings({ autoHideBars }) }) })] }), SP_JSX.jsxs(DFL.PanelSection, { title: "Background and OLED", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "OLED black theme for all of Steam", description: "Black backgrounds and purple highlights in menus, Quick Access, the Library and game pages. Off: Steam's normal colours.", checked: s.oledTheme, onChange: (oledTheme) => updateSettings({ oledTheme }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Game art background", description: "Off: pure black.", checked: s.backdrop, onChange: (backdrop) => updateSettings({ backdrop }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Follow the selected game", description: "Off: always the game you played last.", checked: s.followFocus, onChange: (followFocus) => updateSettings({ followFocus }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "Darken", value: s.dim, min: 0, max: 95, step: 5, showValue: true, valueSuffix: "%", onChange: (dim) => updateSettings({ dim }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "Blur", value: s.blur, min: 0, max: 30, step: 1, showValue: true, valueSuffix: "px", onChange: (blur) => updateSettings({ blur }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "Dim Home when idle", description: "Fades the background to black and darkens the box art until you press something.", value: idleIndex, min: 0, max: IDLE_STEPS.length - 1, step: 1, notchCount: IDLE_STEPS.length, notchLabels: IDLE_STEPS.map((v, i) => ({ notchIndex: i, label: idleLabel(v), value: i })), notchTicksVisible: true, onChange: (i) => updateSettings({ idleSeconds: IDLE_STEPS[i] ?? 60 }) }) })] }), SP_JSX.jsx(DFL.PanelSection, { title: `Hidden from Home (${hidden.length})`, children: hidden.length === 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: note, children: "Nothing hidden. On Home, press X on a game you've finished (or \u2630 \u203A Hide from Home). It stays in your Library." }) })) : (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: note, children: "Hidden only from Home. They're still in your Library and collections." }) }), hidden.map(({ appid, game }) => (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", label: game?.name ?? `App ${appid}`, description: game ? timeAgo(game.lastPlayed) : "No longer in your library", onClick: () => showOnHome(appid), children: "Show on Home again" }) }, appid))), hidden.length > 1 && (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => updateSettings({ hidden: [] }), children: "Show all on Home again" }) }))] })) }), SP_JSX.jsx(DFL.PanelSection, { title: "Last played", children: recent.length === 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: note, children: "No games to show." }) })) : (recent.map((g) => (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", label: g.name, description: timeAgo(g.lastPlayed), onClick: () => hideFromHome(g.appid), children: "Hide from Home" }) }, g.appid)))) })] }));
+}
+
+/**
+ * OLED theme for all of Steam's Game Mode UI: true black wherever Steam paints a background,
+ * purple wherever it would use its blue/grey highlight.
+ *
+ * Steam's class names are hashed and change between builds, so every selector is built at
+ * runtime from Decky's class maps (or by looking the class up in Steam's own loaded styles).
+ * A rule whose class can't be found is simply skipped. Nothing here sets a background on
+ * <html> or <body>: the Quick Access and main menu windows float over your game and must stay
+ * see-through.
+ */
+const ACCENT = "#a855f7";
+const rule = (selectors, body) => {
+    const ok = selectors.filter(Boolean);
+    return ok.length ? `${ok.join(",\n")} { ${body} }\n` : "";
+};
+function buildThemeCss() {
+    // Modules Decky maps by name.
+    const ui = DFL.gamepadUIClasses;
+    const tabs = DFL.gamepadTabbedPageClasses;
+    const ctx = DFL.gamepadContextMenuClasses;
+    const qam = DFL.quickAccessMenuClasses;
+    const menu = DFL.mainMenuAppRunningClasses;
+    const dialog = DFL.gamepadDialogClasses;
+    const slider = DFL.gamepadSliderClasses;
+    const footer = DFL.footerClasses;
+    const lib = DFL.gamepadLibraryClasses;
+    const details = DFL.basicAppDetailsSectionStylerClasses;
+    const appDetails = DFL.appDetailsClasses;
+    const play = DFL.appActionButtonClasses;
+    const search = DFL.searchBarClasses;
+    const toast = DFL.toastClasses;
+    const asset = DFL.libraryAssetImageClasses;
+    // Modules found by the classes they're known to contain.
+    const header = findMod((m) => m.Header && m.InQuickAccess);
+    const home = findMod((m) => m.TabbedContent && m.RecentSection);
+    const sliderTrack = findMod((m) => m.SliderTrack && m.SliderControl);
+    const gsearch = findMod((m) => m.GamepadSearch);
+    const audio = findMod((m) => m.VolumePopin);
+    const paged = findMod((m) => m.PagedSettingsDialog_PageListColumn || m.PagedSettingDialog_ContentColumn);
+    const page = findMod((m) => m.GamepadPage && m.DialogBackground);
+    const downloads = findMod((m) => m.DownloadsPage);
+    const throbber = findMod((m) => m.PreloadThrobber && m.Container);
+    const libSettings = findMod((m) => m.LibrarySettings);
+    const content = findMod((m) => m.ContentManagement);
+    const basicCtx = findMod((m) => m !== ctx && m.contextMenuItem && m.Focused);
+    const BLACK = "background: #000";
+    let css = `:root {
+  --hs-accent: ${ACCENT};
+  --hs-accent-strong: #9333ea;
+  --hs-accent-soft: rgba(168, 85, 247, 0.24);
+  --hs-accent-text: #e9d5ff;
+  --hs-line: #24163a;
+  --hs-raised: #110a1c;
+}\n`;
+    // ---------- true black backgrounds ----------
+    css += rule([
+        S `${cls(ui, "BasicHome")}${cls(ui, "OpaqueBackground")}`,
+        cls(home, "TabbedContent"),
+        cls(lib, "GamepadLibrary"),
+        cls(appDetails, "ScrollContainer"),
+        cls(tabs, "TabContents"),
+        cls(tabs, "TabContentsScroll"),
+        cls(tabs, "TabHeaderRowWrapper"),
+        cls(qam, "QuickAccessMenu"),
+        cls(qam, "Tab"),
+        cls(menu, "Menu"),
+        cls(gsearch, "GamepadSearch"),
+        cls(audio, "VolumePopin"),
+        cls(downloads, "DownloadsPage"),
+        cls(paged, "PagedSettingDialog_ContentColumn"),
+        cls(paged, "PagedSettingsDialog_PageListColumn"),
+        S `${cls(page, "GamepadPage")}${cls(page, "DialogBackground")}`,
+        S `.BasicUI ${cls(libSettings, "LibrarySettings")}`,
+        S `.BasicUI ${cls(content, "ContentManagement")}`,
+        S `.BasicUI ${cls(asset, "GreyBackground")}`,
+        cls(toast, "StandardTemplateContainer"),
+        cls(toast, "StandardTemplate"),
+        cls(toast, "ShortTemplate"),
+        cls(toast, "PinnedTemplate"),
+        ".GamepadMode.friendlist",
+        ".GamepadMode.friendlist .FriendsListSteamDeckTabs",
+        ".GamepadMode.friendlist .TabPanelHeader",
+        ".GamepadMode .multiChatDialog",
+        ".multiChatDialog.GamepadMode",
+    ], BLACK);
+    css += rule([
+        cls(details, "AppDetailsRoot"),
+        S `${cls(dialog, "ModalPosition")} > ${cls(dialog, "GamepadDialogContent")}`,
+        cls(throbber, "Container"),
+        S `${cls(qam, "Menu")}::before`,
+        ".settings-container",
+        ".spinnyboi",
+    ], "background: #000 !important");
+    css += rule([cls(qam, "Title")], `${BLACK}; box-shadow: none`);
+    css += rule([S `${cls(header, "Header")}::before`, S `${cls(header, "Header")}${cls(header, "InQuickAccess")}`], `${BLACK} !important; box-shadow: none !important`);
+    css += rule([cls(footer, "BasicFooter")], `${BLACK} !important; border-top: 1px solid var(--hs-line) !important`);
+    css += rule([S `${cls(ui, "GamepadDialogOverlay")} .ModalOverlayBackground`], "background: rgba(0, 0, 0, 0.88) !important");
+    css += rule([cls(search, "SearchFieldBackground"), cls(search, "SearchBox")], "background: #000 !important; border: 1px solid var(--hs-line)");
+    // Context menus: black items, purple focus. (Not !important: that would break the focus colour.)
+    css += rule([cls(ctx, "contextMenuItem"), cls(basicCtx, "contextMenuItem")], BLACK);
+    css += rule([cls(ctx, "contextMenuContents")], `${BLACK}; box-shadow: 0 0 0 1px var(--hs-line), 0 12px 40px #000`);
+    css += rule([S `${cls(dialog, "Field")}${cls(dialog, "WithBottomSeparatorStandard")}::after`], "background: var(--hs-line)");
+    // ---------- purple accents ----------
+    css += rule([S `${cls(qam, "Tab")}${cls(qam, "Selected")}`, S `${cls(qam, "Tab")}${cls(qam, "Selected")}.gpfocus`], "background: var(--hs-accent-soft) !important; color: #fff");
+    css += rule([S `${cls(menu, "Item")}.gpfocus`], "background: var(--hs-accent-soft) !important");
+    css += rule([S `${cls(menu, "Item")} ${cls(menu, "ActiveDot")}`], "background: var(--hs-accent) !important");
+    css += rule([S `${cls(tabs, "Tab")}${cls(tabs, "Selected")}`], "background: var(--hs-accent-soft) !important; color: #fff !important");
+    css += rule([S `${cls(dialog, "Field")}${cls(dialog, "HighlightOnFocus")}.gpfocus`, S `${cls(dialog, "Field")}${cls(dialog, "HighlightOnFocus")}.gpfocuswithin`], "background: var(--hs-accent-soft) !important");
+    css += rule([S `${cls(dialog, "ToggleRail")}::before`], "background: var(--hs-accent) !important");
+    css += rule([cls(sliderTrack, "SliderTrack")], "--left-track-color: var(--hs-accent) !important");
+    css += rule([S `${cls(slider, "SliderNotchTick")}${cls(slider, "TickActive")}`], "background-color: var(--hs-accent) !important");
+    css += rule(["button.DialogButton"], "background: var(--hs-raised) !important; color: #fff");
+    css += rule(["button.DialogButton.gpfocus", "button.DialogButton:hover"], "background: var(--hs-accent-strong) !important; color: #fff !important");
+    css += rule([S `${cls(ctx, "contextMenuItem")}${cls(ctx, "Focused")}`, S `${cls(basicCtx, "contextMenuItem")}${cls(basicCtx, "Focused")}`], "background: var(--hs-accent-strong) !important; color: #fff !important");
+    // The Play button on a game's page.
+    css += rule([S `${cls(play, "Green")} ${cls(play, "ButtonChild")}`, S `.BasicUI ${cls(play, "Green")} ${cls(play, "ButtonChild")}`], "background: linear-gradient(to right, var(--hs-accent), var(--hs-accent-strong)) !important; color: #fff !important");
+    // Steam's focus pulse animations: grey -> purple.
+    for (const mod of [ui, tabs, ctx, qam]) {
+        if (!mod)
+            continue;
+        for (const [key, name] of Object.entries(mod)) {
+            if (!/^ItemFocusAnim-(darkGrey|darkerGrey|grey)(-nocolor)?$/.test(key) || typeof name !== "string")
+                continue;
+            const color = key.endsWith("-nocolor") ? "" : " color: #fff;";
+            css += `@keyframes ${name.trim().split(/\s+/)[0]} { 0% { background-color: rgba(168, 85, 247, 0.36);${color} } 100% { background-color: var(--hs-accent-soft);${color} } }\n`;
+        }
+    }
+    return css;
+}
+const STYLE_ID = "home-shelf-oled-theme";
+/** Puts the theme into Steam's main UI window and every Steam popup (Quick Access, menus, toasts). */
+class OledTheme {
+    constructor() {
+        this.docs = new Set();
+        this.css = "";
+    }
+    start() {
+        this.css = buildThemeCss();
+        const sweep = () => {
+            try {
+                const sp = DFL.findSP();
+                if (sp?.document)
+                    this.inject(sp.document);
+            }
+            catch {
+                /* Steam UI not ready yet */
+            }
+            try {
+                window.g_PopupManager?.GetPopups?.().forEach((p) => this.inject(p?.m_popup?.document));
+            }
+            catch {
+                /* no popups */
+            }
+        };
+        sweep();
+        // Steam's UI may still be starting up when Decky loads us.
+        let tries = 0;
+        this.retry = setInterval(() => {
+            sweep();
+            if (++tries > 20)
+                clearInterval(this.retry);
+        }, 3000);
+        try {
+            this.unsubscribe = window.g_PopupManager?.AddPopupCreatedCallback?.((popup) => {
+                // The new window's document needs a moment to exist.
+                [0, 300, 1500].forEach((ms) => setTimeout(() => this.inject(popup?.m_popup?.document), ms));
+            });
+        }
+        catch {
+            /* fine: main window is still themed */
+        }
+    }
+    inject(doc) {
+        if (!doc?.head || !this.css)
+            return;
+        let el = doc.getElementById(STYLE_ID);
+        if (!el) {
+            el = doc.createElement("style");
+            el.id = STYLE_ID;
+            doc.head.appendChild(el);
+        }
+        if (el.textContent !== this.css)
+            el.textContent = this.css;
+        this.docs.add(doc);
+    }
+    stop() {
+        clearInterval(this.retry);
+        try {
+            this.unsubscribe?.Unregister();
+        }
+        catch {
+            /* ignore */
+        }
+        this.unsubscribe = undefined;
+        this.docs.forEach((doc) => {
+            try {
+                doc.getElementById(STYLE_ID)?.remove();
+            }
+            catch {
+                /* window already gone */
+            }
+        });
+        this.docs.clear();
+    }
 }
 
 const HOME_ROUTE = "/library/home";
@@ -769,7 +1001,19 @@ class SafeHome extends SP_REACT.Component {
 }
 const withShelf = (stock) => (SP_JSX.jsx(SafeHome, { stock: stock, children: SP_JSX.jsx(HomeShelf, { stock: stock }) }));
 var index = definePlugin(() => {
-    initSettings();
+    // The OLED theme follows its setting (on by default) once settings have loaded.
+    const theme = new OledTheme();
+    let themeOn = false;
+    let stopWatching;
+    initSettings().then(() => {
+        stopWatching = watchSettings((s) => {
+            if (s.oledTheme && !themeOn)
+                theme.start();
+            if (!s.oledTheme && themeOn)
+                theme.stop();
+            themeOn = s.oledTheme;
+        });
+    });
     const patch = routerHook.addPatch(HOME_ROUTE, (props) => {
         const child = props?.children;
         if (!child)
@@ -790,6 +1034,8 @@ var index = definePlugin(() => {
         icon: SP_JSX.jsx(MdViewCarousel, {}),
         onDismount() {
             flushSettings();
+            stopWatching?.();
+            theme.stop();
             routerHook.removePatch(HOME_ROUTE, patch);
         },
     };

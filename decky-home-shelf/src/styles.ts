@@ -50,13 +50,13 @@ export const CSS = `
   border-radius: 6px;
   overflow: hidden;
   background: #000;
-  box-shadow: 0 0 0 1px rgba(255,255,255,.06);
+  box-shadow: 0 0 0 1px rgba(168,85,247,.10);
   transition: transform .16s ease, box-shadow .16s ease, filter 1.5s ease;
   cursor: pointer;
 }
 .hs-tile.hs-focused, .hs-tile.gpfocus, .hs-tile:focus-visible {
   transform: scale(1.06);
-  box-shadow: 0 0 0 3px #fff, 0 10px 30px rgba(0,0,0,.9);
+  box-shadow: 0 0 0 3px #a855f7, 0 0 24px 2px rgba(168,85,247,.55), 0 10px 30px rgba(0,0,0,.9);
   z-index: 2; outline: none;
   transition: transform .16s ease, box-shadow .16s ease, filter .2s ease;
 }
@@ -71,7 +71,7 @@ export const CSS = `
 /* ---------- idle: fade the art away, dim the boxes ---------- */
 .hs-idle .hs-backdrop { opacity: 0; }
 .hs-idle .hs-tile { filter: brightness(.3); }
-.hs-idle .hs-tile.hs-focused, .hs-idle .hs-tile.gpfocus { box-shadow: 0 0 0 2px rgba(255,255,255,.3); }
+.hs-idle .hs-tile.hs-focused, .hs-idle .hs-tile.gpfocus { box-shadow: 0 0 0 2px rgba(168,85,247,.35); }
 
 @keyframes hs-fade { from { opacity: 0; } to { opacity: 1; } }
 `;

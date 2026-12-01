@@ -152,26 +152,12 @@ export function artUrls(game: Game, kind: ArtKind): string[] {
 }
 
 let lastOpen = 0;
+/** Straight to the game's page in your Library (where you launch it). */
 export function openGame(game: Game) {
   const now = Date.now();
   if (now - lastOpen < 600) return; // A press and click can both arrive for one tap
   lastOpen = now;
   Navigation.Navigate(`/library/app/${game.appid}`);
-}
-
-export function playGame(game: Game) {
-  const run = (window as any).SteamClient?.Apps?.RunGame;
-  if (!game.installed || typeof run !== "function") {
-    openGame(game); // Steam's game page offers Install / Play
-    return;
-  }
-  let gameId = String(game.appid);
-  try {
-    gameId = game.overview.GetGameID?.() ?? gameId;
-  } catch {
-    /* keep appid */
-  }
-  run(gameId, "", -1, 100);
 }
 
 export function timeAgo(unixSeconds: number): string {
