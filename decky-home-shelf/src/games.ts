@@ -61,21 +61,27 @@ function toGame(a: AppOverview): Game {
   };
 }
 
-/** Games you've played, newest first. Games hidden from Home are left out unless asked for. */
-export function getRecentGames(settings: Settings, opts: { includeHidden?: boolean; limit?: number } = {}): Game[] {
+const sortName = (a: AppOverview) => ((a as any).sort_as || a.display_name || "").toLowerCase();
+
+/**
+ * Every game you've played, newest first, then (if asked) the ones you haven't, A-Z.
+ * Games hidden from Home are left out unless asked for.
+ */
+export function getGames(settings: Settings, opts: { includeHidden?: boolean; limit?: number } = {}): Game[] {
   const hidden = new Set(settings.hidden);
-  return allApps()
-    .filter(
-      (a) =>
-        a &&
-        (a.app_type === APP_TYPE_GAME || (settings.includeNonSteam && a.app_type === APP_TYPE_SHORTCUT)) &&
-        a.visible_in_game_list !== false && // respects Steam's own "Hide this game"
-        lastPlayedOf(a) > 0 &&
-        (opts.includeHidden || !hidden.has(a.appid)),
-    )
-    .sort((a, b) => lastPlayedOf(b) - lastPlayedOf(a))
-    .slice(0, opts.limit ?? settings.maxGames)
-    .map(toGame);
+  const games = allApps().filter(
+    (a) =>
+      a &&
+      (a.app_type === APP_TYPE_GAME || (settings.includeNonSteam && a.app_type === APP_TYPE_SHORTCUT)) &&
+      a.visible_in_game_list !== false && // respects Steam's own "Hide this game"
+      (opts.includeHidden || !hidden.has(a.appid)),
+  );
+  const played = games.filter((a) => lastPlayedOf(a) > 0).sort((a, b) => lastPlayedOf(b) - lastPlayedOf(a));
+  const unplayed = settings.includeUnplayed
+    ? games.filter((a) => lastPlayedOf(a) === 0).sort((a, b) => sortName(a).localeCompare(sortName(b)))
+    : [];
+  const all = played.concat(unplayed);
+  return (opts.limit ? all.slice(0, opts.limit) : all).map(toGame);
 }
 
 export function getGame(appid: number): Game | null {
@@ -192,11 +198,4 @@ export function timeAgo(unixSeconds: number): string {
     day: "numeric",
     year: then.getFullYear() === now.getFullYear() ? undefined : "numeric",
   })}`;
-}
-
-export function playtime(minutes: number): string | null {
-  if (!minutes) return null;
-  if (minutes < 60) return `${minutes} min played`;
-  const hrs = minutes / 60;
-  return `${hrs < 10 ? hrs.toFixed(1) : Math.round(hrs).toLocaleString()} hrs played`;
 }

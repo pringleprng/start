@@ -4,7 +4,18 @@ import { ReactNode, useEffect, useState } from "react";
  * An <img> that walks down a list of candidate URLs until one loads, then fades in.
  * Shows `fallback` when none of them load.
  */
-export function Art({ urls, className, fallback }: { urls: string[]; className?: string; fallback?: ReactNode }) {
+export function Art({
+  urls,
+  className,
+  fallback,
+  lazy,
+}: {
+  urls: string[];
+  className?: string;
+  fallback?: ReactNode;
+  /** Load only when scrolled near the screen (for big grids). */
+  lazy?: boolean;
+}) {
   const key = urls.join("|");
   const [state, setState] = useState({ key, i: 0, loaded: false });
 
@@ -22,6 +33,8 @@ export function Art({ urls, className, fallback }: { urls: string[]; className?:
       src={urls[i]}
       alt=""
       draggable={false}
+      loading={lazy ? "lazy" : undefined}
+      decoding="async"
       onLoad={(e) => {
         // A 1x1 "missing" placeholder counts as missing.
         const img = e.currentTarget;

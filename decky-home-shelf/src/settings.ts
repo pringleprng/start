@@ -1,34 +1,40 @@
 import { callable } from "@decky/api";
 import { useEffect, useState } from "react";
 
-export type TileSize = 0 | 1 | 2; // small, medium, large
-
 export interface Settings {
-  /** Replace the top of Home with the shelf. Off = Steam's normal Home. */
+  /** Replace Steam's Home with the grid. Off = Steam's normal Home. */
   enabled: boolean;
   /** App IDs hidden from Home (only from Home: Steam and the Library are untouched). */
   hidden: number[];
-  maxGames: number;
-  tileSize: TileSize;
+  /** Box art per row. */
+  columns: number;
+  /** Also show games you've never played, after the played ones (A-Z). */
+  includeUnplayed: boolean;
   includeNonSteam: boolean;
+  /** Slide Steam's top and bottom bars away on Home until you go up to them. */
+  autoHideBars: boolean;
+  /** The selected game's art behind the grid. */
+  backdrop: boolean;
   /** Background shows the selected game; off = always the most recently played one. */
   followFocus: boolean;
   blur: number;
   dim: number;
-  /** Show Steam's own Home sections (What's New, ...) under the shelf. */
-  showStockHome: boolean;
+  /** Seconds without input before Home dims itself (0 = never). */
+  idleSeconds: number;
 }
 
 export const DEFAULTS: Settings = {
   enabled: true,
   hidden: [],
-  maxGames: 20,
-  tileSize: 1,
+  columns: 7,
+  includeUnplayed: false,
   includeNonSteam: true,
+  autoHideBars: true,
+  backdrop: true,
   followFocus: true,
   blur: 0,
-  dim: 15,
-  showStockHome: false,
+  dim: 60,
+  idleSeconds: 60,
 };
 
 const loadFromBackend = callable<[], Partial<Settings> | null>("get_settings");
@@ -47,13 +53,15 @@ function normalize(raw: Partial<Settings> | null | undefined): Settings {
   return {
     enabled: bool(s.enabled, DEFAULTS.enabled),
     hidden,
-    maxGames: clamp(s.maxGames, 3, 60, DEFAULTS.maxGames),
-    tileSize: clamp(s.tileSize, 0, 2, DEFAULTS.tileSize) as TileSize,
+    columns: clamp(s.columns, 4, 10, DEFAULTS.columns),
+    includeUnplayed: bool(s.includeUnplayed, DEFAULTS.includeUnplayed),
     includeNonSteam: bool(s.includeNonSteam, DEFAULTS.includeNonSteam),
+    autoHideBars: bool(s.autoHideBars, DEFAULTS.autoHideBars),
+    backdrop: bool(s.backdrop, DEFAULTS.backdrop),
     followFocus: bool(s.followFocus, DEFAULTS.followFocus),
     blur: clamp(s.blur, 0, 30, DEFAULTS.blur),
-    dim: clamp(s.dim, 0, 90, DEFAULTS.dim),
-    showStockHome: bool(s.showStockHome, DEFAULTS.showStockHome),
+    dim: clamp(s.dim, 0, 95, DEFAULTS.dim),
+    idleSeconds: clamp(s.idleSeconds, 0, 600, DEFAULTS.idleSeconds),
   };
 }
 

@@ -38,40 +38,59 @@ const focusTile = async (page, n) => {
   await settle(page);
 };
 
-async function open(query = "") {
+async function open(query = "", settings = null) {
   const page = await ctx.newPage();
   page.on("pageerror", (e) => console.error("page error:", e.message));
   await page.goto(base + "index.html" + query);
-  await page.evaluate(() => localStorage.clear());
+  await page.evaluate((s) => {
+    localStorage.clear();
+    if (s) localStorage.setItem("home-shelf-preview-settings", JSON.stringify(s));
+  }, settings);
   await page.reload();
   await page.waitForSelector(".hs-tile");
-  await settle(page, 1200);
+  await settle(page, 2000); // bars slide away after 1.5 s
   return page;
 }
 
-// 1. Home as it opens: most recently played game first, its art as the background.
+// 1. Home: every game as box art, last played first, bars hidden, first game's art behind.
 let page = await open();
 await focusTile(page, 0);
 await shot(page, "home.jpg");
 
-// 2. Move along the shelf: the background follows the selected game.
-await focusTile(page, 2);
+// 2. Further down the grid: the background follows the selected game.
+await page.keyboard.press("ArrowDown");
+await settle(page, 300);
+await page.keyboard.press("ArrowRight");
+await page.keyboard.press("ArrowRight");
+await settle(page, 1200);
 await shot(page, "home-selected.jpg");
 
-// 3. ☰ (Options) on a game: the menu with "Hide from Home".
-await focusTile(page, 3);
+// 3. Back on the top row, press up once more: the top and bottom bars come back.
+await page.keyboard.press("ArrowUp");
+await settle(page, 400);
+await page.keyboard.press("ArrowUp");
+await settle(page, 700);
+await shot(page, "bars-shown.jpg");
+
+// 4. ☰ (Options) on a game: Play, Game page, Hide from Home.
+await page.keyboard.press("ArrowRight");
+await settle(page, 700);
 await page.keyboard.press("m");
 await settle(page, 500);
 await shot(page, "options-menu.jpg");
-
-// 4. Hide it (X): gone from Home, focus moves on, Undo appears.
-await page.locator(".mock-destructive").click();
-await settle(page, 1200);
-await shot(page, "after-hide.jpg");
 await page.close();
 
-// 5. Quick Access (⋯) › Home Shelf: settings, then the hidden list further down.
+// 5. Idle: the art fades to black and the boxes dim (shortest setting, 30 s).
+page = await open("", { hidden: [1013, 1014], idleSeconds: 30 });
+await focusTile(page, 0);
+await page.waitForTimeout(32000);
+await shot(page, "idle.jpg");
+await page.close();
+
+// 6. Quick Access (⋯) › Home Shelf: settings, then the hidden list further down.
 page = await open("?qam");
+await page.locator(".mock-field[tabindex]").first().focus(); // as on the Deck: focus is in Quick Access
+await settle(page, 600);
 await shot(page, "quick-access.jpg");
 await page.evaluate(() => {
   const c = document.querySelector(".qam-content");

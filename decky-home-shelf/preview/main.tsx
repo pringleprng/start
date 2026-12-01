@@ -23,7 +23,8 @@ const overviews = GAMES.map((g: any) => {
 (window as any).appStore = {
   allApps: overviews,
   GetAppOverviewByAppID: (id: number) => overviews.find((o: any) => o.appid === id) ?? null,
-  GetCustomVerticalCapsuleURLs: (o: any) => [`art/${o.appid}_p.svg`],
+  GetCustomVerticalCapsuleURLs: (o: any) => (byId.get(o.appid)?.noPortrait ? [] : [`art/${o.appid}_p.svg`]),
+  GetCustomLandcapeImageURLs: (o: any) => [`art/${o.appid}_header.svg`],
   GetCustomHeroImageURLs: (o: any) => (byId.get(o.appid)?.noHero ? [] : [`art/${o.appid}_hero.svg`]),
   GetCustomLogoImageURLs: (o: any) => (byId.get(o.appid)?.noLogo ? [] : [`art/${o.appid}_logo.svg`]),
 };
@@ -47,7 +48,7 @@ function Footer() {
     return () => document.removeEventListener("focusin", update);
   }, []);
   return (
-    <div className="steam-footer">
+    <div className="steam-footer mock-basic-footer">
       {legend.menu && (
         <span>
           <Glyph k="menu" /> {legend.menu}

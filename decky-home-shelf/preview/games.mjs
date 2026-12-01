@@ -17,3 +17,26 @@ export const GAMES = [
   { appid: 1013, name: "Paper Kingdoms", hoursAgo: 30, minutes: 2210, motif: "mountains", palette: ["#2a1a0a", "#e0b070", "#fff6dd", "#8a6a40", "#5a4020", "#2a1a08"], hidden: true },
   { appid: 1014, name: "Last Light", hoursAgo: 96, minutes: 1890, motif: "sea", palette: ["#000814", "#003566", "#ffd60a", "#001d3d", "#000f22", "#00060f"], hidden: true },
 ];
+
+// More made-up games so the grid fills up: colours from a hue, motifs in turn.
+const MORE = [
+  "Velvet Static", "Rune Harbor", "Clockwork Bloom", "Quiet Orbit", "Salt and Ash", "Lantern Bay",
+  "Hex Garden", "Polar Echo", "Copper Coast", "Wild Meridian", "Night Market", "Amber Signal",
+  "Drift Valley", "Hollow Sun", "Paper Moons", "Signal Fire", "Tin Soldiers", "Coral Deep",
+];
+const MOTIFS = ["mountains", "city", "sea", "forest", "planet"];
+const hsl = (h, s, l) => `hsl(${h} ${s}% ${l}%)`;
+MORE.forEach((name, i) => {
+  const h = (i * 47 + 20) % 360;
+  GAMES.push({
+    appid: 1100 + i,
+    name,
+    hoursAgo: 2500 + i * 400,
+    minutes: 300 + i * 90,
+    motif: MOTIFS[i % MOTIFS.length],
+    serif: i % 3 === 0,
+    palette: [hsl(h, 55, 8), hsl(h, 60, 42), hsl((h + 40) % 360, 95, 80), hsl(h, 45, 26), hsl(h, 50, 16), hsl(h, 55, 7)],
+    // One game with no box art at all, to show the wide-art fallback.
+    ...(name === "Night Market" ? { noPortrait: true } : {}),
+  });
+});

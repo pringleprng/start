@@ -1,16 +1,14 @@
-import { Focusable, Menu, MenuItem, showContextMenu } from "@decky/ui";
+import { Focusable, Menu, MenuItem, NavEntryPositionPreferences, showContextMenu } from "@decky/ui";
 import { toaster } from "@decky/api";
-import { FocusEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Art } from "./Art";
-import { Game, artUrls, getRecentGames, openGame, playGame, playtime, timeAgo } from "./games";
-import { hideFromHome, showOnHome, useSettings } from "./settings";
+import { Bars } from "./bars";
+import { Game, artUrls, getGames, openGame, playGame } from "./games";
+import { hideFromHome, useSettings } from "./settings";
 import { CSS } from "./styles";
 
-const TILE_SIZES = [
-  { w: 150, h: 225 },
-  { w: 190, h: 285 },
-  { w: 228, h: 342 },
-];
+const DIR_UP = 9;
+const DIR_DOWN = 10;
 
 function showGameMenu(game: Game, target: EventTarget | undefined, onHide: (g: Game) => void) {
   showContextMenu(
@@ -25,21 +23,19 @@ function showGameMenu(game: Game, target: EventTarget | undefined, onHide: (g: G
   );
 }
 
-/** Crossfading full-screen artwork of a game: its hero image, or its cover blown up if it has none. */
+/** Crossfading full-screen art of a game over true black: its hero image, or its box art blown up. */
 function Backdrop({ game, blur, dim }: { game: Game | null; blur: number; dim: number }) {
   const [layers, setLayers] = useState<{ game: Game; n: number }[]>(game ? [{ game, n: 0 }] : []);
   const counter = useRef(0);
 
   useEffect(() => {
     if (!game) return undefined;
-    // Wait a moment so flicking through the shelf doesn't load every hero on the way.
+    // Wait a moment so flicking through the grid doesn't load every hero on the way.
     const t = setTimeout(() => {
       setLayers((prev) =>
-        prev[prev.length - 1]?.game.appid === game.appid
-          ? prev
-          : [...prev.slice(-1), { game, n: ++counter.current }],
+        prev[prev.length - 1]?.game.appid === game.appid ? prev : [...prev.slice(-1), { game, n: ++counter.current }],
       );
-    }, 140);
+    }, 160);
     return () => clearTimeout(t);
   }, [game?.appid]);
 
@@ -50,32 +46,32 @@ function Backdrop({ game, blur, dim }: { game: Game | null; blur: number; dim: n
           <Art
             urls={artUrls(g, "hero")}
             className="hs-hero"
-            fallback={
-              <Art urls={artUrls(g, "portrait")} className="hs-hero hs-hero-from-cover" fallback={<div className="hs-hero-none" />} />
-            }
+            fallback={<Art urls={artUrls(g, "portrait")} className="hs-hero hs-hero-from-cover" />}
           />
         </div>
       ))}
-      <div className="hs-shade" />
       <div className="hs-dim" style={{ opacity: dim / 100 }} />
+      <div className="hs-vignette" />
     </div>
   );
 }
 
 function Tile({
   game,
-  size,
-  selected,
+  row,
+  col,
   setRef,
   onFocusTile,
   onHide,
+  onVertical,
 }: {
   game: Game;
-  size: { w: number; h: number };
-  selected: boolean;
+  row: number;
+  col: number;
   setRef: (appid: number, el: HTMLDivElement | null) => void;
   onFocusTile: (g: Game) => void;
   onHide: (g: Game) => void;
+  onVertical: (row: number, col: number, dir: number, e: Event) => void;
 }) {
   const el = useRef<HTMLDivElement | null>(null);
   const ref = useCallback(
@@ -90,10 +86,9 @@ function Tile({
   return (
     <Focusable
       ref={ref}
-      className={`hs-tile${selected ? " hs-selected" : ""}`}
+      className="hs-tile"
       focusClassName="hs-focused"
       noFocusRing
-      style={{ width: size.w, height: size.h }}
       onActivate={() => openGame(game)}
       onClick={() => openGame(game)}
       onOKActionDescription="Game page"
@@ -103,6 +98,10 @@ function Tile({
       onOptionsActionDescription="Options"
       onMenuButton={menu}
       onMenuActionDescription="Options"
+      onGamepadDirection={(e) => {
+        const dir = e.detail?.button;
+        if (dir === DIR_UP || dir === DIR_DOWN) onVertical(row, col, dir, e);
+      }}
       onFocus={() => onFocusTile(game)}
       onGamepadFocus={() => onFocusTile(game)}
       onContextMenu={(e) => {
@@ -111,52 +110,33 @@ function Tile({
       }}
     >
       <Art
+        lazy
         urls={artUrls(game, "portrait")}
         className="hs-tile-art"
-        fallback={
-          <div className="hs-tile-fallback">
-            <span>{game.name}</span>
-          </div>
-        }
+        fallback={<Art lazy urls={artUrls(game, "landscape")} className="hs-tile-art hs-tile-art-wide" />}
       />
-      <div className="hs-tile-name">{game.name}</div>
     </Focusable>
   );
 }
 
-function ActionButton({ children, onActivate, primary }: { children: ReactNode; onActivate: () => void; primary?: boolean }) {
-  // A press and a tap can both report for one press: act once.
-  const last = useRef(0);
-  const fire = () => {
-    const now = Date.now();
-    if (now - last.current < 600) return;
-    last.current = now;
-    onActivate();
-  };
-  return (
-    <Focusable
-      className={`hs-btn${primary ? " hs-btn-primary" : ""}`}
-      focusClassName="hs-focused"
-      noFocusRing
-      onActivate={fire}
-      onClick={fire}
-    >
-      {children}
-    </Focusable>
-  );
-}
+const chunk = <T,>(items: T[], size: number): T[][] => {
+  const rows: T[][] = [];
+  for (let i = 0; i < items.length; i += size) rows.push(items.slice(i, i + size));
+  return rows;
+};
 
-/** Replaces the top of Steam's Home page. `stock` is Steam's own Home, shown underneath when enabled. */
+/** Replaces Steam's Home page: every game as box art, newest played first. No text. */
 export function HomeShelf({ stock }: { stock?: ReactNode }) {
   const settings = useSettings();
   const [tick, setTick] = useState(0);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [lastHidden, setLastHidden] = useState<Game | null>(null);
-  const tiles = useRef(new Map<number, HTMLDivElement>());
-  const rowRef = useRef<HTMLDivElement>(null);
+  const [idle, setIdle] = useState(false);
+  const [shift, setShift] = useState({ x: 0, y: 0 });
+  const rootRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const topRef = useRef<HTMLDivElement>(null);
+  const tiles = useRef(new Map<number, HTMLDivElement>());
   const pendingFocus = useRef<number | null>(null);
+  const bars = useRef<Bars | null>(null);
 
   // Pick up a game you just closed without needing to leave Home.
   useEffect(() => {
@@ -164,35 +144,100 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     return () => clearInterval(id);
   }, []);
 
-  const games = useMemo(() => getRecentGames(settings), [settings, tick]);
+  const games = useMemo(() => getGames(settings), [settings, tick]);
+  const cols = settings.columns;
+  const rows = useMemo(() => chunk(games, cols), [games, cols]);
   const selected = games.find((g) => g.appid === selectedId) ?? games[0] ?? null;
   const background = settings.followFocus ? selected : games[0] ?? null;
-  const size = TILE_SIZES[settings.tileSize] ?? TILE_SIZES[1];
 
   const setRef = useCallback((appid: number, el: HTMLDivElement | null) => {
     if (el) tiles.current.set(appid, el);
     else tiles.current.delete(appid);
   }, []);
 
+  // Top and bottom bars: out of the way until you go up to them.
+  useEffect(() => {
+    if (!settings.enabled || !settings.autoHideBars || !rootRef.current) return undefined;
+    const b = new Bars(rootRef.current);
+    bars.current = b;
+    const t = setTimeout(() => b.hide(), 1500);
+    return () => {
+      clearTimeout(t);
+      b.dispose();
+      bars.current = null;
+    };
+  }, [settings.enabled, settings.autoHideBars]);
+
+  // OLED: dim when nobody's touching anything.
+  useEffect(() => {
+    setIdle(false);
+    const doc = rootRef.current?.ownerDocument;
+    if (!settings.enabled || !settings.idleSeconds || !doc) return undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    const wake = () => {
+      setIdle(false);
+      clearTimeout(timer);
+      timer = setTimeout(() => setIdle(true), settings.idleSeconds * 1000);
+    };
+    const events = ["keydown", "pointerdown", "pointermove", "wheel", "touchstart", "focusin", "vgp_onbuttondown"];
+    events.forEach((ev) => doc.addEventListener(ev, wake, true));
+    wake();
+    return () => {
+      clearTimeout(timer);
+      events.forEach((ev) => doc.removeEventListener(ev, wake, true));
+    };
+  }, [settings.enabled, settings.idleSeconds]);
+
+  // OLED: nudge the whole grid a pixel or two every couple of minutes.
+  useEffect(() => {
+    const id = setInterval(() => {
+      const r = () => Math.round(Math.random() * 4 - 2);
+      setShift({ x: r(), y: r() });
+    }, 120000);
+    return () => clearInterval(id);
+  }, []);
+
   const keepInView = (el: HTMLElement) => {
-    const row = rowRef.current;
-    if (!row) return;
-    const margin = el.offsetWidth * 0.75;
-    const left = el.offsetLeft;
-    const right = left + el.offsetWidth;
-    if (left - margin < row.scrollLeft) {
-      row.scrollTo({ left: Math.max(0, left - margin), behavior: "smooth" });
-    } else if (right + margin > row.scrollLeft + row.clientWidth) {
-      row.scrollTo({ left: right + margin - row.clientWidth, behavior: "smooth" });
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const box = scroller.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const margin = 28;
+    if (r.top < box.top + margin) {
+      scroller.scrollTo({ top: scroller.scrollTop + r.top - box.top - margin, behavior: "smooth" });
+    } else if (r.bottom > box.bottom - margin) {
+      scroller.scrollTo({ top: scroller.scrollTop + r.bottom - box.bottom + margin, behavior: "smooth" });
     }
   };
 
   const onFocusTile = useCallback((g: Game) => {
     setSelectedId(g.appid);
+    bars.current?.hide();
     const el = tiles.current.get(g.appid);
     if (el) keepInView(el);
-    scrollerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
+
+  // Up/Down: same column in the row above/below (the last box if that row is shorter).
+  // Up from the top row brings the top and bottom bars back.
+  const onVertical = useCallback(
+    (row: number, col: number, dir: number, e: Event) => {
+      const target = dir === DIR_UP ? row - 1 : row + 1;
+      if (target < 0) {
+        bars.current?.show();
+        return;
+      }
+      const line = rows[target];
+      if (!line) return;
+      const g = line[Math.min(col, line.length - 1)];
+      const el = g && tiles.current.get(g.appid);
+      if (el) {
+        e.preventDefault();
+        e.stopPropagation();
+        el.focus();
+      }
+    },
+    [rows],
+  );
 
   const hide = useCallback(
     (g: Game) => {
@@ -200,7 +245,6 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
       const next = games[i + 1] ?? games[i - 1] ?? null;
       pendingFocus.current = next?.appid ?? null;
       setSelectedId(next?.appid ?? null);
-      setLastHidden(g);
       hideFromHome(g.appid);
       try {
         toaster.toast({ title: "Hidden from Home", body: `${g.name} is still in your Library.` });
@@ -211,15 +255,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     [games],
   );
 
-  const undo = () => {
-    if (!lastHidden) return;
-    showOnHome(lastHidden.appid);
-    pendingFocus.current = lastHidden.appid;
-    setSelectedId(lastHidden.appid);
-    setLastHidden(null);
-  };
-
-  // After hiding (or undoing), put focus back on a game instead of losing it.
+  // After hiding, put focus on the box that took its place instead of losing it.
   useEffect(() => {
     if (pendingFocus.current == null) return;
     const el = tiles.current.get(pendingFocus.current);
@@ -227,91 +263,39 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     el?.focus();
   }, [games]);
 
-  // Steam's own Home below the shelf: scroll whatever gets focus there into view.
-  const onFocusCapture = (e: FocusEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement;
-    if (topRef.current?.contains(target)) return;
-    const box = scrollerRef.current?.getBoundingClientRect();
-    const r = target.getBoundingClientRect();
-    if (box && (r.top < box.top + 60 || r.bottom > box.bottom - 60)) {
-      target.scrollIntoView({ block: "center", behavior: "smooth" });
-    }
-  };
-
   if (!settings.enabled) return <>{stock ?? null}</>;
 
-  const hiddenCount = settings.hidden.length;
-  const time = selected ? playtime(selected.minutes) : null;
-
   return (
-    <div className="hs-root">
+    <div className={`hs-root${idle ? " hs-idle" : ""}`} ref={rootRef}>
       <style>{CSS}</style>
-      <Backdrop game={background} blur={settings.blur} dim={settings.dim} />
-      <div className="hs-scroller" ref={scrollerRef} onFocusCapture={onFocusCapture}>
-        <div className="hs-top" ref={topRef}>
-          <div className="hs-heading">
-            <span>Recently played</span>
-            {hiddenCount > 0 && (
-              <span className="hs-heading-note">
-                {hiddenCount} finished game{hiddenCount === 1 ? "" : "s"} hidden
-              </span>
-            )}
-          </div>
-
-          {games.length > 0 ? (
-            <Focusable className="hs-row" flow-children="right" ref={rowRef} style={{ height: size.h + 44 }}>
-              {games.map((g) => (
+      {settings.backdrop && <Backdrop game={background} blur={settings.blur} dim={settings.dim} />}
+      <div className="hs-scroller" ref={scrollerRef}>
+        <div
+          className="hs-grid"
+          style={{ ["--hs-cols" as any]: cols, transform: `translate(${shift.x}px, ${shift.y}px)` }}
+        >
+          {rows.map((line, r) => (
+            <Focusable
+              key={r}
+              className="hs-grid-row"
+              flow-children="right"
+              navEntryPreferPosition={NavEntryPositionPreferences.MAINTAIN_X}
+            >
+              {line.map((g, c) => (
                 <Tile
                   key={g.appid}
                   game={g}
-                  size={size}
-                  selected={selected?.appid === g.appid}
+                  row={r}
+                  col={c}
                   setRef={setRef}
                   onFocusTile={onFocusTile}
                   onHide={hide}
+                  onVertical={onVertical}
                 />
               ))}
-              <div className="hs-row-end" />
             </Focusable>
-          ) : (
-            <div className="hs-empty" style={{ height: size.h + 44 }}>
-              <div className="hs-empty-title">
-                {hiddenCount > 0 ? "Everything you've played is hidden from Home" : "Nothing played yet"}
-              </div>
-              <div>
-                {hiddenCount > 0
-                  ? "Bring games back from Quick Access (⋯) › Home Shelf."
-                  : "Games you play show up here, newest first."}
-              </div>
-            </div>
-          )}
-
-          {selected && (
-            <div className="hs-details">
-              <div className="hs-logo-box" key={selected.appid}>
-                <Art urls={artUrls(selected, "logo")} className="hs-logo" fallback={<div className="hs-title">{selected.name}</div>} />
-              </div>
-              <div className="hs-meta">
-                <span>{timeAgo(selected.lastPlayed)}</span>
-                {time && <span className="hs-sep">{time}</span>}
-                {selected.isShortcut && <span className="hs-chip">Non-Steam</span>}
-                {!selected.installed && <span className="hs-chip">Not installed</span>}
-              </div>
-              <Focusable className="hs-actions" flow-children="right">
-                <ActionButton primary onActivate={() => playGame(selected)}>
-                  {selected.installed ? "▶  Play" : "Install"}
-                </ActionButton>
-                <ActionButton onActivate={() => openGame(selected)}>Game page</ActionButton>
-                <ActionButton onActivate={() => hide(selected)}>Hide from Home</ActionButton>
-                {lastHidden && (
-                  <ActionButton onActivate={undo}>Undo hide: {lastHidden.name}</ActionButton>
-                )}
-              </Focusable>
-            </div>
-          )}
+          ))}
         </div>
-
-        {settings.showStockHome && stock ? <div className="hs-stock">{stock}</div> : null}
       </div>
     </div>
   );

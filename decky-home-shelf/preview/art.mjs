@@ -113,7 +113,8 @@ function titleText(g, x, y, size, anchor = "middle") {
 export function writeArt(dir) {
   mkdirSync(dir, { recursive: true });
   for (const g of GAMES) {
-    writeFileSync(join(dir, `${g.appid}_p.svg`), svg(600, 900, scene(g, 600, 900) + titleText(g, 300, 130, 76)));
+    if (!g.noPortrait) writeFileSync(join(dir, `${g.appid}_p.svg`), svg(600, 900, scene(g, 600, 900) + titleText(g, 300, 130, 76)));
+    writeFileSync(join(dir, `${g.appid}_header.svg`), svg(920, 430, scene(g, 920, 430) + titleText(g, 460, 230, 70)));
     if (!g.noHero) writeFileSync(join(dir, `${g.appid}_hero.svg`), svg(1920, 620, scene(g, 1920, 620)));
     if (!g.noLogo) {
       const fam = g.serif ? "DejaVu Serif, serif" : "Inter Display, Inter, sans-serif";

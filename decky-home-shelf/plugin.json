@@ -4,8 +4,13 @@
   "flags": [],
   "api_version": 1,
   "publish": {
-    "tags": ["home", "library", "style"],
-    "description": "Fills the top of Home with your games in the order you last played them, over the selected game's own artwork. Hide games you've finished from Home without hiding them in your Library.",
+    "tags": [
+      "home",
+      "library",
+      "oled",
+      "style"
+    ],
+    "description": "Steam's Home as a grid of your games' box art, newest played first, with no text. Auto-hiding top and bottom bars, true-black OLED-safe styling, and finished games hidden from Home (never from your Library).",
     "image": ""
   }
 }

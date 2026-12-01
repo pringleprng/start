@@ -1,7 +1,7 @@
 {
   "name": "home-shelf",
   "version": "1.0.0",
-  "description": "Decky Loader plugin: a Home page shelf of your recently played games over the game's own artwork, with games you've finished hidden from Home (never from your Library).",
+  "description": "Decky Loader plugin: Steam's Home as a grid of your games' box art, newest played first, with no text. Auto-hiding top and bottom bars, true-black OLED-safe styling, and finished games hidden from Home (never from your Library).",
   "type": "module",
   "private": true,
   "scripts": {

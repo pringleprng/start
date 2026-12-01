@@ -4,6 +4,14 @@ import { ReactNode, forwardRef, useState } from "react";
 import { createRoot, Root } from "react-dom/client";
 
 export const staticClasses = { Title: "mock-title" };
+export const footerClasses = { BasicFooter: "mock-basic-footer" };
+export enum NavEntryPositionPreferences {
+  FIRST,
+  LAST,
+  MAINTAIN_X,
+  MAINTAIN_Y,
+  PREFERRED_CHILD,
+}
 export const Navigation = { Navigate: (path: string) => console.log("[mock] navigate", path) };
 export function afterPatch() {
   return { unpatch() {} };
@@ -35,7 +43,7 @@ export const Focusable = forwardRef<HTMLDivElement, any>(function Focusable(prop
     navEntryPreferPosition: _nep,
     onButtonDown: _bd,
     onButtonUp: _bu,
-    onGamepadDirection: _gd,
+    onGamepadDirection,
     className,
     onFocus,
     onBlur,
@@ -71,6 +79,19 @@ export const Focusable = forwardRef<HTMLDivElement, any>(function Focusable(prop
       }}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
+        // Arrow keys stand in for the D-pad: left/right along a row, up/down via the component.
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          const sibs = [...(e.currentTarget.parentElement?.children ?? [])] as HTMLElement[];
+          const i = sibs.indexOf(e.currentTarget);
+          sibs[e.key === "ArrowLeft" ? i - 1 : i + 1]?.focus();
+          e.preventDefault();
+        }
+        if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+          onGamepadDirection?.(
+            new CustomEvent("vgp_ondirection", { detail: { button: e.key === "ArrowUp" ? 9 : 10 }, cancelable: true }),
+          );
+          e.preventDefault();
+        }
         if (e.key === "Enter") onActivate?.(e);
         if (e.key === "x") onSecondaryButton?.(e);
         if (e.key === "m") (onMenuButton ?? onOptionsButton)?.(e);

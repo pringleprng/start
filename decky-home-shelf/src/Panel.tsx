@@ -1,13 +1,17 @@
 import { ButtonItem, PanelSection, PanelSectionRow, SliderField, ToggleField } from "@decky/ui";
 import { useMemo } from "react";
-import { getGame, getRecentGames, timeAgo } from "./games";
+import { getGame, getGames, timeAgo } from "./games";
 import { hideFromHome, showOnHome, updateSettings, useSettings } from "./settings";
 
 const note = { fontSize: 12, lineHeight: 1.4, color: "#9aa4b1", padding: "2px 0 6px" } as const;
 
+const IDLE_STEPS = [0, 30, 60, 120, 300];
+const idleLabel = (s: number) => (s === 0 ? "Never" : s < 60 ? `${s}s` : `${s / 60} min`);
+
 /** The Quick Access (⋯) panel: settings, and the list of games hidden from Home. */
 export function Panel() {
   const s = useSettings();
+
   const hidden = useMemo(
     () =>
       s.hidden
@@ -15,7 +19,8 @@ export function Panel() {
         .sort((a, b) => (a.game?.name ?? "").localeCompare(b.game?.name ?? "")),
     [s.hidden],
   );
-  const recent = useMemo(() => getRecentGames(s, { limit: 12 }), [s]);
+  const recent = useMemo(() => getGames(s, { limit: 12 }), [s]);
+  const idleIndex = Math.max(0, IDLE_STEPS.indexOf(s.idleSeconds));
 
   return (
     <>
@@ -23,37 +28,28 @@ export function Panel() {
         <PanelSectionRow>
           <ToggleField
             label="Home Shelf"
-            description="Your games, last played first, over the game's own art."
+            description="Every game as box art, last played first."
             checked={s.enabled}
             onChange={(enabled) => updateSettings({ enabled })}
           />
         </PanelSectionRow>
         <PanelSectionRow>
           <SliderField
-            label="Games on the shelf"
-            value={s.maxGames}
-            min={5}
-            max={40}
+            label="Box art per row"
+            value={s.columns}
+            min={4}
+            max={10}
             step={1}
             showValue
-            onChange={(maxGames) => updateSettings({ maxGames })}
+            onChange={(columns) => updateSettings({ columns })}
           />
         </PanelSectionRow>
         <PanelSectionRow>
-          <SliderField
-            label="Cover size"
-            value={s.tileSize}
-            min={0}
-            max={2}
-            step={1}
-            notchCount={3}
-            notchLabels={[
-              { notchIndex: 0, label: "Small", value: 0 },
-              { notchIndex: 1, label: "Medium", value: 1 },
-              { notchIndex: 2, label: "Large", value: 2 },
-            ]}
-            notchTicksVisible
-            onChange={(v) => updateSettings({ tileSize: v as 0 | 1 | 2 })}
+          <ToggleField
+            label="Include games you haven't played"
+            description="Added after the played ones, A to Z."
+            checked={s.includeUnplayed}
+            onChange={(includeUnplayed) => updateSettings({ includeUnplayed })}
           />
         </PanelSectionRow>
         <PanelSectionRow>
@@ -63,9 +59,25 @@ export function Panel() {
             onChange={(includeNonSteam) => updateSettings({ includeNonSteam })}
           />
         </PanelSectionRow>
+        <PanelSectionRow>
+          <ToggleField
+            label="Auto-hide top and bottom bars"
+            description="On Home they slide away. Press up from the top row, or touch the top or bottom edge, to bring them back."
+            checked={s.autoHideBars}
+            onChange={(autoHideBars) => updateSettings({ autoHideBars })}
+          />
+        </PanelSectionRow>
       </PanelSection>
 
-      <PanelSection title="Background">
+      <PanelSection title="Background and OLED">
+        <PanelSectionRow>
+          <ToggleField
+            label="Game art background"
+            description="Off: pure black."
+            checked={s.backdrop}
+            onChange={(backdrop) => updateSettings({ backdrop })}
+          />
+        </PanelSectionRow>
         <PanelSectionRow>
           <ToggleField
             label="Follow the selected game"
@@ -75,17 +87,23 @@ export function Panel() {
           />
         </PanelSectionRow>
         <PanelSectionRow>
+          <SliderField label="Darken" value={s.dim} min={0} max={95} step={5} showValue valueSuffix="%" onChange={(dim) => updateSettings({ dim })} />
+        </PanelSectionRow>
+        <PanelSectionRow>
           <SliderField label="Blur" value={s.blur} min={0} max={30} step={1} showValue valueSuffix="px" onChange={(blur) => updateSettings({ blur })} />
         </PanelSectionRow>
         <PanelSectionRow>
-          <SliderField label="Darken" value={s.dim} min={0} max={90} step={5} showValue valueSuffix="%" onChange={(dim) => updateSettings({ dim })} />
-        </PanelSectionRow>
-        <PanelSectionRow>
-          <ToggleField
-            label="Keep Steam's Home below"
-            description="Adds Steam's own Home sections under the shelf. Steam's Recent Games row there doesn't know about hidden games."
-            checked={s.showStockHome}
-            onChange={(showStockHome) => updateSettings({ showStockHome })}
+          <SliderField
+            label="Dim Home when idle"
+            description="Fades the background to black and darkens the box art until you press something."
+            value={idleIndex}
+            min={0}
+            max={IDLE_STEPS.length - 1}
+            step={1}
+            notchCount={IDLE_STEPS.length}
+            notchLabels={IDLE_STEPS.map((v, i) => ({ notchIndex: i, label: idleLabel(v), value: i }))}
+            notchTicksVisible
+            onChange={(i) => updateSettings({ idleSeconds: IDLE_STEPS[i] ?? 60 })}
           />
         </PanelSectionRow>
       </PanelSection>
@@ -125,10 +143,10 @@ export function Panel() {
         )}
       </PanelSection>
 
-      <PanelSection title="On Home now">
+      <PanelSection title="Last played">
         {recent.length === 0 ? (
           <PanelSectionRow>
-            <div style={note}>No played games to show.</div>
+            <div style={note}>No games to show.</div>
           </PanelSectionRow>
         ) : (
           recent.map((g) => (
