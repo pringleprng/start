@@ -1,0 +1,202 @@
+import { Navigation } from "@decky/ui";
+import type { Settings } from "./settings";
+
+const APP_TYPE_GAME = 1;
+const APP_TYPE_SHORTCUT = 1073741824; // non-Steam games added to Steam
+
+/** The fields of Steam's app overview that Home Shelf reads. */
+export interface AppOverview {
+  appid: number;
+  display_name: string;
+  app_type: number;
+  visible_in_game_list?: boolean;
+  rt_last_time_played?: number;
+  rt_last_time_locally_played?: number;
+  minutes_playtime_forever?: number;
+  local_per_client_data?: { installed?: boolean };
+  GetGameID?: () => string;
+}
+
+export interface Game {
+  appid: number;
+  name: string;
+  /** Unix seconds. */
+  lastPlayed: number;
+  minutes: number;
+  isShortcut: boolean;
+  installed: boolean;
+  overview: AppOverview;
+}
+
+const store = (): any => (window as any).appStore;
+
+function allApps(): AppOverview[] {
+  const s = store();
+  try {
+    const apps = s?.allApps;
+    if (Array.isArray(apps) && apps.length) return apps;
+  } catch {
+    /* fall through */
+  }
+  try {
+    if (s?.m_mapApps?.values) return Array.from(s.m_mapApps.values());
+  } catch {
+    /* fall through */
+  }
+  return [];
+}
+
+const lastPlayedOf = (a: AppOverview) => Math.max(a.rt_last_time_played ?? 0, a.rt_last_time_locally_played ?? 0);
+
+function toGame(a: AppOverview): Game {
+  const isShortcut = a.app_type === APP_TYPE_SHORTCUT;
+  return {
+    appid: a.appid,
+    name: a.display_name || `App ${a.appid}`,
+    lastPlayed: lastPlayedOf(a),
+    minutes: a.minutes_playtime_forever ?? 0,
+    isShortcut,
+    installed: isShortcut || a.local_per_client_data?.installed !== false,
+    overview: a,
+  };
+}
+
+/** Games you've played, newest first. Games hidden from Home are left out unless asked for. */
+export function getRecentGames(settings: Settings, opts: { includeHidden?: boolean; limit?: number } = {}): Game[] {
+  const hidden = new Set(settings.hidden);
+  return allApps()
+    .filter(
+      (a) =>
+        a &&
+        (a.app_type === APP_TYPE_GAME || (settings.includeNonSteam && a.app_type === APP_TYPE_SHORTCUT)) &&
+        a.visible_in_game_list !== false && // respects Steam's own "Hide this game"
+        lastPlayedOf(a) > 0 &&
+        (opts.includeHidden || !hidden.has(a.appid)),
+    )
+    .sort((a, b) => lastPlayedOf(b) - lastPlayedOf(a))
+    .slice(0, opts.limit ?? settings.maxGames)
+    .map(toGame);
+}
+
+export function getGame(appid: number): Game | null {
+  try {
+    const a = store()?.GetAppOverviewByAppID?.(appid);
+    return a ? toGame(a) : null;
+  } catch {
+    return null;
+  }
+}
+
+export type ArtKind = "portrait" | "hero" | "logo" | "landscape";
+
+const STEAM_CDN = "https://cdn.cloudflare.steamstatic.com/steam/apps";
+
+/**
+ * Every place the artwork might be, best first. Steam's own lookups come first, so custom
+ * artwork (e.g. from SteamGridDB) wins; the image element walks down the list until one loads.
+ */
+export function artUrls(game: Game, kind: ArtKind): string[] {
+  const s = store();
+  const urls: string[] = [];
+  const add = (v: unknown) => {
+    if (typeof v === "string" && v) urls.push(v);
+    else if (Array.isArray(v)) v.forEach(add);
+  };
+  const fromStore = (method: string, ...args: unknown[]) => {
+    try {
+      const fn = s?.[method];
+      if (typeof fn === "function") add(fn.call(s, game.overview, ...args));
+    } catch {
+      /* method missing in this Steam build */
+    }
+  };
+  const id = game.appid;
+  const local = (shortcutFile: string, steamFile: string) => {
+    if (game.isShortcut) {
+      add(`/customimages/${id}${shortcutFile}.png`);
+      add(`/customimages/${id}${shortcutFile}.jpg`);
+    } else {
+      add(`/assets/${id}/${steamFile}`);
+      add(`${STEAM_CDN}/${id}/${steamFile}`);
+    }
+  };
+
+  switch (kind) {
+    case "portrait":
+      fromStore("GetCustomVerticalCapsuleURLs");
+      fromStore("GetVerticalCapsuleURLForApp");
+      fromStore("GetCachedVerticalCapsuleURL");
+      local("p", "library_600x900_2x.jpg");
+      if (!game.isShortcut) add(`${STEAM_CDN}/${id}/library_600x900.jpg`);
+      break;
+    case "hero":
+      fromStore("GetCustomHeroImageURLs");
+      local("_hero", "library_hero.jpg");
+      break;
+    case "logo":
+      fromStore("GetCustomLogoImageURLs");
+      local("_logo", "logo.png");
+      break;
+    case "landscape":
+      fromStore("GetCustomLandcapeImageURLs"); // sic: Steam's own spelling
+      local("", "header.jpg");
+      break;
+  }
+  return Array.from(new Set(urls));
+}
+
+let lastOpen = 0;
+export function openGame(game: Game) {
+  const now = Date.now();
+  if (now - lastOpen < 600) return; // A press and click can both arrive for one tap
+  lastOpen = now;
+  Navigation.Navigate(`/library/app/${game.appid}`);
+}
+
+export function playGame(game: Game) {
+  const run = (window as any).SteamClient?.Apps?.RunGame;
+  if (!game.installed || typeof run !== "function") {
+    openGame(game); // Steam's game page offers Install / Play
+    return;
+  }
+  let gameId = String(game.appid);
+  try {
+    gameId = game.overview.GetGameID?.() ?? gameId;
+  } catch {
+    /* keep appid */
+  }
+  run(gameId, "", -1, 100);
+}
+
+export function timeAgo(unixSeconds: number): string {
+  if (!unixSeconds) return "Never played";
+  const then = new Date(unixSeconds * 1000);
+  const now = new Date();
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((startOfDay(now) - startOfDay(then)) / 86400000);
+  if (days <= 0) {
+    const mins = Math.max(0, Math.round((now.getTime() - then.getTime()) / 60000));
+    if (mins < 2) return "Played just now";
+    if (mins < 60) return `Played ${mins} minutes ago`;
+    const hrs = Math.round(mins / 60);
+    return `Played ${hrs} hour${hrs === 1 ? "" : "s"} ago`;
+  }
+  if (days === 1) return "Played yesterday";
+  if (days < 7) return `Played ${days} days ago`;
+  if (days < 28) {
+    const weeks = Math.round(days / 7);
+    return `Played ${weeks} week${weeks === 1 ? "" : "s"} ago`;
+  }
+  return `Last played ${then.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: then.getFullYear() === now.getFullYear() ? undefined : "numeric",
+  })}`;
+}
+
+export function playtime(minutes: number): string | null {
+  if (!minutes) return null;
+  if (minutes < 60) return `${minutes} min played`;
+  const hrs = minutes / 60;
+  return `${hrs < 10 ? hrs.toFixed(1) : Math.round(hrs).toLocaleString()} hrs played`;
+}

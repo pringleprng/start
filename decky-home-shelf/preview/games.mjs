@@ -1,0 +1,19 @@
+// A made-up library for the preview. hoursAgo = when it was last played.
+// palette: sky top, sky bottom, glow, far, mid, near
+export const GAMES = [
+  { appid: 1001, name: "Ember Hollow", hoursAgo: 2, minutes: 2930, motif: "mountains", palette: ["#1b0f2e", "#d9572b", "#ffc16b", "#5a2340", "#331430", "#160a1c"] },
+  { appid: 1002, name: "Neon Drift", hoursAgo: 26, minutes: 1210, motif: "city", palette: ["#07051c", "#5b1a7a", "#ff4fd8", "#22104a", "#160a33", "#0a0618"] },
+  { appid: 1003, name: "Tidebound", hoursAgo: 50, minutes: 4410, motif: "sea", palette: ["#0a2747", "#3fa7c9", "#fff3c4", "#1c4f73", "#0f3a5c", "#082640"], serif: true },
+  { appid: 1004, name: "Starfall Odyssey", hoursAgo: 75, minutes: 8650, motif: "planet", palette: ["#020615", "#1b2a63", "#9fd3ff", "#4a5fb3", "#141d45", "#070b22"] },
+  { appid: 1005, name: "Moss and Mire", hoursAgo: 120, minutes: 380, motif: "forest", palette: ["#0e1f1a", "#6f9a6a", "#e8ffd0", "#2f4f3a", "#1a3326", "#0b1a12"], serif: true },
+  { appid: 1006, name: "Frostpeak", hoursAgo: 170, minutes: 1900, motif: "mountains", palette: ["#0b1d3a", "#9ec9e8", "#ffffff", "#5d84a8", "#33557a", "#18304d"], noHero: true },
+  { appid: 1007, name: "Pixel Arcade", hoursAgo: 230, minutes: 0, motif: "city", palette: ["#140a0a", "#a3342a", "#ffd25a", "#4a1712", "#2b0d0a", "#140605"], shortcut: true, noLogo: true },
+  { appid: 1008, name: "Iron Lantern", hoursAgo: 330, minutes: 2620, motif: "forest", palette: ["#12100c", "#7a5a2a", "#ffcf6b", "#3d2f1a", "#251c10", "#110d07"], serif: true },
+  { appid: 1009, name: "Solar Sails", hoursAgo: 520, minutes: 760, motif: "planet", palette: ["#1d0a00", "#c76a12", "#fff0b0", "#8a3d0c", "#3e1a06", "#1a0a02"] },
+  { appid: 1010, name: "Crimson Vale", hoursAgo: 800, minutes: 3300, motif: "mountains", palette: ["#1a0306", "#8f1a2a", "#ff9a7a", "#5a0f1c", "#330810", "#170306"], serif: true },
+  { appid: 1011, name: "Glass Garden", hoursAgo: 1300, minutes: 540, motif: "forest", palette: ["#08202a", "#3fc1b0", "#e6fffb", "#1d6b6a", "#0f4448", "#062326"] },
+  { appid: 1012, name: "Thunder Run", hoursAgo: 2100, minutes: 1450, motif: "sea", palette: ["#0c0c1e", "#4a4a8a", "#d6d6ff", "#2a2a5a", "#1a1a3d", "#0c0c22"] },
+  // Finished and hidden from Home in the preview:
+  { appid: 1013, name: "Paper Kingdoms", hoursAgo: 30, minutes: 2210, motif: "mountains", palette: ["#2a1a0a", "#e0b070", "#fff6dd", "#8a6a40", "#5a4020", "#2a1a08"], hidden: true },
+  { appid: 1014, name: "Last Light", hoursAgo: 96, minutes: 1890, motif: "sea", palette: ["#000814", "#003566", "#ffd60a", "#001d3d", "#000f22", "#00060f"], hidden: true },
+];

@@ -1,0 +1,149 @@
+// Preview harness: renders the real HomeShelf + Panel components in a 1280x800 mock of
+// Steam's gamepad UI (header, footer button hints, Quick Access), with a made-up library.
+import { useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+// @ts-ignore plain JS data file
+import { GAMES } from "./games.mjs";
+
+const nowSec = Math.floor(Date.now() / 1000);
+const byId = new Map<number, any>();
+const overviews = GAMES.map((g: any) => {
+  const o = {
+    appid: g.appid,
+    display_name: g.name,
+    app_type: g.shortcut ? 1073741824 : 1,
+    visible_in_game_list: true,
+    rt_last_time_played: nowSec - g.hoursAgo * 3600,
+    minutes_playtime_forever: g.minutes,
+    local_per_client_data: { installed: true },
+  };
+  byId.set(g.appid, g);
+  return o;
+});
+(window as any).appStore = {
+  allApps: overviews,
+  GetAppOverviewByAppID: (id: number) => overviews.find((o: any) => o.appid === id) ?? null,
+  GetCustomVerticalCapsuleURLs: (o: any) => [`art/${o.appid}_p.svg`],
+  GetCustomHeroImageURLs: (o: any) => (byId.get(o.appid)?.noHero ? [] : [`art/${o.appid}_hero.svg`]),
+  GetCustomLogoImageURLs: (o: any) => (byId.get(o.appid)?.noLogo ? [] : [`art/${o.appid}_logo.svg`]),
+};
+
+const { HomeShelf } = await import("../src/HomeShelf");
+const { Panel } = await import("../src/Panel");
+const { initSettings } = await import("../src/settings");
+await initSettings();
+
+const Glyph = ({ k }: { k: string }) => <span className={`glyph glyph-${k}`}>{k === "menu" ? "☰" : k.toUpperCase()}</span>;
+
+function Footer() {
+  const [legend, setLegend] = useState<any>({});
+  useEffect(() => {
+    const update = () => {
+      const el = (document.activeElement as HTMLElement | null)?.closest?.("[data-legend]") as HTMLElement | null;
+      setLegend(el ? JSON.parse(el.dataset.legend ?? "{}") : {});
+    };
+    document.addEventListener("focusin", update);
+    update();
+    return () => document.removeEventListener("focusin", update);
+  }, []);
+  return (
+    <div className="steam-footer">
+      {legend.menu && (
+        <span>
+          <Glyph k="menu" /> {legend.menu}
+        </span>
+      )}
+      {legend.x && (
+        <span>
+          <Glyph k="x" /> {legend.x}
+        </span>
+      )}
+      <span>
+        <Glyph k="a" /> {legend.a ?? "Select"}
+      </span>
+      <span>
+        <Glyph k="b" /> Back
+      </span>
+    </div>
+  );
+}
+
+function Header() {
+  return (
+    <div className="steam-header">
+      <div className="steam-header-right">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2">
+          <circle cx="10.5" cy="10.5" r="6.5" />
+          <path d="M15.5 15.5 21 21" />
+        </svg>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="#fff">
+          <path d="M12 22a2.5 2.5 0 0 0 2.4-2h-4.8a2.5 2.5 0 0 0 2.4 2Zm7-6V11a7 7 0 0 0-5.5-6.8V3a1.5 1.5 0 0 0-3 0v1.2A7 7 0 0 0 5 11v5l-2 2v1h18v-1Z" />
+        </svg>
+        <span className="steam-clock">7:41 PM</span>
+        <svg width="30" height="16" viewBox="0 0 30 16">
+          <rect x="1" y="1" width="25" height="14" rx="3" fill="none" stroke="#fff" strokeWidth="2" />
+          <rect x="4" y="4" width="15" height="8" rx="1" fill="#fff" />
+          <rect x="27" y="5" width="2.5" height="6" rx="1" fill="#fff" />
+        </svg>
+      </div>
+    </div>
+  );
+}
+
+function Toasts() {
+  const [toast, setToast] = useState<{ title: string; body: string } | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => setToast((e as CustomEvent).detail);
+    window.addEventListener("mock-toast", on);
+    return () => window.removeEventListener("mock-toast", on);
+  }, []);
+  if (!toast) return null;
+  return (
+    <div className="steam-toast">
+      <div className="steam-toast-icon">▦</div>
+      <div>
+        <div className="steam-toast-title">{toast.title}</div>
+        <div className="steam-toast-body">{toast.body}</div>
+      </div>
+    </div>
+  );
+}
+
+function QuickAccess() {
+  return (
+    <>
+      <div className="qam-dim" />
+      <div className="qam">
+        <div className="qam-content">
+          <div className="qam-title">Home Shelf</div>
+          <Panel />
+        </div>
+        <div className="qam-tabs">
+          {["🔔", "⚡", "⚙", "🔊", "🔌"].map((t, i) => (
+            <div key={i} className={`qam-tab${i === 4 ? " active" : ""}`}>
+              {t}
+            </div>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
+
+const showQam = new URLSearchParams(location.search).has("qam");
+
+function App() {
+  return (
+    <div className="steam-screen">
+      <div className="steam-route">
+        <HomeShelf />
+      </div>
+      <Header />
+      {showQam && <QuickAccess />}
+      <Toasts />
+      <Footer />
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<App />);

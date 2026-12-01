@@ -1,0 +1,11 @@
+{
+  "name": "Home Shelf",
+  "author": "pringleprng",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["home", "library", "style"],
+    "description": "Fills the top of Home with your games in the order you last played them, over the selected game's own artwork. Hide games you've finished from Home without hiding them in your Library.",
+    "image": ""
+  }
+}
