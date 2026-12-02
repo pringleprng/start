@@ -33,6 +33,10 @@ export interface Settings {
   idleSeconds: number;
   /** Black backgrounds and purple highlights across all of Steam's Game Mode UI. */
   oledTheme: boolean;
+  /** CPU and GPU temperatures in Home's top bar, next to the clock. */
+  showTemps: boolean;
+  /** Temperatures in °F instead of °C. */
+  fahrenheit: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -53,6 +57,8 @@ export const DEFAULTS: Settings = {
   dim: 60,
   idleSeconds: 60,
   oledTheme: true,
+  showTemps: true,
+  fahrenheit: false,
 };
 
 const loadFromBackend = callable<[], Partial<Settings> | null>("get_settings");
@@ -92,6 +98,8 @@ function normalize(raw: Partial<Settings> | null | undefined): Settings {
     dim: clamp(s.dim, 0, 95, DEFAULTS.dim),
     idleSeconds: clamp(s.idleSeconds, 0, 600, DEFAULTS.idleSeconds),
     oledTheme: bool(s.oledTheme, DEFAULTS.oledTheme),
+    showTemps: bool(s.showTemps, DEFAULTS.showTemps),
+    fahrenheit: bool(s.fahrenheit, DEFAULTS.fahrenheit),
   };
 }
 

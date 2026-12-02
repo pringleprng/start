@@ -9,13 +9,18 @@
     * Steam's own store ("Franchise", set by the publisher).
   Answers are kept in series.json next to the settings, so each game is looked
   up once (and again after 30 days).
+- Reads the CPU and GPU temperatures for Home's top bar from Linux's hardware
+  sensors (/sys/class/hwmon), and nvidia-smi for NVIDIA cards.
 """
 
 import asyncio
+import glob
 import json
 import os
 import re
+import shutil
 import ssl
+import subprocess
 import time
 import urllib.parse
 import urllib.request
@@ -32,6 +37,132 @@ USER_AGENT = "HomeShelf/1.0 (Decky Loader plugin; game series lookup)"
 SERIES_MAX_AGE = 30 * 24 * 3600
 BATCH = 150
 STEAM_BATCH = 100
+
+
+# ---------- temperatures ----------
+
+HWMON_DIR = "/sys/class/hwmon"
+THERMAL_DIR = "/sys/class/thermal"
+PCI_DIR = "/sys/bus/pci/devices"
+
+
+def _read(path: str):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except Exception:  # missing, or a sleeping GPU refusing to answer
+        return None
+
+
+def _sensors() -> list:
+    """Every temperature Linux reports: [{"chip", "label", "c", "dev"}]."""
+    out = []
+    for hw in sorted(glob.glob(os.path.join(HWMON_DIR, "hwmon*"))):
+        chip = _read(os.path.join(hw, "name")) or ""
+        dev = os.path.realpath(os.path.join(hw, "device")) if os.path.exists(os.path.join(hw, "device")) else hw
+        for inp in sorted(glob.glob(os.path.join(hw, "temp*_input"))):
+            try:
+                c = int(_read(inp)) / 1000.0
+            except (TypeError, ValueError):
+                continue
+            if not -30 < c < 150:  # nonsense: a missing probe, an error code
+                continue
+            label = _read(inp[: -len("_input")] + "_label") or ""
+            out.append({"chip": chip, "label": label, "c": c, "dev": dev})
+    return out
+
+
+def _thermal_zone(kind: str):
+    for zone in sorted(glob.glob(os.path.join(THERMAL_DIR, "thermal_zone*"))):
+        if (_read(os.path.join(zone, "type")) or "") == kind:
+            try:
+                return int(_read(os.path.join(zone, "temp"))) / 1000.0
+            except (TypeError, ValueError):
+                pass
+    return None
+
+
+def _pick(sensors: list, chips: set, labels: list):
+    """The first sensor on one of `chips` with one of `labels` (in order of preference; "" = any)."""
+    for want in labels:
+        for s in sensors:
+            if s["chip"] in chips and (want == "" or s["label"].lower() == want.lower()):
+                return s
+    return None
+
+
+def _nvidia_temp():
+    """An NVIDIA card's temperature, unless it's asleep (asking would wake it and use battery)."""
+    awake = False
+    for dev in glob.glob(os.path.join(PCI_DIR, "*")):
+        if (_read(os.path.join(dev, "vendor")) or "").lower() == "0x10de" and (_read(os.path.join(dev, "class")) or "").startswith("0x03"):
+            if (_read(os.path.join(dev, "power", "runtime_status")) or "active") != "suspended":
+                awake = True
+    smi = shutil.which("nvidia-smi")
+    if not awake or not smi:
+        return None
+    try:
+        out = subprocess.run(
+            [smi, "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=3,
+        ).stdout
+        values = [float(x) for x in out.split() if re.fullmatch(r"\d+(\.\d+)?", x)]
+        return max(values) if values else None
+    except Exception:
+        return None
+
+
+def read_temps() -> dict:
+    """{"cpu", "gpu", "apu": °C or None, "from": {"cpu", "gpu", "apu": where each came from}}.
+    "apu" is used instead of both when the only sensor is a chip that is CPU and GPU in one
+    (a Steam Deck, for example)."""
+    sensors = _sensors()
+    found = {"cpu": None, "gpu": None, "apu": None, "from": {}}
+
+    def put(kind, value, where):
+        if value is not None:
+            found[kind] = round(value, 1)
+            found["from"][kind] = where
+
+    # CPU: AMD (Tctl is what the fans follow), Intel (the whole package), ARM boards.
+    cpu = (
+        _pick(sensors, {"k10temp", "zenpower"}, ["Tctl", "Tdie", ""])
+        or _pick(sensors, {"coretemp"}, ["Package id 0", ""])
+        or _pick(sensors, {"cpu_thermal", "cpu-thermal", "soc_thermal"}, [""])
+    )
+    if cpu and cpu["chip"] == "coretemp" and cpu["label"] != "Package id 0":
+        cpu = max((s for s in sensors if s["chip"] == "coretemp"), key=lambda s: s["c"])
+    if cpu:
+        put("cpu", cpu["c"], f"{cpu['chip']} {cpu['label']}".strip())
+    else:
+        put("cpu", _thermal_zone("x86_pkg_temp"), "x86_pkg_temp")
+
+    # GPU: a separate graphics card over the one built into the processor.
+    amd = {}
+    for s in sensors:
+        if s["chip"] == "amdgpu":
+            amd.setdefault(s["dev"], []).append(s)
+    def amd_edge(group):
+        return _pick(group, {"amdgpu"}, ["edge", "junction", ""])
+    cards = [g for g in amd.values() if any(s["label"].lower() in ("junction", "mem") for s in g)]
+    built_in = [g for g in amd.values() if g not in cards]
+    nvidia = _nvidia_temp()
+    other = _pick(sensors, {"nouveau"}, [""]) or _pick(sensors, {"xe"}, ["pkg", ""])
+    if nvidia is not None:
+        put("gpu", nvidia, "nvidia-smi")
+    elif cards:
+        s = amd_edge(cards[0])
+        put("gpu", s["c"], f"amdgpu {s['label']}".strip())
+    elif other:
+        put("gpu", other["c"], f"{other['chip']} {other['label']}".strip())
+    elif built_in:
+        s = amd_edge(built_in[0])
+        if found["cpu"] is None:
+            # One chip doing both (Steam Deck, other handhelds): show it once.
+            put("apu", s["c"], f"amdgpu {s['label']}".strip())
+        else:
+            put("gpu", s["c"], f"amdgpu {s['label']}".strip())
+    return found
 
 
 def _read_json(path: str) -> dict:
@@ -207,6 +338,22 @@ class Plugin:
             except Exception as e:
                 decky.logger.error(f"Could not save {SERIES_FILE}: {e}")
         return self._answers(cache)
+
+    async def get_temps(self) -> dict:
+        """CPU and GPU temperatures in °C (see read_temps); cached for a moment."""
+        now = time.time()
+        cached = getattr(self, "_temps", None)
+        if cached and now - cached[0] < 1.5:
+            return cached[1]
+        try:
+            temps = await asyncio.get_event_loop().run_in_executor(None, read_temps)
+        except Exception as e:
+            decky.logger.error(f"Could not read temperatures: {e}")
+            temps = {"cpu": None, "gpu": None, "apu": None, "from": {}}
+        if not cached:
+            decky.logger.info(f"Temperatures from: {temps['from'] or 'no sensors found'}")
+        self._temps = (now, temps)
+        return temps
 
     async def _main(self):
         decky.logger.info(f"Home Shelf loaded, settings in {SETTINGS_FILE}")

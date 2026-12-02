@@ -39,9 +39,14 @@ themes Steam's whole Game Mode UI black with purple highlights:
   every game separate.
 - **Go all the way up for a slim one-line top bar**: icons for the Library, Store, Media, Downloads,
   Friends and Settings, a search bar, a Quick Access button (opens straight to Decky, where Home
-  Shelf's settings are), then your profile (your avatar), notifications, the clock and the battery
-  on the right. It replaces Steam's own top bar on Home and is out of sight until you
-  go up to it.
+  Shelf's settings are), then your profile (your avatar), notifications, the CPU and GPU
+  temperatures, the clock and the battery on the right. It replaces Steam's own top bar on Home
+  and is out of sight until you go up to it.
+- **CPU and GPU temperatures** in the top bar, read from Linux's hardware sensors (AMD and Intel
+  processors; AMD, NVIDIA and Intel graphics). A number turns amber at 80 °C and red at 90 °C. On a
+  handheld where one chip is both (a Steam Deck, for example) it shows once, as APU. With a
+  separate graphics card it shows the card; a sleeping NVIDIA card in a laptop is left asleep.
+  °C or °F.
 - **Hide family members' games.** If family members share their library with you, Quick Access ›
   Home Shelf › **Family libraries** lists them; switch someone off and the games you borrow from
   them stay off Home (they're still in your Library).
@@ -157,6 +162,7 @@ Without SSH: copy `home-shelf.zip` (prebuilt in this folder; `./install.sh --zip
 - **Family libraries**: one switch per family member sharing games with you
 - the recently played row on/off, library box art per row (3 to 8, 5 by default), non-Steam games
 - auto-hide the top and bottom bars
+- **Temperatures in the top bar** on/off (it also says which sensors it reads), and °F
 - **OLED black theme for all of Steam** on/off
 - background: game art or pure black, follow the selected game, darken, blur
 - dim Home when idle: never, 30 s, 1, 2 or 5 min

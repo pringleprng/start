@@ -15,6 +15,8 @@ const seriesAnswer = (ids?: number[]) => {
 
 const backend: Record<string, (...args: any[]) => any> = {
   get_series: () => ({}),
+  // Tests can set window.__temps to try other machines.
+  get_temps: () => (window as any).__temps ?? { cpu: 58.4, gpu: 63.1, apu: null, from: { cpu: "k10temp Tctl", gpu: "amdgpu edge" } },
   lookup_series: (ids: number[]) => seriesAnswer(ids),
   get_settings: () => {
     try {

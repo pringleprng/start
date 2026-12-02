@@ -76,7 +76,13 @@ export const CSS = `
   display: flex; align-items: center; gap: 12px; margin-left: 14px;
   color: var(--hs-icon); font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums;
   font-family: "Motiva Sans", "Noto Sans", Arial, sans-serif;
+  white-space: nowrap;
 }
+/* CPU 54° GPU 61°: same dim purple as the clock; amber when warm, red when hot */
+.hs-temp { display: inline-flex; align-items: baseline; gap: 4px; }
+.hs-temp-label { font-size: 10px; font-weight: 700; letter-spacing: .06em; opacity: .65; }
+.hs-temp-warm { color: #c99a4b; }
+.hs-temp-hot { color: #d0605a; }
 
 /* small row of every game you've played, newest first */
 .hs-recent {

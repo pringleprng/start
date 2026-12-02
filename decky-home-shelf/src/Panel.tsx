@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { detectSeries, getCollections, getFamilyAccounts, getGame, getRecent, timeAgo } from "./games";
 import { useSeriesVersion } from "./series";
 import { hideFromHome, showOnHome, updateSettings, useSettings } from "./settings";
+import { formatTemp, tempItems, useTemps } from "./temps";
 
 const note = { fontSize: 12, lineHeight: 1.4, color: "#b9a7d1", padding: "2px 0 6px" } as const;
 
@@ -34,6 +35,17 @@ export function Panel() {
       hiddenLenders: shown ? s.hiddenLenders.filter((id) => id !== accountId) : [...s.hiddenLenders, accountId],
     });
   const idleIndex = Math.max(0, IDLE_STEPS.indexOf(s.idleSeconds));
+  // What the top bar shows, and which sensor each number comes from.
+  const temps = useTemps(s.showTemps);
+  const tempNote = !s.showTemps
+    ? "CPU and GPU temperatures next to the clock."
+    : !temps
+      ? "Reading the sensors..."
+      : tempItems(temps).length
+        ? tempItems(temps)
+            .map(([label, c]) => `${label} ${formatTemp(c, s.fahrenheit)} (${temps.from?.[label.toLowerCase() as "cpu" | "gpu" | "apu"] ?? "sensor"})`)
+            .join(" · ")
+        : "No temperature sensors found on this machine.";
 
   return (
     <>
@@ -80,6 +92,19 @@ export function Panel() {
             onChange={(autoHideBars) => updateSettings({ autoHideBars })}
           />
         </PanelSectionRow>
+        <PanelSectionRow>
+          <ToggleField
+            label="Temperatures in the top bar"
+            description={tempNote}
+            checked={s.showTemps}
+            onChange={(showTemps) => updateSettings({ showTemps })}
+          />
+        </PanelSectionRow>
+        {s.showTemps && (
+          <PanelSectionRow>
+            <ToggleField label="Show in °F" checked={s.fahrenheit} onChange={(fahrenheit) => updateSettings({ fahrenheit })} />
+          </PanelSectionRow>
+        )}
       </PanelSection>
 
       <PanelSection title="Background and OLED">

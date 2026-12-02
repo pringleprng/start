@@ -9,6 +9,7 @@ import { myAvatarUrl, openCollection, openDownloads, openFriends, openLibrary, o
 import { useSeriesVersion, wantSeries } from "./series";
 import { getSettings, hideFromHome, updateSettings, useSettings } from "./settings";
 import { slide, where } from "./slide";
+import { formatTemp, tempItems, tempLevel, useTemps } from "./temps";
 import { CSS } from "./styles";
 
 const DIR_UP = 9;
@@ -499,8 +500,12 @@ const GridRow = memo(function GridRow({ line, row, cols, preferredKey, setRef, o
   );
 });
 
-/** Clock and battery for the top bar (Steam's own bar stays tucked away on Home). */
-function Status() {
+/**
+ * CPU and GPU temperatures, clock and battery for the top bar (Steam's own bar stays tucked
+ * away on Home). A temperature turns amber at 80 °C and red at 90 °C.
+ */
+const Status = memo(function Status({ showTemps, fahrenheit }: { showTemps: boolean; fahrenheit: boolean }) {
+  const temps = useTemps(showTemps);
   const [now, setNow] = useState(() => new Date());
   const [battery, setBattery] = useState<{ level: number; charging: boolean } | null>(null);
   useEffect(() => {
@@ -524,6 +529,12 @@ function Status() {
   }, []);
   return (
     <div className="hs-status">
+      {tempItems(temps).map(([label, c]) => (
+        <span key={label} className={`hs-temp${tempLevel(c) ? ` hs-temp-${tempLevel(c)}` : ""}`}>
+          <span className="hs-temp-label">{label}</span>
+          {formatTemp(c, fahrenheit)}
+        </span>
+      ))}
       <span>{now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
       {battery && (
         <svg width="26" height="14" viewBox="0 0 26 14" aria-hidden="true">
@@ -535,7 +546,7 @@ function Status() {
       )}
     </div>
   );
-}
+});
 
 /**
  * Replaces Steam's Home page. No text: going up reaches a slim one-line bar with icons for the
@@ -1060,7 +1071,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
             {TOP_ITEMS.map((item, i) => (
               <TopButton key={item.id} item={item} index={i} setRef={setRef} onFocusTop={onFocusTop} onTopMove={onTopMove} />
             ))}
-            <Status />
+            <Status showTemps={settings.showTemps} fahrenheit={settings.fahrenheit} />
           </Focusable>
           {recent.length > 0 && (
             <>
