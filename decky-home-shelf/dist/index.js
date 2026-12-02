@@ -86,6 +86,8 @@ function MdStorefront (props) {
   return GenIcon({"attr":{"viewBox":"0 0 24 24"},"child":[{"tag":"path","attr":{"fill":"none","d":"M0 0h24v24H0z"},"child":[]},{"tag":"path","attr":{"d":"M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3m-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3m0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5m8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5"},"child":[]}]})(props);
 }function MdNotifications (props) {
   return GenIcon({"attr":{"viewBox":"0 0 24 24"},"child":[{"tag":"path","attr":{"d":"M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2m6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1z"},"child":[]}]})(props);
+}function MdMoreHoriz (props) {
+  return GenIcon({"attr":{"viewBox":"0 0 24 24"},"child":[{"tag":"path","attr":{"fill":"none","d":"M0 0h24v24H0z"},"child":[]},{"tag":"path","attr":{"d":"M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2m12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2m-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2"},"child":[]}]})(props);
 }function MdPhotoLibrary (props) {
   return GenIcon({"attr":{"viewBox":"0 0 24 24"},"child":[{"tag":"path","attr":{"fill":"none","d":"M0 0h24v24H0z"},"child":[]},{"tag":"path","attr":{"d":"M22 16V4c0-1.1-.9-2-2-2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2m-11-4 2.03 2.71L16 11l4 5H8zM2 6v14c0 1.1.9 2 2 2h14v-2H4V6z"},"child":[]}]})(props);
 }function MdDownload (props) {
@@ -618,6 +620,8 @@ function myAvatarUrl() {
         return null;
     }
 }
+/** The Quick Access menu, open on Decky's tab (where Home Shelf's settings are). */
+const openQuickAccess = () => first(() => DFL.Navigation.OpenQuickAccessMenu(999 /* QuickAccessTab.Decky */), () => DFL.Navigation.OpenQuickAccessMenu());
 
 const DEFAULTS = {
     enabled: true,
@@ -783,9 +787,9 @@ const CSS = `
   width: 250px; height: 30px; margin-left: 10px; padding-left: 12px; box-sizing: border-box; justify-content: flex-start;
   box-shadow: 0 0 0 1px #261843;
 }
-.hs-avatar { margin-left: auto; }
 .hs-avatar img { width: 26px; height: 26px; border-radius: 50%; opacity: .8; filter: saturate(.75); }
-.hs-search + .hs-topbtn { margin-left: auto; }
+.hs-search + .hs-topbtn { margin-left: 6px; }
+.hs-push { margin-left: auto !important; }
 .hs-topbtn.hs-focused, .hs-topbtn.gpfocus, .hs-topbtn:hover,
 .hs-search.hs-focused, .hs-search.gpfocus, .hs-search:hover {
   background: #1e0b3a; color: #e4d4ff;
@@ -908,6 +912,39 @@ const RECENT_PAD = 48; // recent row side padding
 const RECENT_STEP = 124 + 18; // recent cover width + gap
 const BUFFER_ROWS = 3; // library rows built above and below the screen
 const BUFFER_COVERS = 6; // recent covers built left and right of the screen
+/**
+ * Scrolls `el` to `to` with a short ease-out glide, driven frame by frame so it's smooth even
+ * where the browser's own smooth scrolling is off. A new call takes over from a running one.
+ */
+const glides = new WeakMap();
+function glide(el, to, ms = 240) {
+    const win = el.ownerDocument.defaultView ?? window;
+    const prev = glides.get(el);
+    if (prev)
+        win.cancelAnimationFrame(prev);
+    const from = { top: el.scrollTop, left: el.scrollLeft };
+    const target = {
+        top: to.top == null ? from.top : Math.max(0, Math.min(to.top, el.scrollHeight - el.clientHeight)),
+        left: to.left == null ? from.left : Math.max(0, Math.min(to.left, el.scrollWidth - el.clientWidth)),
+    };
+    if (Math.abs(target.top - from.top) < 1 && Math.abs(target.left - from.left) < 1)
+        return;
+    const start = win.performance.now();
+    const ease = (t) => 1 - Math.pow(1 - t, 3);
+    const step = (now) => {
+        const t = Math.min(1, (now - start) / ms);
+        const k = ease(t);
+        el.scrollTop = from.top + (target.top - from.top) * k;
+        el.scrollLeft = from.left + (target.left - from.left) * k;
+        if (t < 1)
+            glides.set(el, win.requestAnimationFrame(step));
+        else
+            glides.delete(el);
+    };
+    glides.set(el, win.requestAnimationFrame(step));
+}
+/** Focus without the browser snapping it into view; the glide above does the scrolling. */
+const focusEl = (el) => el?.focus({ preventScroll: true });
 /** Where you were, so coming back to Home (e.g. B from a game page) lands on the same game. */
 let lastSpot = null;
 /** The element in `els` whose horizontal centre is nearest to `from`'s. */
@@ -937,6 +974,7 @@ const TOP_ITEMS = [
     { id: "friends", Icon: MdPeople, label: "Friends", run: () => openFriends() },
     { id: "settings", Icon: MdSettings, label: "Settings", run: () => openSettings() },
     { id: "search", Icon: MdSearch, label: "Search", run: (doc) => openSearch(doc) },
+    { id: "quickaccess", Icon: MdMoreHoriz, label: "Quick Access", run: () => openQuickAccess() },
     { id: "profile", Icon: MdAccountCircle, label: "My profile", run: () => openProfile() },
     { id: "notifications", Icon: MdNotifications, label: "Notifications", run: () => openNotifications() },
 ];
@@ -956,7 +994,7 @@ function TopButton({ item, index, setRef, onFocusTop, onTopMove, }) {
     };
     const search = item.id === "search";
     const avatar = item.id === "profile" ? myAvatarUrl() : null;
-    return (SP_JSX.jsx(DFL.Focusable, { ref: ref, className: search ? "hs-search" : `hs-topbtn${avatar ? " hs-avatar" : ""}`, focusClassName: "hs-focused", noFocusRing: true, onActivate: fire, onClick: fire, onOKActionDescription: item.label, onFocus: onFocusTop, onGamepadFocus: onFocusTop, onGamepadDirection: (e) => {
+    return (SP_JSX.jsx(DFL.Focusable, { ref: ref, className: search ? "hs-search" : `hs-topbtn${avatar ? " hs-avatar" : ""}${item.id === "profile" ? " hs-push" : ""}`, focusClassName: "hs-focused", noFocusRing: true, onActivate: fire, onClick: fire, onOKActionDescription: item.label, onFocus: onFocusTop, onGamepadFocus: onFocusTop, onGamepadDirection: (e) => {
             const dir = e.detail?.button;
             if (dir === DIR_UP || dir === DIR_DOWN || dir === DIR_LEFT || dir === DIR_RIGHT)
                 onTopMove(index, dir, e);
@@ -989,7 +1027,7 @@ function Status() {
 }
 /**
  * Replaces Steam's Home page. No text: going up reaches a slim one-line bar with icons for the
- * Library, Store, Media, Downloads, Friends, Settings, a search bar, your profile, notifications,
+ * Library, Store, Media, Downloads, Friends, Settings, a search bar, Quick Access, your profile, notifications,
  * and the clock and battery; then a small row with every game you've played, newest first, that
  * scrolls on to the right; then every game in the library as box art, most recently bought first.
  */
@@ -1108,7 +1146,7 @@ function HomeShelf({ stock }) {
         const again = setTimeout(() => {
             const active = rootRef.current?.ownerDocument.activeElement;
             if (spot && (!active || !rootRef.current?.contains(active) || active.closest(".hs-topbar"))) {
-                tiles.current.get(tileKey(spot.section, spot.appid))?.focus();
+                focusEl(tiles.current.get(tileKey(spot.section, spot.appid)));
             }
         }, 350);
         return () => clearTimeout(again);
@@ -1123,7 +1161,7 @@ function HomeShelf({ stock }) {
     SP_REACT.useEffect(() => {
         if (!settings.enabled || !settings.autoHideBars || !rootRef.current)
             return undefined;
-        const b = new Bars(rootRef.current, () => scrollerRef.current?.scrollTo({ top: 0, behavior: "smooth" }));
+        const b = new Bars(rootRef.current, () => scrollerRef.current && glide(scrollerRef.current, { top: 0 }));
         bars.current = b;
         const t = setTimeout(() => {
             if (!rootRef.current?.ownerDocument.activeElement?.closest(".hs-topbar"))
@@ -1171,10 +1209,10 @@ function HomeShelf({ stock }) {
         const r = el.getBoundingClientRect();
         const margin = 44;
         if (r.top < box.top + margin) {
-            scroller.scrollTo({ top: Math.max(pageTop(), scroller.scrollTop + r.top - box.top - margin), behavior: "smooth" });
+            glide(scroller, { top: Math.max(pageTop(), scroller.scrollTop + r.top - box.top - margin) });
         }
         else if (r.bottom > box.bottom - margin) {
-            scroller.scrollTo({ top: scroller.scrollTop + r.bottom - box.bottom + margin, behavior: "smooth" });
+            glide(scroller, { top: scroller.scrollTop + r.bottom - box.bottom + margin });
         }
     };
     const keepInRow = (el) => {
@@ -1185,9 +1223,9 @@ function HomeShelf({ stock }) {
         const left = el.offsetLeft;
         const right = left + el.offsetWidth;
         if (left - margin < row.scrollLeft)
-            row.scrollTo({ left: Math.max(0, left - margin), behavior: "smooth" });
+            glide(row, { left: Math.max(0, left - margin) }, 200);
         else if (right + margin > row.scrollLeft + row.clientWidth)
-            row.scrollTo({ left: right + margin - row.clientWidth, behavior: "smooth" });
+            glide(row, { left: right + margin - row.clientWidth }, 200);
     };
     const onFocusTile = SP_REACT.useCallback((g, section) => {
         setSelectedId(g.appid);
@@ -1198,7 +1236,8 @@ function HomeShelf({ stock }) {
             return;
         if (section === "recent") {
             keepInRow(el);
-            scrollerRef.current?.scrollTo({ top: pageTop(), behavior: "smooth" });
+            if (scrollerRef.current)
+                glide(scrollerRef.current, { top: pageTop() });
         }
         else {
             keepInView(el);
@@ -1206,9 +1245,10 @@ function HomeShelf({ stock }) {
     }, []);
     const onFocusTop = SP_REACT.useCallback(() => {
         bars.current?.show(false, true); // Steam's button hints; Home's own bar replaces Steam's top bar
-        scrollerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+        if (scrollerRef.current)
+            glide(scrollerRef.current, { top: 0 });
     }, []);
-    const focusKey = (key) => (key ? tiles.current.get(key)?.focus() : undefined);
+    const focusKey = (key) => (key ? focusEl(tiles.current.get(key)) : undefined);
     const els = (keys) => keys.map((k) => tiles.current.get(k)).filter((x) => !!x);
     const topEls = () => els(TOP_ITEMS.map((t) => `top:${t.id}`));
     const visibleRecentEls = () => {
@@ -1237,7 +1277,7 @@ function HomeShelf({ stock }) {
         else if (dir === DIR_RIGHT && i + 1 < TOP_ITEMS.length)
             focusKey(`top:${TOP_ITEMS[i + 1].id}`);
         else if (dir === DIR_DOWN)
-            nearestByX(from, recent.length ? visibleRecentEls() : firstLibraryRowEls())?.focus();
+            focusEl(nearestByX(from, recent.length ? visibleRecentEls() : firstLibraryRowEls()));
     }, [recent, rows]);
     const onMove = SP_REACT.useCallback((section, i, dir, e) => {
         e.preventDefault();
@@ -1249,9 +1289,9 @@ function HomeShelf({ stock }) {
             else if (dir === DIR_RIGHT && i + 1 < recent.length)
                 focusKey(tileKey("recent", recent[i + 1].appid));
             else if (dir === DIR_DOWN && library.length)
-                nearestByX(from, firstLibraryRowEls())?.focus();
+                focusEl(nearestByX(from, firstLibraryRowEls()));
             else if (dir === DIR_UP)
-                nearestByX(from, topEls())?.focus();
+                focusEl(nearestByX(from, topEls()));
             return;
         }
         const row = Math.floor(i / cols);
@@ -1264,7 +1304,7 @@ function HomeShelf({ stock }) {
             target = row + 1 < rows.length ? Math.min(i + cols, library.length - 1) : null;
         else if (dir === DIR_UP) {
             if (row === 0) {
-                nearestByX(from, recent.length ? visibleRecentEls() : topEls())?.focus();
+                focusEl(nearestByX(from, recent.length ? visibleRecentEls() : topEls()));
                 return;
             }
             target = i - cols;
@@ -1296,7 +1336,7 @@ function HomeShelf({ stock }) {
         if (!el)
             return;
         pendingFocus.current = null;
-        el.focus();
+        focusEl(el);
     }, [recent, library, range, hrange]);
     if (!settings.enabled)
         return SP_JSX.jsx(SP_JSX.Fragment, { children: stock ?? null });

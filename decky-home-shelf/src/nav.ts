@@ -118,3 +118,10 @@ export function myAvatarUrl(): string | null {
     return null;
   }
 }
+
+/** The Quick Access menu, open on Decky's tab (where Home Shelf's settings are). */
+export const openQuickAccess = () =>
+  first(
+    () => Navigation.OpenQuickAccessMenu(999 /* QuickAccessTab.Decky */),
+    () => Navigation.OpenQuickAccessMenu(),
+  );

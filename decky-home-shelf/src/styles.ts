@@ -58,9 +58,9 @@ export const CSS = `
   width: 250px; height: 30px; margin-left: 10px; padding-left: 12px; box-sizing: border-box; justify-content: flex-start;
   box-shadow: 0 0 0 1px #261843;
 }
-.hs-avatar { margin-left: auto; }
 .hs-avatar img { width: 26px; height: 26px; border-radius: 50%; opacity: .8; filter: saturate(.75); }
-.hs-search + .hs-topbtn { margin-left: auto; }
+.hs-search + .hs-topbtn { margin-left: 6px; }
+.hs-push { margin-left: auto !important; }
 .hs-topbtn.hs-focused, .hs-topbtn.gpfocus, .hs-topbtn:hover,
 .hs-search.hs-focused, .hs-search.gpfocus, .hs-search:hover {
   background: #1e0b3a; color: #e4d4ff;
