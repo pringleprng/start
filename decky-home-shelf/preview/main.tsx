@@ -13,20 +13,42 @@ const overviews = GAMES.map((g: any) => {
     display_name: g.name,
     app_type: g.shortcut ? 1073741824 : 1,
     visible_in_game_list: true,
-    rt_last_time_played: nowSec - g.hoursAgo * 3600,
+    rt_last_time_played: g.hoursAgo == null ? 0 : nowSec - g.hoursAgo * 3600,
+    // Bought: the never-played ones most recently, the rest in an order unrelated to play order.
+    rt_purchased_time: g.shortcut ? 0 : nowSec - 86400 * (g.hoursAgo == null ? 2 + (g.appid % 7) : 10 + ((g.appid * 37) % 900)),
     minutes_playtime_forever: g.minutes,
     local_per_client_data: { installed: true },
   };
   byId.set(g.appid, g);
   return o;
 });
+// ?many: a 600-game library (reusing the art above) to test that big libraries stay quick.
+if (new URLSearchParams(location.search).has("many")) {
+  const base = GAMES.filter((g: any) => !g.noPortrait);
+  for (let i = 0; i < 600; i++) {
+    const art = base[i % base.length];
+    overviews.push({
+      appid: 5000 + i,
+      display_name: `${art.name} ${i}`,
+      app_type: 1,
+      visible_in_game_list: true,
+      rt_last_time_played: 0,
+      rt_purchased_time: nowSec - 86400 * (1000 + i),
+      minutes_playtime_forever: 0,
+      local_per_client_data: { installed: false },
+    });
+    byId.set(5000 + i, { ...art, artId: art.appid });
+  }
+}
+const artId = (o: any) => byId.get(o.appid)?.artId ?? o.appid;
+
 (window as any).appStore = {
   allApps: overviews,
   GetAppOverviewByAppID: (id: number) => overviews.find((o: any) => o.appid === id) ?? null,
-  GetCustomVerticalCapsuleURLs: (o: any) => (byId.get(o.appid)?.noPortrait ? [] : [`art/${o.appid}_p.svg`]),
-  GetCustomLandcapeImageURLs: (o: any) => [`art/${o.appid}_header.svg`],
-  GetCustomHeroImageURLs: (o: any) => (byId.get(o.appid)?.noHero ? [] : [`art/${o.appid}_hero.svg`]),
-  GetCustomLogoImageURLs: (o: any) => (byId.get(o.appid)?.noLogo ? [] : [`art/${o.appid}_logo.svg`]),
+  GetCustomVerticalCapsuleURLs: (o: any) => (byId.get(o.appid)?.noPortrait ? [] : [`art/${artId(o)}_p.svg`]),
+  GetCustomLandcapeImageURLs: (o: any) => [`art/${artId(o)}_header.svg`],
+  GetCustomHeroImageURLs: (o: any) => (byId.get(o.appid)?.noHero ? [] : [`art/${artId(o)}_hero.svg`]),
+  GetCustomLogoImageURLs: (o: any) => (byId.get(o.appid)?.noLogo ? [] : [`art/${artId(o)}_logo.svg`]),
 };
 
 const { HomeShelf } = await import("../src/HomeShelf");
@@ -172,7 +194,7 @@ function GamePage({ appid, onBack }: { appid: number; onBack: () => void }) {
         <div className="mock-app-stats">
           <div>
             <span>Last played</span>
-            {g ? new Date(Date.now() - g.hoursAgo * 3600e3).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : ""}
+            {!g ? "" : g.hoursAgo == null ? "Never" : new Date(Date.now() - g.hoursAgo * 3600e3).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
           </div>
           <div>
             <span>Play time</span>

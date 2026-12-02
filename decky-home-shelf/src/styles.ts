@@ -37,7 +37,26 @@ export const CSS = `
   scrollbar-width: none;
 }
 .hs-scroller::-webkit-scrollbar { display: none; }
-.hs-grid { padding: 36px 48px 64px; transition: transform 1.5s ease; }
+.hs-page { transition: transform 1.5s ease; }
+
+/* small row of recently played games */
+.hs-recent {
+  position: relative;
+  display: flex; gap: 18px;
+  overflow-x: auto; overflow-y: hidden;
+  padding: 30px 48px 16px;
+  scrollbar-width: none;
+}
+.hs-recent::-webkit-scrollbar { display: none; }
+.hs-recent .hs-tile { flex: 0 0 auto; width: 124px; }
+.hs-recent-end { flex: 0 0 30px; height: 1px; }
+.hs-divider {
+  height: 1px; margin: 4px 48px 0;
+  background: linear-gradient(to right, rgba(168,85,247,.45), rgba(168,85,247,.12) 60%, rgba(168,85,247,0));
+}
+
+/* the whole library, newest bought first (GRID_PAD / GRID_GAP in HomeShelf.tsx) */
+.hs-grid { padding: 28px 48px 64px; }
 .hs-grid-row {
   display: grid;
   grid-template-columns: repeat(var(--hs-cols, 5), minmax(0, 1fr));

@@ -1,7 +1,7 @@
 {
   "name": "home-shelf",
   "version": "1.0.0",
-  "description": "Decky Loader plugin: Steam's Home as a grid of your games' box art, newest played first, with no text; select one to go to its Library page. OLED black theme with purple highlights for all of Steam, auto-hiding bars, and finished games hidden from Home (never from your Library).",
+  "description": "Decky Loader plugin: Steam's Home as a small row of recently played games above your whole library as box art, newest bought first, with no text; select one to go to its Library page. OLED black theme with purple highlights for all of Steam, auto-hiding bars, and finished games hidden from Home (never from your Library).",
   "type": "module",
   "private": true,
   "scripts": {

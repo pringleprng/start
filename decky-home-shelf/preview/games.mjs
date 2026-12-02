@@ -18,6 +18,13 @@ export const GAMES = [
   { appid: 1014, name: "Last Light", hoursAgo: 96, minutes: 1890, motif: "sea", palette: ["#000814", "#003566", "#ffd60a", "#001d3d", "#000f22", "#00060f"], hidden: true },
 ];
 
+// Bought recently but never played: they show up near the top of the library, not in the recent row.
+GAMES.push(
+  { appid: 1201, name: "Moonlit Forge", hoursAgo: null, minutes: 0, motif: "mountains", serif: true, palette: ["#0d0a1f", "#4b3a8f", "#d9c8ff", "#2e2361", "#1b1440", "#0b0820"] },
+  { appid: 1202, name: "Echo Valley", hoursAgo: null, minutes: 0, motif: "forest", palette: ["#08160f", "#2f8a5b", "#d8ffe9", "#1d5a3b", "#113524", "#06150d"] },
+  { appid: 1203, name: "Ruin Runner", hoursAgo: null, minutes: 0, motif: "city", palette: ["#160b05", "#b4532a", "#ffd9a8", "#5e2a12", "#36170a", "#170904"] },
+);
+
 // More made-up games so the grid fills up: colours from a hue, motifs in turn.
 const MORE = [
   "Velvet Static", "Rune Harbor", "Clockwork Bloom", "Quiet Orbit", "Salt and Ash", "Lantern Bay",

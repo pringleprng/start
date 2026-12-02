@@ -1,6 +1,6 @@
 import { ButtonItem, PanelSection, PanelSectionRow, SliderField, ToggleField } from "@decky/ui";
 import { useMemo } from "react";
-import { getGame, getGames, timeAgo } from "./games";
+import { getGame, getRecent, timeAgo } from "./games";
 import { hideFromHome, showOnHome, updateSettings, useSettings } from "./settings";
 
 const note = { fontSize: 12, lineHeight: 1.4, color: "#b9a7d1", padding: "2px 0 6px" } as const;
@@ -19,7 +19,7 @@ export function Panel() {
         .sort((a, b) => (a.game?.name ?? "").localeCompare(b.game?.name ?? "")),
     [s.hidden],
   );
-  const recent = useMemo(() => getGames(s, { limit: 12 }), [s]);
+  const recent = useMemo(() => getRecent(s, { limit: 12 }), [s]);
   const idleIndex = Math.max(0, IDLE_STEPS.indexOf(s.idleSeconds));
 
   return (
@@ -28,14 +28,14 @@ export function Panel() {
         <PanelSectionRow>
           <ToggleField
             label="Home Shelf"
-            description="Every game as box art, last played first. Select one to go to its page in your Library."
+            description="Recently played games in a small row, then your whole library, newest bought first. Select a game to go to its page in your Library."
             checked={s.enabled}
             onChange={(enabled) => updateSettings({ enabled })}
           />
         </PanelSectionRow>
         <PanelSectionRow>
           <SliderField
-            label="Box art per row"
+            label="Library box art per row"
             value={s.perRow}
             min={3}
             max={8}
@@ -45,11 +45,15 @@ export function Panel() {
           />
         </PanelSectionRow>
         <PanelSectionRow>
-          <ToggleField
-            label="Include games you haven't played"
-            description="Added after the played ones, A to Z."
-            checked={s.includeUnplayed}
-            onChange={(includeUnplayed) => updateSettings({ includeUnplayed })}
+          <SliderField
+            label="Recently played row"
+            description="The small row at the top. 0 hides it."
+            value={s.recentCount}
+            min={0}
+            max={30}
+            step={1}
+            showValue
+            onChange={(recentCount) => updateSettings({ recentCount })}
           />
         </PanelSectionRow>
         <PanelSectionRow>

@@ -12,6 +12,7 @@ export interface AppOverview {
   visible_in_game_list?: boolean;
   rt_last_time_played?: number;
   rt_last_time_locally_played?: number;
+  rt_purchased_time?: number;
   minutes_playtime_forever?: number;
   local_per_client_data?: { installed?: boolean };
   GetGameID?: () => string;
@@ -22,6 +23,8 @@ export interface Game {
   name: string;
   /** Unix seconds. */
   lastPlayed: number;
+  /** Unix seconds; 0 for non-Steam games and anything without a purchase date. */
+  purchased: number;
   minutes: number;
   isShortcut: boolean;
   installed: boolean;
@@ -54,6 +57,7 @@ function toGame(a: AppOverview): Game {
     appid: a.appid,
     name: a.display_name || `App ${a.appid}`,
     lastPlayed: lastPlayedOf(a),
+    purchased: a.rt_purchased_time ?? 0,
     minutes: a.minutes_playtime_forever ?? 0,
     isShortcut,
     installed: isShortcut || a.local_per_client_data?.installed !== false,
@@ -62,26 +66,37 @@ function toGame(a: AppOverview): Game {
 }
 
 const sortName = (a: AppOverview) => ((a as any).sort_as || a.display_name || "").toLowerCase();
+const byName = (a: AppOverview, b: AppOverview) => sortName(a).localeCompare(sortName(b));
 
-/**
- * Every game you've played, newest first, then (if asked) the ones you haven't, A-Z.
- * Games hidden from Home are left out unless asked for.
- */
-export function getGames(settings: Settings, opts: { includeHidden?: boolean; limit?: number } = {}): Game[] {
+/** Games (and non-Steam games, if wanted) in the library, minus Steam-hidden and Home-hidden ones. */
+function libraryGames(settings: Settings, includeHidden = false): AppOverview[] {
   const hidden = new Set(settings.hidden);
-  const games = allApps().filter(
+  return allApps().filter(
     (a) =>
       a &&
       (a.app_type === APP_TYPE_GAME || (settings.includeNonSteam && a.app_type === APP_TYPE_SHORTCUT)) &&
       a.visible_in_game_list !== false && // respects Steam's own "Hide this game"
-      (opts.includeHidden || !hidden.has(a.appid)),
+      (includeHidden || !hidden.has(a.appid)),
   );
-  const played = games.filter((a) => lastPlayedOf(a) > 0).sort((a, b) => lastPlayedOf(b) - lastPlayedOf(a));
-  const unplayed = settings.includeUnplayed
-    ? games.filter((a) => lastPlayedOf(a) === 0).sort((a, b) => sortName(a).localeCompare(sortName(b)))
-    : [];
-  const all = played.concat(unplayed);
-  return (opts.limit ? all.slice(0, opts.limit) : all).map(toGame);
+}
+
+/** Games you've played, newest first. */
+export function getRecent(settings: Settings, opts: { includeHidden?: boolean; limit?: number } = {}): Game[] {
+  return libraryGames(settings, opts.includeHidden)
+    .filter((a) => lastPlayedOf(a) > 0)
+    .sort((a, b) => lastPlayedOf(b) - lastPlayedOf(a))
+    .slice(0, opts.limit ?? settings.recentCount)
+    .map(toGame);
+}
+
+/** Every game in the library, most recently bought first; ones without a purchase date (non-Steam) last, A-Z. */
+export function getLibrary(settings: Settings, opts: { includeHidden?: boolean } = {}): Game[] {
+  const games = libraryGames(settings, opts.includeHidden);
+  const bought = games.filter((a) => (a.rt_purchased_time ?? 0) > 0);
+  const other = games.filter((a) => !((a.rt_purchased_time ?? 0) > 0));
+  bought.sort((a, b) => (b.rt_purchased_time ?? 0) - (a.rt_purchased_time ?? 0) || byName(a, b));
+  other.sort(byName);
+  return bought.concat(other).map(toGame);
 }
 
 export function getGame(appid: number): Game | null {
