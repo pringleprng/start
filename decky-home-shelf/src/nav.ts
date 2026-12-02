@@ -125,3 +125,10 @@ export const openQuickAccess = () =>
     () => Navigation.OpenQuickAccessMenu(999 /* QuickAccessTab.Decky */),
     () => Navigation.OpenQuickAccessMenu(),
   );
+
+/** A Steam collection's page in your Library. */
+export const openCollection = (id: string) =>
+  first(
+    () => call(steamNavigator(), "Collection", id),
+    () => Navigation.Navigate(`/library/collection/${encodeURIComponent(id)}`),
+  );

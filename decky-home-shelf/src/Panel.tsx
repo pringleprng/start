@@ -1,6 +1,6 @@
 import { ButtonItem, PanelSection, PanelSectionRow, SliderField, ToggleField } from "@decky/ui";
 import { useMemo } from "react";
-import { getFamilyAccounts, getGame, getRecent, timeAgo } from "./games";
+import { getCollections, getFamilyAccounts, getGame, getRecent, timeAgo } from "./games";
 import { hideFromHome, showOnHome, updateSettings, useSettings } from "./settings";
 
 const note = { fontSize: 12, lineHeight: 1.4, color: "#b9a7d1", padding: "2px 0 6px" } as const;
@@ -21,6 +21,9 @@ export function Panel() {
   );
   const recent = useMemo(() => getRecent(s, { limit: 12 }), [s]);
   const family = useMemo(() => getFamilyAccounts(s), [s]);
+  const collections = useMemo(() => getCollections(), [s]);
+  const setCombined = (id: string, on: boolean) =>
+    updateSettings({ combined: on ? [...s.combined.filter((x) => x !== id), id] : s.combined.filter((x) => x !== id) });
   const setLenderShown = (accountId: number, shown: boolean) =>
     updateSettings({
       hiddenLenders: shown ? s.hiddenLenders.filter((id) => id !== accountId) : [...s.hiddenLenders, accountId],
@@ -119,6 +122,38 @@ export function Panel() {
             onChange={(i) => updateSettings({ idleSeconds: IDLE_STEPS[i] ?? 60 })}
           />
         </PanelSectionRow>
+      </PanelSection>
+
+      <PanelSection title="Combine collections">
+        {collections.length === 0 ? (
+          <PanelSectionRow>
+            <div style={note}>No collections yet. Make one in your Library and it shows up here.</div>
+          </PanelSectionRow>
+        ) : (
+          <>
+            <PanelSectionRow>
+              <div style={note}>Switch a collection on to show its games as one cover on Home. Selecting it opens the collection.</div>
+            </PanelSectionRow>
+            {collections.map((c) => (
+              <PanelSectionRow key={c.id}>
+                <ToggleField
+                  label={c.name}
+                  description={`${c.appids.size} game${c.appids.size === 1 ? "" : "s"}`}
+                  checked={s.combined.includes(c.id)}
+                  onChange={(on) => setCombined(c.id, on)}
+                />
+              </PanelSectionRow>
+            ))}
+            <PanelSectionRow>
+              <ToggleField
+                label="Combine in the library too"
+                description="Off: only in the recently played row."
+                checked={s.combineInLibrary}
+                onChange={(combineInLibrary) => updateSettings({ combineInLibrary })}
+              />
+            </PanelSectionRow>
+          </>
+        )}
       </PanelSection>
 
       <PanelSection title="Family libraries">

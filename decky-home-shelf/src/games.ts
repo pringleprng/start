@@ -283,3 +283,69 @@ export function timeAgo(unixSeconds: number): string {
     year: then.getFullYear() === now.getFullYear() ? undefined : "numeric",
   })}`;
 }
+
+/** A Steam collection you've made (or a dynamic one), with the apps in it. */
+export interface SteamCollectionInfo {
+  id: string;
+  name: string;
+  appids: Set<number>;
+}
+
+export function getCollections(): SteamCollectionInfo[] {
+  try {
+    const list = (window as any).collectionStore?.userCollections ?? [];
+    return list
+      .map((c: any) => {
+        const ids: Set<number> = c?.apps instanceof Set ? c.apps : new Set<number>(c?.m_rgApps ?? (c?.allApps ?? []).map((a: any) => a?.appid));
+        return { id: String(c?.id ?? c?.m_strId ?? ""), name: String(c?.displayName ?? c?.m_strName ?? ""), appids: ids };
+      })
+      .filter((c: SteamCollectionInfo) => c.id && c.name)
+      .sort((a: SteamCollectionInfo, b: SteamCollectionInfo) => a.name.localeCompare(b.name));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * One thing on Home: a game, or a collection shown as a single cover. For a collection, `game` is
+ * its newest member (for the background) and `group.games` all its members, newest first.
+ */
+export interface Entry {
+  key: string;
+  game: Game;
+  group?: { id: string; name: string; games: Game[] };
+}
+
+/**
+ * Turns a sorted list of games into entries, folding the games of each combined collection into
+ * one entry where its newest member would have been. A game in several combined collections goes
+ * into the first one (in the order you combined them). A collection with only one game showing is
+ * just that game.
+ */
+export function combine(games: Game[], settings: Settings): Entry[] {
+  if (!settings.combined.length) return games.map((g) => ({ key: String(g.appid), game: g }));
+  const collections = new Map(getCollections().map((c) => [c.id, c]));
+  const home = new Map<number, string>();
+  for (const id of settings.combined) {
+    const c = collections.get(id);
+    if (!c) continue;
+    for (const appid of c.appids) if (!home.has(appid)) home.set(appid, id);
+  }
+  const out: Entry[] = [];
+  const groups = new Map<string, Entry>();
+  for (const g of games) {
+    const id = home.get(g.appid);
+    if (!id) {
+      out.push({ key: String(g.appid), game: g });
+      continue;
+    }
+    const existing = groups.get(id);
+    if (existing) existing.group!.games.push(g);
+    else {
+      const e: Entry = { key: `c:${id}`, game: g, group: { id, name: collections.get(id)!.name, games: [g] } };
+      groups.set(id, e);
+      out.push(e);
+    }
+  }
+  return out.map((e) => (e.group && e.group.games.length === 1 ? { key: String(e.game.appid), game: e.game } : e));
+}

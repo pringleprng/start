@@ -8,6 +8,10 @@ export interface Settings {
   hidden: number[];
   /** Family accounts (account IDs) whose shared games are kept off Home. */
   hiddenLenders: number[];
+  /** Steam collections (IDs) shown as one cover on Home instead of each game. */
+  combined: string[];
+  /** Also combine them in the library grid (not just the recently played row). */
+  combineInLibrary: boolean;
   /** Box art per row. (Was "columns" with 7 by default; renamed so older installs get the new, larger default.) */
   perRow: number;
   /** The small row at the top with every game you've played, newest first. */
@@ -31,6 +35,8 @@ export const DEFAULTS: Settings = {
   enabled: true,
   hidden: [],
   hiddenLenders: [],
+  combined: [],
+  combineInLibrary: false,
   perRow: 5,
   showRecent: true,
   includeNonSteam: true,
@@ -59,10 +65,15 @@ function normalize(raw: Partial<Settings> | null | undefined): Settings {
   const hiddenLenders = Array.isArray(s.hiddenLenders)
     ? Array.from(new Set(s.hiddenLenders.filter((id) => typeof id === "number" && Number.isFinite(id))))
     : [];
+  const combined = Array.isArray(s.combined)
+    ? Array.from(new Set(s.combined.filter((id) => typeof id === "string" && id.length > 0)))
+    : [];
   return {
     enabled: bool(s.enabled, DEFAULTS.enabled),
     hidden,
     hiddenLenders,
+    combined,
+    combineInLibrary: bool(s.combineInLibrary, DEFAULTS.combineInLibrary),
     perRow: clamp(s.perRow, 3, 8, DEFAULTS.perRow),
     showRecent: bool(s.showRecent, DEFAULTS.showRecent),
     includeNonSteam: bool(s.includeNonSteam, DEFAULTS.includeNonSteam),

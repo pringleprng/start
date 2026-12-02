@@ -10,6 +10,11 @@ themes Steam's whole Game Mode UI black with purple highlights:
   game (A, or tap it) and you go straight to its page in your Library, where you launch it. Come back
   and you're on the same game again. Moving between rows glides smoothly instead of jumping. Big libraries stay quick: only the covers near the screen are
   built.
+- **Combine collections into one cover.** Pick any of your Steam collections in Quick Access ›
+  Home Shelf › **Combine collections** and its games show on Home as a single cover (their box
+  art two by two, on a little stack) where its most recently played game would be. Selecting it
+  opens the collection in your Library. Off by default in the library grid; switch on "Combine in
+  the library too" to fold them there as well.
 - **Go all the way up for a slim one-line top bar**: icons for the Library, Store, Media, Downloads,
   Friends and Settings, a search bar, a Quick Access button (opens straight to Decky, where Home
   Shelf's settings are), then your profile (your avatar), notifications, the clock and the battery
@@ -50,7 +55,7 @@ right too. A game with no box art shows its wide header art instead.
 | **Idle: art fades to black, covers dim** | **☰ Options on a game** |
 | ![](screenshots/idle.jpg) | ![](screenshots/options-menu.jpg) |
 
-Family libraries and the hidden list, further down in Quick Access:
+Combine collections, Family libraries and the hidden list, further down in Quick Access:
 
 ![](screenshots/quick-access-hidden.jpg)
 
@@ -120,11 +125,12 @@ Without SSH: copy `home-shelf.zip` (prebuilt in this folder; `./install.sh --zip
 | **A** / tap | Goes straight to the game's page in your Library (launch it from there) |
 | **D-pad** | Box to box. The recent row goes right all the way back to the oldest game you've played. In the library, left/right carry on onto the row above/below and up/down keep the column. Up from the library goes to the recent row, up from there to the top bar |
 | **X** | Hides it from Home |
-| **☰** | Menu: Game page, Hide from Home |
+| **☰** | Menu: Game page, Hide from Home (on a combined collection: Open collection, Show these games separately) |
 | **Up** on the recent row | The top bar: Library, Store, Media, Downloads, Friends, Settings, search, Quick Access, profile, notifications |
 
 **Quick Access (⋯) › Decky › Home Shelf** has:
 - Home Shelf on/off (off = Steam's normal Home)
+- **Combine collections**: one switch per Steam collection, plus "Combine in the library too"
 - **Family libraries**: one switch per family member sharing games with you
 - the recently played row on/off, library box art per row (3 to 8, 5 by default), non-Steam games
 - auto-hide the top and bottom bars

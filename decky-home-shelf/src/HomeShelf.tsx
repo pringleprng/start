@@ -4,9 +4,9 @@ import { ComponentType, ReactNode, useCallback, useEffect, useLayoutEffect, useM
 import { MdAccountCircle, MdDownload, MdMoreHoriz, MdNotifications, MdPeople, MdPhotoLibrary, MdSearch, MdSettings, MdStorefront, MdVideoLibrary } from "react-icons/md";
 import { Art } from "./Art";
 import { Bars } from "./bars";
-import { Game, artUrls, getLibrary, getRecent, openGame } from "./games";
-import { myAvatarUrl, openDownloads, openFriends, openLibrary, openMedia, openNotifications, openProfile, openQuickAccess, openSearch, openSettings, openStore } from "./nav";
-import { hideFromHome, useSettings } from "./settings";
+import { Entry, Game, artUrls, combine, getLibrary, getRecent, openGame } from "./games";
+import { myAvatarUrl, openCollection, openDownloads, openFriends, openLibrary, openMedia, openNotifications, openProfile, openQuickAccess, openSearch, openSettings, openStore } from "./nav";
+import { getSettings, hideFromHome, updateSettings, useSettings } from "./settings";
 import { CSS } from "./styles";
 
 const DIR_UP = 9;
@@ -14,15 +14,39 @@ const DIR_DOWN = 10;
 const DIR_LEFT = 11;
 const DIR_RIGHT = 12;
 
-function showGameMenu(game: Game, target: EventTarget | undefined, onHide: (g: Game) => void) {
+function showEntryMenu(entry: Entry, target: EventTarget | undefined, onHide: (g: Game) => void) {
+  const group = entry.group;
   showContextMenu(
-    <Menu label={game.name} cancelText="Cancel">
-      <MenuItem onSelected={() => openGame(game)}>Game page</MenuItem>
-      <MenuItem tone="destructive" onSelected={() => onHide(game)}>
-        Hide from Home (finished)
-      </MenuItem>
-    </Menu>,
+    group ? (
+      <Menu label={group.name} cancelText="Cancel">
+        <MenuItem onSelected={() => openCollection(group.id)}>Open collection</MenuItem>
+        <MenuItem onSelected={() => updateSettings({ combined: getSettings().combined.filter((id) => id !== group.id) })}>
+          Show these games separately
+        </MenuItem>
+      </Menu>
+    ) : (
+      <Menu label={entry.game.name} cancelText="Cancel">
+        <MenuItem onSelected={() => openGame(entry.game)}>Game page</MenuItem>
+        <MenuItem tone="destructive" onSelected={() => onHide(entry.game)}>
+          Hide from Home (finished)
+        </MenuItem>
+      </Menu>
+    ),
     target,
+  );
+}
+
+/** A combined collection's cover: its newest games' box art (2: stacked, 3: one across the top, 4: two by two). */
+function GroupArt({ games }: { games: Game[] }) {
+  const four = games.slice(0, 4);
+  return (
+    <div className={`hs-group-art hs-group-n${four.length}`}>
+      {four.map((g) => (
+        <div className="hs-group-cell" key={g.appid}>
+          <Art lazy urls={artUrls(g, "portrait")} className="hs-tile-art" fallback={<Art lazy urls={artUrls(g, "landscape")} className="hs-tile-art hs-tile-art-wide" />} />
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -60,10 +84,10 @@ function Backdrop({ game, blur, dim }: { game: Game | null; blur: number; dim: n
 }
 
 type Section = "recent" | "grid";
-const tileKey = (section: Section, appid: number) => `${section}:${appid}`;
+const tileKey = (section: Section, key: string) => `${section}:${key}`;
 
 function Tile({
-  game,
+  entry,
   section,
   index,
   setRef,
@@ -73,16 +97,17 @@ function Tile({
   preferred,
 }: {
   preferred?: boolean;
-  game: Game;
+  entry: Entry;
   section: Section;
   index: number;
   setRef: (key: string, el: HTMLDivElement | null) => void;
-  onFocusTile: (g: Game, section: Section) => void;
+  onFocusTile: (e: Entry, section: Section) => void;
   onHide: (g: Game, section: Section) => void;
   onMove: (section: Section, index: number, dir: number, e: Event) => void;
 }) {
   const el = useRef<HTMLDivElement | null>(null);
-  const key = tileKey(section, game.appid);
+  const key = tileKey(section, entry.key);
+  const { game, group } = entry;
   const ref = useCallback(
     (node: HTMLDivElement | null) => {
       el.current = node;
@@ -91,20 +116,21 @@ function Tile({
     [key],
   );
   const hide = (g: Game) => onHide(g, section);
-  const menu = () => showGameMenu(game, el.current ?? undefined, hide);
+  const menu = () => showEntryMenu(entry, el.current ?? undefined, hide);
+  const open = () => (group ? openCollection(group.id) : openGame(game));
 
   return (
     <Focusable
       ref={ref}
-      className="hs-tile"
+      className={`hs-tile${group ? " hs-group" : ""}`}
       focusClassName="hs-focused"
       noFocusRing
       preferredFocus={preferred}
-      onActivate={() => openGame(game)}
-      onClick={() => openGame(game)}
-      onOKActionDescription="Game page"
-      onSecondaryButton={() => hide(game)}
-      onSecondaryActionDescription="Hide from Home"
+      onActivate={open}
+      onClick={open}
+      onOKActionDescription={group ? "Open collection" : "Game page"}
+      onSecondaryButton={group ? undefined : () => hide(game)}
+      onSecondaryActionDescription={group ? undefined : "Hide from Home"}
       onOptionsButton={menu}
       onOptionsActionDescription="Options"
       onMenuButton={menu}
@@ -113,19 +139,23 @@ function Tile({
         const dir = e.detail?.button;
         if (dir === DIR_UP || dir === DIR_DOWN || dir === DIR_LEFT || dir === DIR_RIGHT) onMove(section, index, dir, e);
       }}
-      onFocus={() => onFocusTile(game, section)}
-      onGamepadFocus={() => onFocusTile(game, section)}
+      onFocus={() => onFocusTile(entry, section)}
+      onGamepadFocus={() => onFocusTile(entry, section)}
       onContextMenu={(e) => {
         e.preventDefault();
         menu();
       }}
     >
-      <Art
-        lazy
-        urls={artUrls(game, "portrait")}
-        className="hs-tile-art"
-        fallback={<Art lazy urls={artUrls(game, "landscape")} className="hs-tile-art hs-tile-art-wide" />}
-      />
+      {group ? (
+        <GroupArt games={group.games} />
+      ) : (
+        <Art
+          lazy
+          urls={artUrls(game, "portrait")}
+          className="hs-tile-art"
+          fallback={<Art lazy urls={artUrls(game, "landscape")} className="hs-tile-art hs-tile-art-wide" />}
+        />
+      )}
     </Focusable>
   );
 }
@@ -175,7 +205,7 @@ function glide(el: HTMLElement, to: { top?: number; left?: number }, ms = 240) {
 /** Focus without the browser snapping it into view; the glide above does the scrolling. */
 const focusEl = (el: HTMLElement | undefined | null) => el?.focus({ preventScroll: true });
 
-type Spot = { section: Section; appid: number };
+type Spot = { section: Section; key: string };
 /** Where you were, so coming back to Home (e.g. B from a game page) lands on the same game. */
 let lastSpot: Spot | null = null;
 
@@ -303,11 +333,12 @@ function Status() {
  * Library, Store, Media, Downloads, Friends, Settings, a search bar, Quick Access, your profile, notifications,
  * and the clock and battery; then a small row with every game you've played, newest first, that
  * scrolls on to the right; then every game in the library as box art, most recently bought first.
+ * Collections you choose to combine show as one cover (in the row, and optionally the library).
  */
 export function HomeShelf({ stock }: { stock?: ReactNode }) {
   const settings = useSettings();
   const [tick, setTick] = useState(0);
-  const [selectedId, setSelectedId] = useState<number | null>(lastSpot?.appid ?? null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(lastSpot?.key ?? null);
   const [idle, setIdle] = useState(false);
   const [shift, setShift] = useState({ x: 0, y: 0 });
   const [range, setRange] = useState({ first: 0, last: 6 });
@@ -327,13 +358,17 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     return () => clearInterval(id);
   }, []);
 
-  const recent = useMemo(() => (settings.showRecent ? getRecent(settings) : []), [settings, tick]);
-  const library = useMemo(() => getLibrary(settings), [settings, tick]);
+  // Entries: games, or combined collections shown as one cover.
+  const recent = useMemo(() => (settings.showRecent ? combine(getRecent(settings), settings) : []), [settings, tick]);
+  const library = useMemo(() => {
+    const games = getLibrary(settings);
+    return settings.combineInLibrary ? combine(games, settings) : games.map((g): Entry => ({ key: String(g.appid), game: g }));
+  }, [settings, tick]);
   const cols = settings.perRow;
   const rows = useMemo(() => chunk(library, cols), [library, cols]);
   const selected =
-    recent.find((g) => g.appid === selectedId) ?? library.find((g) => g.appid === selectedId) ?? recent[0] ?? library[0] ?? null;
-  const background = settings.followFocus ? selected : recent[0] ?? library[0] ?? null;
+    recent.find((e) => e.key === selectedKey) ?? library.find((e) => e.key === selectedKey) ?? recent[0] ?? library[0] ?? null;
+  const background = (settings.followFocus ? selected : recent[0] ?? library[0])?.game ?? null;
 
   // Library rows are all the same height and recent covers all the same width, so only the
   // ones near the screen need to exist.
@@ -405,9 +440,9 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     const scroller = scrollerRef.current;
     if (!scroller || !settings.enabled) return;
     let spot = lastSpot;
-    const inRecent = spot?.section === "recent" ? recent.findIndex((g) => g.appid === spot!.appid) : -1;
-    const inLibrary = spot?.section === "grid" ? library.findIndex((g) => g.appid === spot!.appid) : -1;
-    if (inRecent < 0 && inLibrary < 0) spot = recent[0] ? { section: "recent", appid: recent[0].appid } : library[0] ? { section: "grid", appid: library[0].appid } : null;
+    const inRecent = spot?.section === "recent" ? recent.findIndex((e) => e.key === spot!.key) : -1;
+    const inLibrary = spot?.section === "grid" ? library.findIndex((e) => e.key === spot!.key) : -1;
+    if (inRecent < 0 && inLibrary < 0) spot = recent[0] ? { section: "recent", key: recent[0].key } : library[0] ? { section: "grid", key: library[0].key } : null;
     scroller.scrollTop = pageTop();
     if (spot?.section === "grid" && inLibrary >= 0) {
       const row = Math.floor(inLibrary / cols);
@@ -417,12 +452,12 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
       recentRowRef.current.scrollLeft = Math.max(0, RECENT_PAD + inRecent * RECENT_STEP - recentRowRef.current.clientWidth / 3);
     }
     updateRange();
-    if (spot) pendingFocus.current = tileKey(spot.section, spot.appid);
+    if (spot) pendingFocus.current = tileKey(spot.section, spot.key);
     // Steam may hand focus to the first thing on the page (the top bar) as the page opens.
     const again = setTimeout(() => {
       const active = rootRef.current?.ownerDocument.activeElement;
       if (spot && (!active || !rootRef.current?.contains(active) || active.closest(".hs-topbar"))) {
-        focusEl(tiles.current.get(tileKey(spot.section, spot.appid)));
+        focusEl(tiles.current.get(tileKey(spot.section, spot.key)));
       }
     }, 350);
     return () => clearTimeout(again);
@@ -500,11 +535,11 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     else if (right + margin > row.scrollLeft + row.clientWidth) glide(row, { left: right + margin - row.clientWidth }, 200);
   };
 
-  const onFocusTile = useCallback((g: Game, section: Section) => {
-    setSelectedId(g.appid);
-    lastSpot = { section, appid: g.appid };
+  const onFocusTile = useCallback((entry: Entry, section: Section) => {
+    setSelectedKey(entry.key);
+    lastSpot = { section, key: entry.key };
     bars.current?.hide();
-    const el = tiles.current.get(tileKey(section, g.appid));
+    const el = tiles.current.get(tileKey(section, entry.key));
     if (!el) return;
     if (section === "recent") {
       keepInRow(el);
@@ -525,14 +560,14 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
   const topEls = () => els(TOP_ITEMS.map((t) => `top:${t.id}`));
   const visibleRecentEls = () => {
     const box = recentRowRef.current?.getBoundingClientRect();
-    const all = els(recent.map((g) => tileKey("recent", g.appid)));
+    const all = els(recent.map((e) => tileKey("recent", e.key)));
     const shown = box ? all.filter((el) => {
       const b = el.getBoundingClientRect();
       return b.right > box.left && b.left < box.right;
     }) : all;
     return shown.length ? shown : all;
   };
-  const firstLibraryRowEls = () => els((rows[0] ?? []).map((g) => tileKey("grid", g.appid)));
+  const firstLibraryRowEls = () => els((rows[0] ?? []).map((e) => tileKey("grid", e.key)));
 
   // The D-pad is handled here rather than left to Steam's row navigation.
   //  Top bar: left/right along it; down to the recent row (or the library).
@@ -556,11 +591,11 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     (section: Section, i: number, dir: number, e: Event) => {
       e.preventDefault();
       e.stopPropagation();
-      const from = tiles.current.get(tileKey(section, (section === "recent" ? recent : library)[i]?.appid ?? -1));
+      const from = tiles.current.get(tileKey(section, (section === "recent" ? recent : library)[i]?.key ?? ""));
 
       if (section === "recent") {
-        if (dir === DIR_LEFT && i > 0) focusKey(tileKey("recent", recent[i - 1].appid));
-        else if (dir === DIR_RIGHT && i + 1 < recent.length) focusKey(tileKey("recent", recent[i + 1].appid));
+        if (dir === DIR_LEFT && i > 0) focusKey(tileKey("recent", recent[i - 1].key));
+        else if (dir === DIR_RIGHT && i + 1 < recent.length) focusKey(tileKey("recent", recent[i + 1].key));
         else if (dir === DIR_DOWN && library.length) focusEl(nearestByX(from, firstLibraryRowEls()));
         else if (dir === DIR_UP) focusEl(nearestByX(from, topEls()));
         return;
@@ -578,8 +613,8 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
         }
         target = i - cols;
       }
-      const g = target != null && target >= 0 ? library[target] : undefined;
-      if (g) focusKey(tileKey("grid", g.appid));
+      const next = target != null && target >= 0 ? library[target] : undefined;
+      if (next) focusKey(tileKey("grid", next.key));
     },
     [recent, library, rows, cols],
   );
@@ -587,10 +622,10 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
   const hide = useCallback(
     (g: Game, section: Section) => {
       const list = section === "recent" ? recent : library;
-      const i = list.findIndex((x) => x.appid === g.appid);
+      const i = list.findIndex((x) => x.key === String(g.appid));
       const next = list[i + 1] ?? list[i - 1] ?? null;
-      pendingFocus.current = next ? tileKey(section, next.appid) : null;
-      setSelectedId(next?.appid ?? null);
+      pendingFocus.current = next ? tileKey(section, next.key) : null;
+      setSelectedKey(next?.key ?? null);
       hideFromHome(g.appid);
       try {
         toaster.toast({ title: "Hidden from Home", body: `${g.name} is still in your Library.` });
@@ -617,7 +652,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
   const last = Math.min(range.last, rows.length - 1);
   const rFirst = Math.min(hrange.first, Math.max(0, recent.length - 1));
   const rLast = Math.min(hrange.last, recent.length - 1);
-  const preferredKey = lastSpot ? tileKey(lastSpot.section, lastSpot.appid) : recent[0] ? tileKey("recent", recent[0].appid) : library[0] ? tileKey("grid", library[0].appid) : "";
+  const preferredKey = lastSpot ? tileKey(lastSpot.section, lastSpot.key) : recent[0] ? tileKey("recent", recent[0].key) : library[0] ? tileKey("grid", library[0].key) : "";
 
   return (
     <div className={`hs-root${idle ? " hs-idle" : ""}`} ref={rootRef}>
@@ -635,13 +670,13 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
             <>
               <Focusable className="hs-recent" flow-children="row" ref={recentRowRef}>
                 {rFirst > 0 && <div style={{ flex: `0 0 ${rFirst * RECENT_STEP - 18}px` }} />}
-                {recent.slice(rFirst, rLast + 1).map((g, k) => (
+                {recent.slice(rFirst, rLast + 1).map((e, k) => (
                   <Tile
-                    key={g.appid}
-                    game={g}
+                    key={e.key}
+                    entry={e}
                     section="recent"
                     index={rFirst + k}
-                    preferred={tileKey("recent", g.appid) === preferredKey}
+                    preferred={tileKey("recent", e.key) === preferredKey}
                     setRef={setRef}
                     onFocusTile={onFocusTile}
                     onHide={hide}
@@ -665,13 +700,13 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
                   flow-children="row"
                   navEntryPreferPosition={NavEntryPositionPreferences.MAINTAIN_X}
                 >
-                  {line.map((g, c) => (
+                  {line.map((e, c) => (
                     <Tile
-                      key={g.appid}
-                      game={g}
+                      key={e.key}
+                      entry={e}
                       section="grid"
                       index={r * cols + c}
-                      preferred={tileKey("grid", g.appid) === preferredKey}
+                      preferred={tileKey("grid", e.key) === preferredKey}
                       setRef={setRef}
                       onFocusTile={onFocusTile}
                       onHide={hide}

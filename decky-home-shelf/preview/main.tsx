@@ -62,6 +62,16 @@ for (const o of overviews as any[]) {
   o.owner_account_id = [1004, 1008, 1101, 1105].includes(o.appid) ? 2000002 : [1010, 1102, 1202].includes(o.appid) ? 3000003 : ME;
 }
 
+// Steam collections in the preview.
+const coll = (id: string, name: string, appids: number[]) => ({ id, displayName: name, apps: new Set(appids) });
+(window as any).collectionStore = {
+  userCollections: [
+    coll("uc-space", "Space", [1004, 1009, 1103, 1108, 1113]),
+    coll("uc-cozy", "Cozy", [1005, 1011, 1202]),
+    coll("uc-racing", "Racing", [1002, 1012]),
+  ],
+};
+
 (window as any).appStore = {
   sharedLibraryAccountIds: [2000002, 3000003],
   allApps: overviews,

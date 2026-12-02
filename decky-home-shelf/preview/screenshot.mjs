@@ -92,6 +92,13 @@ await settle(page, 1200);
 await shot(page, "game-page.jpg");
 await page.close();
 
+// 5b. Collections combined: Space and Cozy each show as one cover (row and library).
+page = await open("", { hidden: [1013, 1014], combined: ["uc-space", "uc-cozy"], combineInLibrary: true });
+await page.locator(".hs-recent .hs-tile.hs-group").first().focus();
+await settle(page, 1200);
+await shot(page, "combined.jpg");
+await page.close();
+
 // 6. Idle: the art fades to black and the boxes dim (shortest setting, 30 s).
 page = await open("", { hidden: [1013, 1014], idleSeconds: 30 });
 await focusTile(page, 0);
@@ -106,7 +113,7 @@ await settle(page, 600);
 await shot(page, "quick-access.jpg");
 await page.evaluate(() => {
   const c = document.querySelector(".qam-content");
-  const hidden = [...document.querySelectorAll(".mock-section-title")].find((e) => e.textContent.startsWith("Family"));
+  const hidden = [...document.querySelectorAll(".mock-section-title")].find((e) => e.textContent.startsWith("Combine"));
   hidden?.parentElement?.querySelector("button")?.focus();
   if (hidden) c.scrollTop = hidden.offsetTop - c.offsetTop - 10;
 });
