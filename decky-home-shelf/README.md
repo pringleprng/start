@@ -74,6 +74,28 @@ You need [Decky Loader](https://decky.xyz) on the machine. On Bazzite: `ujust se
 
 To update, run the same command again. Your hidden games are kept.
 
+Or, from an SSH session on the machine itself (`ssh YOUR_USER@bazzite.local`), paste this. It needs
+only `curl`, downloads the plugin from this branch, and asks for your password for `sudo`:
+```bash
+if [ -d ~/homebrew/plugins ]; then
+  B=https://raw.githubusercontent.com/pringleprng/start/ccr-3b2f806d-hzuobv/decky-home-shelf
+  T=$(mktemp -d); mkdir -p "$T/home-shelf/dist"; ok=1
+  for f in plugin.json package.json main.py LICENSE README.md dist/index.js; do
+    curl -fsSL "$B/$f" -o "$T/home-shelf/$f" || { echo "Download failed: $f"; ok=0; }
+  done
+  if [ "$ok" = 1 ]; then
+    sudo rm -rf ~/homebrew/plugins/home-shelf
+    sudo cp -r "$T/home-shelf" ~/homebrew/plugins/
+    sudo systemctl restart plugin_loader
+    echo "Home Shelf installed. Go to Home in Game Mode."
+  fi
+  rm -rf "$T"
+else
+  echo "Decky Loader isn't installed. Run: ujust setup-decky install"
+fi
+```
+Run the same block again to update.
+
 Without SSH: copy `home-shelf.zip` (prebuilt in this folder; `./install.sh --zip` rebuilds it) to the machine and use
 **Decky › ⚙ › Developer › Install Plugin from ZIP** (turn on Developer mode first).
 
