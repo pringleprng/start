@@ -63,11 +63,6 @@ for (const o of overviews as any[]) {
   o.owner_account_id = [1004, 1008, 1101, 1105].includes(o.appid) ? 2000002 : [1010, 1102, 1202].includes(o.appid) ? 3000003 : ME;
 }
 
-// Steam's own franchise data for two games (Tidebound and Thunder Run: "STORM COAST").
-(window as any).appDetailsStore = {
-  GetAssociations: (id: number) => ([1003, 1012].includes(id) ? { rgFranchises: [{ strName: "STORM COAST", strURL: "" }] } : { rgFranchises: [] }),
-};
-
 // Steam collections in the preview.
 const coll = (id: string, name: string, appids: number[]) => ({ id, displayName: name, apps: new Set(appids) });
 (window as any).collectionStore = {

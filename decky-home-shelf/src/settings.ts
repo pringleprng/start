@@ -14,6 +14,8 @@ export interface Settings {
   groupSeries: boolean;
   /** Series (keys) you chose to show as separate games again. */
   splitSeries: string[];
+  /** Games (app IDs) you took out of their series: always shown on their own. */
+  ungrouped: number[];
   /** Box art per row. (Was "columns" with 7 by default; renamed so older installs get the new, larger default.) */
   perRow: number;
   /** The small row at the top with every game you've played, newest first. */
@@ -40,6 +42,7 @@ export const DEFAULTS: Settings = {
   combined: [],
   groupSeries: true,
   splitSeries: [],
+  ungrouped: [],
   perRow: 5,
   showRecent: true,
   includeNonSteam: true,
@@ -78,6 +81,7 @@ function normalize(raw: Partial<Settings> | null | undefined): Settings {
     combined,
     groupSeries: bool(s.groupSeries, DEFAULTS.groupSeries),
     splitSeries: Array.isArray(s.splitSeries) ? Array.from(new Set(s.splitSeries.filter((k) => typeof k === "string" && k))) : [],
+    ungrouped: Array.isArray(s.ungrouped) ? Array.from(new Set(s.ungrouped.filter((n) => typeof n === "number" && Number.isFinite(n)))) : [],
     perRow: clamp(s.perRow, 3, 8, DEFAULTS.perRow),
     showRecent: bool(s.showRecent, DEFAULTS.showRecent),
     includeNonSteam: bool(s.includeNonSteam, DEFAULTS.includeNonSteam),

@@ -12,13 +12,13 @@ export const CSS = `
 
 /* ---------- background: the selected game's own art, kept dark ---------- */
 .hs-backdrop { position: absolute; inset: 0; pointer-events: none; transition: opacity 2s ease; }
-.hs-layer { position: absolute; inset: 0; animation: hs-fade 1s ease both; }
+.hs-layer { position: absolute; inset: 0; }
 .hs-hero {
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; object-position: center 30%;
   filter: blur(var(--hs-blur, 0px));
   transform: scale(1.04);
-  opacity: 0; transition: opacity .9s ease;
+  opacity: 0; transition: opacity .1s linear;   /* shows as soon as it's loaded */
 }
 .hs-hero.hs-img-loaded { opacity: 1; }
 .hs-hero-from-cover { filter: blur(calc(var(--hs-blur, 0px) + 40px)) saturate(1.2); transform: scale(1.3); }

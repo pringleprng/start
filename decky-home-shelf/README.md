@@ -11,22 +11,25 @@ themes Steam's whole Game Mode UI black with purple highlights:
   and you're on the same game again. Moving between rows is a smooth scroll: each press glides the page by exactly one row (easing in
   and out, about half a second), keeping the row you're on at the same height on screen. The page
   moves as one GPU layer, so the motion stays smooth even while Steam is busy loading covers, and
-  nothing can snap it into place. The background art changes once you've settled, with a slow fade.
+  nothing can snap it into place. The background art changes the moment you move (the art for the
+  games around you is loaded ahead of time).
   Touchscreen and mouse wheel scroll it too. Big libraries stay quick: only the covers near the screen are
   built.
 - **Game series as one cover, automatically, in your library** (the bottom part of Home; the
   recently played row keeps every game separate). Halo, Halo 2 and Halo 3, or Final Fantasy I–IV,
   show as a single cover (their box art two by two) where the series' most recently bought game
   would be. Selecting it opens the series: its games oldest first; A goes to a game's page, B
-  closes. Series come from three places, best first:
-  1. **Wikidata**, the free, open database behind Wikipedia ("part of the series" by Steam app
-     ID). Looked up once per game from your machine, no account or key; only Steam app IDs are
-     sent. Answers are kept in `~/homebrew/settings/home-shelf/series.json` and refreshed after
-     30 days.
-  2. **Steam's own franchise data**, when the Steam client already has it for a game.
-  3. **Matching titles**: "FINAL FANTASY", "FINAL FANTASY II" … or "Portal" and "Portal 2".
-  Quick Access lists the series it found, each with a switch, and ☰ › "Show these games
-  separately" on a series cover splits it again.
+  closes. Series come from these places, most precise first (a game joins the most precise one it
+  shares with another game):
+  1. **Wikidata**, the free, open database behind Wikipedia ("part of the series", by Steam app ID).
+  2. **Steam's own "Franchise"**, set by each game's publisher, from Steam's store.
+  3. **Numbered titles**: "FINAL FANTASY", "FINAL FANTASY II" … or "Portal" and "Portal 2". Games
+     that only share a prefix ("Warhammer 40,000: …", "STAR WARS™: …") aren't grouped by title.
+  1 and 2 are looked up once per game from your machine, no account or key, sending only Steam app
+  IDs; answers are kept in `~/homebrew/settings/home-shelf/series.json` and refreshed after 30
+  days. You stay in charge: Quick Access lists every series found with a switch, ☰ › "Show these
+  games separately" on a series cover splits it, and ☰ › "Take out of this series" on a game inside
+  an opened series takes just that one out (Quick Access can put it back).
 - **Combine collections into one cover.** Pick any of your Steam collections in Quick Access ›
   Home Shelf › **Combine games** and its games show as a single cover in your library (the bottom
   part of Home). Selecting it opens the collection in your Library. The recently played row keeps

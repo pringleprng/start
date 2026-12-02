@@ -1,6 +1,6 @@
 import { Navigation } from "@decky/ui";
 import type { Settings } from "./settings";
-import { niceName, seriesKey, steamFranchises, titleBase, wikidataSeries } from "./series";
+import { niceName, seriesKey, steamFranchises, titleParts, wikidataSeries } from "./series";
 
 const APP_TYPE_GAME = 1;
 const APP_TYPE_SHORTCUT = 1073741824; // non-Steam games added to Steam
@@ -324,49 +324,72 @@ export interface Entry {
 }
 
 /**
- * Which series each game belongs to, among `games`: every game gets the candidate series it shares
- * with the most other games (Wikidata and Steam's names win ties over the title), and only series
- * with at least two games count. Non-Steam games go by their title only.
+ * Which series each game belongs to, among `games`. Each game's possible series, most precise
+ * first: Wikidata's series, Steam's franchise, then its title (only when one of the games with that
+ * title is numbered or is the base game itself). A game joins the most precise one that it shares
+ * with at least one other game. Games you took out of their series, and non-Steam games' store
+ * data, are left out.
  */
-export function seriesOf(games: Game[], skip: Set<string> = new Set()): { of: Map<number, string>; names: Map<string, string> } {
-  const cands = new Map<number, string[]>();
+export function seriesOf(
+  games: Game[],
+  skip: Set<string> = new Set(),
+  ungrouped: Set<number> = new Set(),
+): { of: Map<number, string>; names: Map<string, string> } {
+  const pool = games.filter((g) => !ungrouped.has(g.appid));
   const names = new Map<string, string>();
+  const note = (k: string, n: string) => {
+    if (!names.has(k)) names.set(k, niceName(n));
+  };
+  // Title groups: only real series (a numbered game or the base game itself among them).
+  const titles = new Map<number, { key: string; name: string }>();
+  const titleStrong = new Map<string, boolean>();
+  for (const g of pool) {
+    const t = titleParts(g.name);
+    const k = seriesKey(t.base);
+    if (k.length < 3) continue;
+    titles.set(g.appid, { key: k, name: t.base });
+    titleStrong.set(k, (titleStrong.get(k) ?? false) || t.numbered || t.exact);
+  }
+  const cands = new Map<number, string[]>();
   const members = new Map<string, Set<number>>();
-  for (const g of games) {
-    const named = g.isShortcut ? [] : [...wikidataSeries(g.appid), ...steamFranchises(g.appid)];
+  for (const g of pool) {
     const keys: string[] = [];
-    for (const n of named) {
+    const add = (n: string) => {
       const k = seriesKey(n);
-      if (!k || keys.includes(k)) continue;
+      if (!k || keys.includes(k)) return;
       keys.push(k);
-      if (!names.has(k) || names.get(k) === names.get(k)!.toUpperCase()) names.set(k, niceName(n));
+      note(k, n);
+    };
+    if (!g.isShortcut) {
+      wikidataSeries(g.appid).forEach(add);
+      steamFranchises(g.appid).forEach(add);
     }
-    const base = titleBase(g.name);
-    const bk = seriesKey(base);
-    if (bk.length >= 3 && !keys.includes(bk)) {
-      keys.push(bk);
-      if (!names.has(bk)) names.set(bk, niceName(base));
-    }
+    const t = titles.get(g.appid);
+    if (t && titleStrong.get(t.key)) add(t.name);
     cands.set(g.appid, keys);
     for (const k of keys) {
       if (!members.has(k)) members.set(k, new Set());
       members.get(k)!.add(g.appid);
     }
   }
+  // Most precise shared series first; then make sure nobody is left alone in one.
   const of = new Map<number, string>();
-  for (const g of games) {
-    let best: string | undefined;
-    let bestN = 1;
-    for (const k of cands.get(g.appid) ?? []) {
-      const n = members.get(k)!.size;
-      if (n > bestN && !skip.has(k)) {
-        best = k;
-        bestN = n;
-      }
-    }
-    if (best) of.set(g.appid, best);
+  for (const g of pool) {
+    // If the most precise series is one you split, the game stays on its own (it doesn't fall
+    // back into something broader).
+    const k = (cands.get(g.appid) ?? []).find((c) => members.get(c)!.size >= 2);
+    if (k && !skip.has(k)) of.set(g.appid, k);
   }
-  // A series only counts if at least two games actually ended up in it.
+  for (let pass = 0; pass < 2; pass++) {
+    const sizes = new Map<string, number>();
+    for (const k of of.values()) sizes.set(k, (sizes.get(k) ?? 0) + 1);
+    for (const [id, k] of of) {
+      if ((sizes.get(k) ?? 0) >= 2) continue;
+      of.delete(id);
+      const other = (cands.get(id) ?? []).find((c) => c !== k && !skip.has(c) && (sizes.get(c) ?? 0) >= 1);
+      if (other) of.set(id, other);
+    }
+  }
   const sizes = new Map<string, number>();
   for (const k of of.values()) sizes.set(k, (sizes.get(k) ?? 0) + 1);
   for (const [id, k] of of) if ((sizes.get(k) ?? 0) < 2) of.delete(id);
@@ -375,7 +398,7 @@ export function seriesOf(games: Game[], skip: Set<string> = new Set()): { of: Ma
 
 /** Series found in the whole library (for Quick Access), biggest first. */
 export function detectSeries(settings: Settings): { key: string; name: string; games: number }[] {
-  const { of, names } = seriesOf(getLibrary(settings));
+  const { of, names } = seriesOf(getLibrary(settings), new Set(), new Set(settings.ungrouped));
   const counts = new Map<string, number>();
   for (const k of of.values()) counts.set(k, (counts.get(k) ?? 0) + 1);
   return Array.from(counts, ([key, games]) => ({ key, games, name: names.get(key) ?? key })).sort(
@@ -402,7 +425,7 @@ export function combine(games: Game[], settings: Settings): Entry[] {
   }
   if (settings.groupSeries) {
     const rest = games.filter((g) => !home.has(g.appid));
-    const { of, names } = seriesOf(rest, new Set(settings.splitSeries));
+    const { of, names } = seriesOf(rest, new Set(settings.splitSeries), new Set(settings.ungrouped));
     for (const [appid, k] of of) home.set(appid, { kind: "series", id: k, name: names.get(k) ?? k });
   }
   if (!home.size) return games.map((g) => ({ key: String(g.appid), game: g }));

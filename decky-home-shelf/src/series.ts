@@ -2,27 +2,35 @@ import { callable } from "@decky/api";
 import { useEffect, useState } from "react";
 
 /**
- * Which series a game belongs to (Halo, Final Fantasy, ...), from three places, best first:
- *  1. Wikidata ("part of the series" / "media franchise"), looked up by Steam app ID through the
- *     Python backend and kept in series.json, so each game is asked about once.
- *  2. Steam's own franchise data, when the Steam client already has it for that game.
- *  3. The title itself: "FINAL FANTASY IV" and "FINAL FANTASY II" both come down to "Final Fantasy".
+ * Which series a game belongs to (Halo, Final Fantasy, ...), from these places, most precise first:
+ *  1. Wikidata ("part of the series"), looked up by Steam app ID through the Python backend.
+ *  2. Steam's own "Franchise" (set by the publisher): from Steam's store through the backend, or
+ *     from the Steam client when it already has it.
+ *  3. The title, only for real numbered series: "FINAL FANTASY" + "FINAL FANTASY II", "Portal" +
+ *     "Portal 2". Two games that merely share a prefix ("Warhammer 40,000: ...") aren't a series.
+ * Answers from the backend are kept in series.json, so each game is asked about once.
  */
 
-const getSeries = callable<[], Record<string, string[]>>("get_series");
-const lookupSeries = callable<[appids: number[]], Record<string, string[]>>("lookup_series");
+type Answer = { series?: string[]; steam?: string[] } | string[];
+const getSeries = callable<[], Record<string, Answer>>("get_series");
+const lookupSeries = callable<[appids: number[]], Record<string, Answer>>("lookup_series");
 
-let known = new Map<number, string[]>();
+let known = new Map<number, { series: string[]; steam: string[] }>();
 let version = 0;
 const listeners = new Set<(v: number) => void>();
 const asked = new Set<number>();
 let waiting = new Set<number>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
-function take(answer: Record<string, string[]> | null | undefined) {
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string" && !!s) : []);
+
+function take(answer: Record<string, Answer> | null | undefined) {
   if (!answer) return;
   const next = new Map(known);
-  for (const [k, v] of Object.entries(answer)) if (Array.isArray(v)) next.set(Number(k), v.filter((s) => typeof s === "string"));
+  for (const [k, v] of Object.entries(answer)) {
+    if (Array.isArray(v)) next.set(Number(k), { series: strings(v), steam: [] });
+    else if (v && typeof v === "object") next.set(Number(k), { series: strings(v.series), steam: strings(v.steam) });
+  }
   known = next;
   version++;
   listeners.forEach((l) => l(version));
@@ -66,29 +74,39 @@ export function useSeriesVersion(): number {
   return v;
 }
 
-export const wikidataSeries = (appid: number): string[] => known.get(appid) ?? [];
+export const wikidataSeries = (appid: number): string[] => known.get(appid)?.series ?? [];
 
+/** Steam's franchise for a game: from Steam's store (via the backend), or the Steam client. */
 export function steamFranchises(appid: number): string[] {
+  const out = [...(known.get(appid)?.steam ?? [])];
   try {
     const assoc = (window as any).appDetailsStore?.GetAssociations?.(appid);
-    return (assoc?.rgFranchises ?? []).map((f: any) => f?.strName).filter((s: unknown) => typeof s === "string" && s);
+    for (const f of assoc?.rgFranchises ?? []) if (typeof f?.strName === "string" && f.strName && !out.includes(f.strName)) out.push(f.strName);
   } catch {
-    return [];
+    /* not loaded */
   }
+  return out;
 }
 
 const EDITION =
   /\s*[-–—:]?\s*\b(game of the year( edition)?|goty( edition)?|definitive edition|complete edition|remastered|remaster(ed)? edition|pixel remaster|enhanced edition|deluxe edition|ultimate edition|anniversary edition|director'?s cut|special edition|gold edition|hd remaster|hd)\s*$/i;
 
-/** The series part of a title: "FINAL FANTASY IV" -> "FINAL FANTASY", "Halo: Reach" -> "Halo", "Left 4 Dead 2" -> "Left 4 Dead". */
-export function titleBase(name: string): string {
+/**
+ * The series part of a title, and whether the title itself says it's part of one:
+ * "FINAL FANTASY IV" -> "FINAL FANTASY" (numbered), "DARK SOULS: REMASTERED" -> "DARK SOULS"
+ * (the base game itself), "Warhammer 40,000: Darktide" -> "Warhammer 40,000" (neither).
+ */
+export function titleParts(name: string): { base: string; numbered: boolean; exact: boolean } {
   let s = name.replace(/[™®©]/g, "").trim();
   for (let i = 0; i < 2; i++) s = s.replace(EDITION, "").trim();
   s = s.replace(/\s*\((19|20)\d\d\)\s*$/, "");
-  s = s.split(/\s*[:–—]\s+|\s+-\s+/)[0];
-  s = s.replace(/\s+(\d+|[IVXLC]+)$/, "").trim(); // sequel number; capital roman numerals only
-  return s;
+  const whole = s;
+  const head = s.split(/\s*[:–—]\s+|\s+-\s+/)[0];
+  const base = head.replace(/\s+(\d+|[IVXLC]+)$/, "").trim(); // sequel number; capital roman numerals only
+  return { base, numbered: base !== head, exact: whole === base };
 }
+
+export const titleBase = (name: string): string => titleParts(name).base;
 
 /** Comparable form of a series name: "FINAL FANTASY", "Final Fantasy (series)" -> "final fantasy". */
 export function seriesKey(name: string): string {

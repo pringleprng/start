@@ -133,7 +133,7 @@ export function Panel() {
         <PanelSectionRow>
           <ToggleField
             label="Group game series"
-            description="In your library (the bottom part of Home), Halo, Final Fantasy and other series each show as one cover. The recently played row keeps every game separate. Series come from Wikidata, Steam and matching titles."
+            description="In your library (the bottom part of Home), Halo, Final Fantasy and other series each show as one cover. The recently played row keeps every game separate. Series come from Wikidata, Steam's store and numbered titles."
             checked={s.groupSeries}
             onChange={(groupSeries) => updateSettings({ groupSeries })}
           />
@@ -151,6 +151,24 @@ export function Panel() {
                   checked={!s.splitSeries.includes(x.key)}
                   onChange={(on) => setSeriesCombined(x.key, on)}
                 />
+              </PanelSectionRow>
+            ))}
+          </>
+        )}
+        {s.groupSeries && s.ungrouped.length > 0 && (
+          <>
+            <PanelSectionRow>
+              <div style={note}>Games you took out of their series (☰ on a game inside an opened series):</div>
+            </PanelSectionRow>
+            {s.ungrouped.map((appid) => (
+              <PanelSectionRow key={appid}>
+                <ButtonItem
+                  layout="below"
+                  label={getGame(appid)?.name ?? `App ${appid}`}
+                  onClick={() => updateSettings({ ungrouped: s.ungrouped.filter((x) => x !== appid) })}
+                >
+                  Put back in its series
+                </ButtonItem>
               </PanelSectionRow>
             ))}
           </>

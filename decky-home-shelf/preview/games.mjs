@@ -24,6 +24,12 @@ GAMES.push(
   { appid: 1302, name: "Starfall Odyssey III", released: 2022, hoursAgo: 40, minutes: 3100, motif: "planet", palette: ["#020d12", "#1b5a63", "#9ff3ff", "#3fa0b3", "#143f45", "#071e22"] },
 );
 
+// Two games that only share a prefix: not a series by title alone.
+GAMES.push(
+  { appid: 1303, name: "Hollow Kings: Ashes", released: 2019, hoursAgo: 1500, minutes: 600, motif: "forest", palette: ["#0b0a14", "#55407a", "#e9d7ff", "#31245a", "#1c1538", "#0a0814"] },
+  { appid: 1304, name: "Hollow Kings: Embers", released: 2021, hoursAgo: 1700, minutes: 420, motif: "mountains", palette: ["#150806", "#8a3b22", "#ffd0b0", "#4f2016", "#2c120c", "#120605"] },
+);
+
 // Bought recently but never played: they show up near the top of the library, not in the recent row.
 GAMES.push(
   { appid: 1201, name: "Moonlit Forge", hoursAgo: null, minutes: 0, motif: "mountains", serif: true, palette: ["#0d0a1f", "#4b3a8f", "#d9c8ff", "#2e2361", "#1b1440", "#0b0820"] },

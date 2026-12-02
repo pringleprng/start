@@ -3,10 +3,12 @@
 - Keeps the settings (and the list of games hidden from Home) in
   ~/homebrew/settings/<plugin folder>/settings.json so they survive reboots,
   Steam updates and plugin updates.
-- Looks up which series each game belongs to (Halo, Final Fantasy, ...) on
-  Wikidata, the free, open database behind Wikipedia: no account or key needed.
-  Only Steam app IDs are sent. Answers are kept in series.json next to the
-  settings, so each game is looked up once (and again after 30 days).
+- Looks up which series each game belongs to (Halo, Final Fantasy, ...) from two
+  free sources, no account or key needed, sending only Steam app IDs:
+    * Wikidata, the open database behind Wikipedia ("part of the series").
+    * Steam's own store ("Franchise", set by the publisher).
+  Answers are kept in series.json next to the settings, so each game is looked
+  up once (and again after 30 days).
 """
 
 import asyncio
@@ -24,9 +26,12 @@ SETTINGS_FILE = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
 SERIES_FILE = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "series.json")
 
 WIKIDATA_SPARQL = "https://query.wikidata.org/sparql"
+STEAM_STORE_ITEMS = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1"
+CACHE_VERSION = 2  # 2: Wikidata series only (no broad "media franchise") + Steam franchises
 USER_AGENT = "HomeShelf/1.0 (Decky Loader plugin; game series lookup)"
 SERIES_MAX_AGE = 30 * 24 * 3600
 BATCH = 150
+STEAM_BATCH = 100
 
 
 def _read_json(path: str) -> dict:
@@ -65,12 +70,12 @@ def _ssl_context() -> ssl.SSLContext:
 
 def _sparql(appids: list) -> str:
     values = " ".join(f'"{int(a)}"' for a in appids)
-    # P1733 = Steam application ID, P179 = part of the series, P8345 = media franchise.
-    return f"""SELECT ?steam ?seriesLabel ?franchiseLabel WHERE {{
+    # P1733 = Steam application ID, P179 = part of the series. (Not P8345 "media franchise":
+    # far too broad, e.g. every Star Wars game together.)
+    return f"""SELECT ?steam ?seriesLabel WHERE {{
   VALUES ?steam {{ {values} }}
   ?game wdt:P1733 ?steam .
   OPTIONAL {{ ?game wdt:P179 ?series . }}
-  OPTIONAL {{ ?game wdt:P8345 ?franchise . }}
   SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en". }}
 }}"""
 
@@ -85,12 +90,40 @@ def parse_sparql(body: dict, appids: list) -> dict:
             continue
         if appid not in found:
             continue
-        # Series first, franchise as a fallback; skip unlabelled items ("Q12345").
-        for field in ("seriesLabel", "franchiseLabel"):
-            name = (row.get(field) or {}).get("value")
-            if name and not re.fullmatch(r"Q\d+", name) and name not in found[appid]:
-                found[appid].append(name)
+        # Skip unlabelled items ("Q12345").
+        name = (row.get("seriesLabel") or {}).get("value")
+        if name and not re.fullmatch(r"Q\d+", name) and name not in found[appid]:
+            found[appid].append(name)
     return found
+
+
+def parse_steam_items(body: dict, appids: list) -> dict:
+    """Steam's store answer -> {appid: [franchise names]}; [] means "no franchise"."""
+    found = {int(a): [] for a in appids}
+    for item in (body.get("response") or {}).get("store_items") or []:
+        try:
+            appid = int(item.get("appid") or item.get("id"))
+        except (TypeError, ValueError):
+            continue
+        if appid not in found:
+            continue
+        for f in (item.get("basic_info") or {}).get("franchises") or []:
+            name = (f or {}).get("name")
+            if isinstance(name, str) and name.strip() and name not in found[appid]:
+                found[appid].append(name.strip())
+    return found
+
+
+def _ask_steam(appids: list) -> dict:
+    request = {
+        "ids": [{"appid": int(a)} for a in appids],
+        "context": {"language": "english", "country_code": "US"},
+        "data_request": {"include_basic_info": True},
+    }
+    url = STEAM_STORE_ITEMS + "?" + urllib.parse.urlencode({"input_json": json.dumps(request, separators=(",", ":"))})
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=25, context=_ssl_context()) as r:
+        return parse_steam_items(json.load(r), appids)
 
 
 def _ask_wikidata(appids: list) -> dict:
@@ -122,10 +155,18 @@ class Plugin:
             decky.logger.error(f"Could not save {SETTINGS_FILE}: {e}")
             return False
 
+    @staticmethod
+    def _answers(cache: dict) -> dict:
+        """{"appid": {"series": [Wikidata series], "steam": [Steam franchises]}}"""
+        return {
+            k: {"series": v.get("s", []), "steam": v.get("f", [])}
+            for k, v in cache.items()
+            if isinstance(v, dict) and v.get("v") == CACHE_VERSION
+        }
+
     async def get_series(self) -> dict:
-        """Everything already looked up: {"appid": [series names]}."""
-        cache = _read_json(SERIES_FILE)
-        return {k: v.get("s", []) for k, v in cache.items() if isinstance(v, dict)}
+        """Everything already looked up."""
+        return self._answers(_read_json(SERIES_FILE))
 
     async def lookup_series(self, appids: list) -> dict:
         """Looks up the games not yet known (or known for over 30 days) and returns all of them."""
@@ -138,23 +179,34 @@ class Plugin:
             except (TypeError, ValueError):
                 continue
             hit = cache.get(str(a))
-            if not isinstance(hit, dict) or now - hit.get("t", 0) > SERIES_MAX_AGE:
+            if not isinstance(hit, dict) or hit.get("v") != CACHE_VERSION or now - hit.get("t", 0) > SERIES_MAX_AGE:
                 wanted.append(a)
         loop = asyncio.get_event_loop()
         for i in range(0, len(wanted), BATCH):
             batch = wanted[i : i + BATCH]
             try:
-                answers = await loop.run_in_executor(None, _ask_wikidata, batch)
+                series = await loop.run_in_executor(None, _ask_wikidata, batch)
             except Exception as e:  # offline, Wikidata busy, ...: try again next time
                 decky.logger.warning(f"Wikidata series lookup failed: {e}")
                 break
-            for a, names in answers.items():
-                cache[str(a)] = {"s": names, "t": now}
+            franchises = {}
+            steam_failed = set()
+            for j in range(0, len(batch), STEAM_BATCH):
+                part = batch[j : j + STEAM_BATCH]
+                try:
+                    franchises.update(await loop.run_in_executor(None, _ask_steam, part))
+                except Exception as e:  # Steam's store is optional: Wikidata alone is still useful
+                    decky.logger.warning(f"Steam franchise lookup failed: {e}")
+                    steam_failed.update(part)
+            for a in batch:
+                # If Steam's half failed, ask again in a day rather than in 30.
+                t = now - SERIES_MAX_AGE + 24 * 3600 if a in steam_failed else now
+                cache[str(a)] = {"s": series.get(a, []), "f": franchises.get(a, []), "t": t, "v": CACHE_VERSION}
             try:
                 _write_json(SERIES_FILE, cache)
             except Exception as e:
                 decky.logger.error(f"Could not save {SERIES_FILE}: {e}")
-        return {k: v.get("s", []) for k, v in cache.items() if isinstance(v, dict)}
+        return self._answers(cache)
 
     async def _main(self):
         decky.logger.info(f"Home Shelf loaded, settings in {SETTINGS_FILE}")

@@ -58,20 +58,27 @@ function GroupArt({ games }: { games: Game[] }) {
   );
 }
 
-/** Crossfading full-screen art of a game over true black: its hero image, or its box art blown up. */
+/** Starts loading a game's background art so it's ready the moment it's selected. */
+const preloaded = new Set<string>();
+function preloadHero(game: Game | undefined, win: Window) {
+  if (!game) return;
+  const url = artUrls(game, "hero")[0];
+  if (!url || preloaded.has(url)) return;
+  preloaded.add(url);
+  const img = new (win as any).Image();
+  img.decoding = "async";
+  img.src = url;
+}
+
+/** Full-screen art of a game over true black: its hero image, or its box art blown up. */
 function Backdrop({ game, blur, dim }: { game: Game | null; blur: number; dim: number }) {
   const [layers, setLayers] = useState<{ game: Game; n: number }[]>(game ? [{ game, n: 0 }] : []);
   const counter = useRef(0);
 
+  // Changes as soon as the selection does (the art around the selection is preloaded).
   useEffect(() => {
-    if (!game) return undefined;
-    // Wait a moment so flicking through the grid doesn't load every hero on the way.
-    const t = setTimeout(() => {
-      setLayers((prev) =>
-        prev[prev.length - 1]?.game.appid === game.appid ? prev : [...prev.slice(-1), { game, n: ++counter.current }],
-      );
-    }, 480);
-    return () => clearTimeout(t);
+    if (!game) return;
+    setLayers((prev) => (prev[prev.length - 1]?.game.appid === game.appid ? prev : [...prev.slice(-1), { game, n: ++counter.current }]));
   }, [game?.appid]);
 
   return (
@@ -95,6 +102,18 @@ function Backdrop({ game, blur, dim }: { game: Game | null; blur: number; dim: n
  * A series, opened: its games' box art, oldest first (Halo, Halo 2, Halo 3 ...). A goes to a
  * game's page, B (or a tap outside) closes it.
  */
+function showSheetGameMenu(game: Game, target: EventTarget | undefined) {
+  showContextMenu(
+    <Menu label={game.name} cancelText="Cancel">
+      <MenuItem onSelected={() => openGame(game)}>Game page</MenuItem>
+      <MenuItem onSelected={() => updateSettings({ ungrouped: [...getSettings().ungrouped, game.appid] })}>
+        Take out of this series
+      </MenuItem>
+    </Menu>,
+    target,
+  );
+}
+
 function SeriesSheet({ entry, onClose, onFocusGame }: { entry: Entry; onClose: () => void; onFocusGame: (g: Game) => void }) {
   const games = useMemo(
     () => [...(entry.group?.games ?? [])].sort((a, b) => (a.released || 9e12) - (b.released || 9e12) || a.name.localeCompare(b.name)),
@@ -107,6 +126,15 @@ function SeriesSheet({ entry, onClose, onFocusGame }: { entry: Entry; onClose: (
     const t = setTimeout(() => focusEl(refs.current[0]), 30);
     return () => clearTimeout(t);
   }, []);
+  // A game taken out: keep focus inside on the one that took its place.
+  const count = useRef(games.length);
+  useEffect(() => {
+    if (games.length !== count.current) {
+      count.current = games.length;
+      const active = sheetRef.current?.ownerDocument.activeElement;
+      if (!active || !sheetRef.current?.contains(active)) focusEl(refs.current[0]);
+    }
+  }, [games.length]);
   const move = (i: number, dir: number, e: Event) => {
     e.preventDefault();
     e.stopPropagation();
@@ -144,6 +172,14 @@ function SeriesSheet({ entry, onClose, onFocusGame }: { entry: Entry; onClose: (
             onActivate={() => openGame(g)}
             onClick={() => openGame(g)}
             onOKActionDescription="Game page"
+            onOptionsButton={() => showSheetGameMenu(g, refs.current[i] ?? undefined)}
+            onOptionsActionDescription="Options"
+            onMenuButton={() => showSheetGameMenu(g, refs.current[i] ?? undefined)}
+            onMenuActionDescription="Options"
+            onContextMenu={(e: any) => {
+              e.preventDefault();
+              showSheetGameMenu(g, refs.current[i] ?? undefined);
+            }}
             onCancelButton={(e: any) => {
               e?.preventDefault?.();
               e?.stopPropagation?.();
@@ -477,6 +513,10 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
   }, [libraryGames, settings.enabled, settings.groupSeries]);
   const cols = settings.perRow;
   const rows = useMemo(() => chunk(library, cols), [library, cols]);
+  const recentRef = useRef(recent);
+  recentRef.current = recent;
+  const libraryRef = useRef(library);
+  libraryRef.current = library;
   const selected =
     recent.find((e) => e.key === selectedKey) ?? library.find((e) => e.key === selectedKey) ?? recent[0] ?? library[0] ?? null;
   const background = (sheet && sheetGame) || ((settings.followFocus ? selected : recent[0] ?? library[0])?.game ?? null);
@@ -734,6 +774,10 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
       if (section === "recent") focusedRecent.current = index;
       else focusedRow.current = Math.floor(index / cols);
       bars.current?.hide();
+      const win = rootRef.current?.ownerDocument.defaultView ?? window;
+      const list = section === "recent" ? recentRef.current : libraryRef.current;
+      const near = section === "recent" ? [-2, -1, 1, 2] : [-1, 1, -cols, cols, cols - 1, cols + 1];
+      for (const d of near) preloadHero(list[index + d]?.game, win);
       const el = tiles.current.get(tileKey(section, entry.key));
       if (!el) return;
       if (section === "recent") {
@@ -870,6 +914,12 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     focusEl(el);
   }, [recent, library, range, hrange, sheet]);
 
+  // The open series as it is now: a game taken out shows straight away; if the series is gone, close.
+  const sheetEntry = sheet ? library.find((e) => e.key === sheet.entry.key && e.group) ?? null : null;
+  useEffect(() => {
+    if (sheet && !sheetEntry) closeSeries();
+  }, [sheet, sheetEntry]);
+
   if (!settings.enabled) return <>{stock ?? null}</>;
 
   const first = Math.min(range.first, Math.max(0, rows.length - 1));
@@ -950,7 +1000,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
         </div>
         </div>
       </div>
-      {sheet && <SeriesSheet key={sheet.entry.key} entry={sheet.entry} onClose={closeSeries} onFocusGame={setSheetGame} />}
+      {sheetEntry && <SeriesSheet key={sheetEntry.key} entry={sheetEntry} onClose={closeSeries} onFocusGame={setSheetGame} />}
     </div>
   );
 }
