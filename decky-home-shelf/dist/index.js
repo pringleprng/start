@@ -896,14 +896,14 @@ const CSS = `
   overflow: hidden;
   background: #000;
   box-shadow: 0 0 0 1px rgba(168,85,247,.10);
-  transition: transform .16s ease, box-shadow .16s ease, filter 1.5s ease;
+  transition: transform .26s cubic-bezier(.33, 0, .2, 1), box-shadow .26s ease, filter 1.5s ease;
   cursor: pointer;
 }
 .hs-tile.hs-focused, .hs-tile.gpfocus, .hs-tile:focus-visible {
   transform: scale(1.06);
   box-shadow: 0 0 0 3px #a855f7, 0 0 24px 2px rgba(168,85,247,.55), 0 10px 30px rgba(0,0,0,.9);
   z-index: 2; outline: none;
-  transition: transform .16s ease, box-shadow .16s ease, filter .2s ease;
+  transition: transform .26s cubic-bezier(.33, 0, .2, 1), box-shadow .26s ease, filter .2s ease;
 }
 .hs-tile-art {
   position: absolute; inset: 0; width: 100%; height: 100%;
@@ -981,7 +981,7 @@ function Tile({ entry, section, index, setRef, onFocusTile, onHide, onMove, pref
             const dir = e.detail?.button;
             if (dir === DIR_UP || dir === DIR_DOWN || dir === DIR_LEFT || dir === DIR_RIGHT)
                 onMove(section, index, dir, e);
-        }, onFocus: () => onFocusTile(entry, section), onGamepadFocus: () => onFocusTile(entry, section), onContextMenu: (e) => {
+        }, onFocus: () => onFocusTile(entry, section, index), onGamepadFocus: () => onFocusTile(entry, section, index), onContextMenu: (e) => {
             e.preventDefault();
             menu();
         }, children: group ? (SP_JSX.jsx(GroupArt, { games: group.games })) : (SP_JSX.jsx(Art, { lazy: true, urls: artUrls(game, "portrait"), className: "hs-tile-art", fallback: SP_JSX.jsx(Art, { lazy: true, urls: artUrls(game, "landscape"), className: "hs-tile-art hs-tile-art-wide" }) })) }));
@@ -998,13 +998,17 @@ const GRID_GAP = 34; // library gaps
 const RECENT_PAD = 48; // recent row side padding
 const RECENT_STEP = 124 + 18; // recent cover width + gap
 const BUFFER_ROWS = 3; // library rows built above and below the screen
-const BUFFER_COVERS = 6; // recent covers built left and right of the screen
+const BUFFER_COVERS = 10; // recent covers built left and right of the screen
 /**
- * Scrolls `el` to `to` with a short ease-out glide, driven frame by frame so it's smooth even
- * where the browser's own smooth scrolling is off. A new call takes over from a running one.
+ * Scrolls `el` to `to` with a glide that eases in and out, driven frame by frame so it's smooth
+ * even where the browser's own smooth scrolling is off. A new call takes over from a running one,
+ * starting from wherever the last one had got to, so quick presses flow into each other.
  */
 const glides = new WeakMap();
-function glide(el, to, ms = 240) {
+/** Where each scroller was last left by us or by the person (not by a sudden jump). */
+const settled = new WeakMap();
+const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+function glide(el, to, ms = 380) {
     const win = el.ownerDocument.defaultView ?? window;
     const prev = glides.get(el);
     if (prev)
@@ -1014,15 +1018,17 @@ function glide(el, to, ms = 240) {
         top: to.top == null ? from.top : Math.max(0, Math.min(to.top, el.scrollHeight - el.clientHeight)),
         left: to.left == null ? from.left : Math.max(0, Math.min(to.left, el.scrollWidth - el.clientWidth)),
     };
-    if (Math.abs(target.top - from.top) < 1 && Math.abs(target.left - from.left) < 1)
+    if (Math.abs(target.top - from.top) < 1 && Math.abs(target.left - from.left) < 1) {
+        glides.delete(el);
         return;
+    }
     const start = win.performance.now();
-    const ease = (t) => 1 - Math.pow(1 - t, 3);
     const step = (now) => {
         const t = Math.min(1, (now - start) / ms);
-        const k = ease(t);
+        const k = easeInOut(t);
         el.scrollTop = from.top + (target.top - from.top) * k;
         el.scrollLeft = from.left + (target.left - from.left) * k;
+        settled.set(el, { top: el.scrollTop, left: el.scrollLeft });
         if (t < 1)
             glides.set(el, win.requestAnimationFrame(step));
         else
@@ -1135,6 +1141,10 @@ function HomeShelf({ stock }) {
     const tiles = SP_REACT.useRef(new Map());
     const pendingFocus = SP_REACT.useRef(null);
     const bars = SP_REACT.useRef(null);
+    // Where focus is (or is going), so the covers around it always stay built, even while the
+    // scrolling is still catching up with quick presses.
+    const focusedRecent = SP_REACT.useRef(0);
+    const focusedRow = SP_REACT.useRef(0);
     // Pick up a game you just closed without needing to leave Home.
     SP_REACT.useEffect(() => {
         const id = setInterval(() => setTick((t) => t + 1), 15000);
@@ -1176,14 +1186,16 @@ function HomeShelf({ stock }) {
         const scroller = scrollerRef.current;
         if (scroller && gridRef.current) {
             const top = gridRowsTop();
-            const first = Math.max(0, Math.floor((scroller.scrollTop - top) / rowH) - BUFFER_ROWS);
-            const last = Math.max(first, Math.ceil((scroller.scrollTop + scroller.clientHeight - top) / rowH) + BUFFER_ROWS);
+            const fr = focusedRow.current;
+            const first = Math.max(0, Math.min(Math.floor((scroller.scrollTop - top) / rowH) - BUFFER_ROWS, fr - BUFFER_ROWS));
+            const last = Math.max(first, Math.ceil((scroller.scrollTop + scroller.clientHeight - top) / rowH) + BUFFER_ROWS, fr + BUFFER_ROWS);
             setRange((r) => (r.first === first && r.last === last ? r : { first, last }));
         }
         const row = recentRowRef.current;
         if (row) {
-            const first = Math.max(0, Math.floor((row.scrollLeft - RECENT_PAD) / RECENT_STEP) - BUFFER_COVERS);
-            const last = Math.max(first, Math.ceil((row.scrollLeft + row.clientWidth - RECENT_PAD) / RECENT_STEP) + BUFFER_COVERS);
+            const fc = focusedRecent.current;
+            const first = Math.max(0, Math.min(Math.floor((row.scrollLeft - RECENT_PAD) / RECENT_STEP) - BUFFER_COVERS, fc - BUFFER_COVERS));
+            const last = Math.max(first, Math.ceil((row.scrollLeft + row.clientWidth - RECENT_PAD) / RECENT_STEP) + BUFFER_COVERS, fc + BUFFER_COVERS);
             setHrange((r) => (r.first === first && r.last === last ? r : { first, last }));
         }
     }, [rowH]);
@@ -1197,7 +1209,28 @@ function HomeShelf({ stock }) {
         };
         measure();
         let frame = 0;
-        const onScroll = () => {
+        // Someone else (Steam's own navigation, the browser) may snap a newly focused cover into view
+        // in one jump. Before that frame is drawn, put the scroll back and glide there instead. Small
+        // steps and anything right after a touch, mouse or wheel are the person scrolling: left alone.
+        let lastHand = 0;
+        const onHand = () => (lastHand = Date.now());
+        const handEvents = ["pointerdown", "pointermove", "wheel", "touchstart", "touchmove"];
+        handEvents.forEach((ev) => scroller.addEventListener(ev, onHand, { passive: true, capture: true }));
+        const onScroll = (e) => {
+            const el = e.target;
+            if (el === scroller || el === recentRowRef.current) {
+                const last = settled.get(el);
+                const jumped = last && (Math.abs(el.scrollTop - last.top) > 60 || Math.abs(el.scrollLeft - last.left) > 60);
+                if (jumped && !glides.has(el) && Date.now() - lastHand > 600) {
+                    const to = { top: el.scrollTop, left: el.scrollLeft };
+                    el.scrollTop = last.top;
+                    el.scrollLeft = last.left;
+                    glide(el, to, el === scroller ? 380 : 280);
+                }
+                else if (!glides.has(el)) {
+                    settled.set(el, { top: el.scrollTop, left: el.scrollLeft });
+                }
+            }
             cancelAnimationFrame(frame);
             frame = requestAnimationFrame(updateRange);
         };
@@ -1208,6 +1241,7 @@ function HomeShelf({ stock }) {
         return () => {
             cancelAnimationFrame(frame);
             scroller.removeEventListener("scroll", onScroll, { capture: true });
+            handEvents.forEach((ev) => scroller.removeEventListener(ev, onHand, { capture: true }));
             win.removeEventListener("resize", measure);
         };
     }, [updateRange, settings.enabled]);
@@ -1231,6 +1265,9 @@ function HomeShelf({ stock }) {
         if (spot?.section === "recent" && inRecent > 0 && recentRowRef.current) {
             recentRowRef.current.scrollLeft = Math.max(0, RECENT_PAD + inRecent * RECENT_STEP - recentRowRef.current.clientWidth / 3);
         }
+        settled.set(scroller, { top: scroller.scrollTop, left: scroller.scrollLeft });
+        if (recentRowRef.current)
+            settled.set(recentRowRef.current, { top: 0, left: recentRowRef.current.scrollLeft });
         updateRange();
         if (spot)
             pendingFocus.current = tileKey(spot.section, spot.key);
@@ -1293,19 +1330,15 @@ function HomeShelf({ stock }) {
         }, 120000);
         return () => clearInterval(id);
     }, []);
-    const keepInView = (el) => {
+    /** Library: keep the focused row at the same height on screen, so each row move flows by one row. */
+    const centreRow = (index) => {
         const scroller = scrollerRef.current;
         if (!scroller)
             return;
-        const box = scroller.getBoundingClientRect();
-        const r = el.getBoundingClientRect();
-        const margin = 44;
-        if (r.top < box.top + margin) {
-            glide(scroller, { top: Math.max(pageTop(), scroller.scrollTop + r.top - box.top - margin) });
-        }
-        else if (r.bottom > box.bottom - margin) {
-            glide(scroller, { top: scroller.scrollTop + r.bottom - box.bottom + margin });
-        }
+        const row = Math.floor(index / cols);
+        const cardH = rowH - GRID_GAP;
+        const anchor = Math.max(40, (scroller.clientHeight - cardH) / 2);
+        glide(scroller, { top: Math.max(pageTop(), gridRowsTop() + row * rowH - anchor) });
     };
     const keepInRow = (el) => {
         const row = recentRowRef.current;
@@ -1315,13 +1348,17 @@ function HomeShelf({ stock }) {
         const left = el.offsetLeft;
         const right = left + el.offsetWidth;
         if (left - margin < row.scrollLeft)
-            glide(row, { left: Math.max(0, left - margin) }, 200);
+            glide(row, { left: Math.max(0, left - margin) }, 280);
         else if (right + margin > row.scrollLeft + row.clientWidth)
-            glide(row, { left: right + margin - row.clientWidth }, 200);
+            glide(row, { left: right + margin - row.clientWidth }, 280);
     };
-    const onFocusTile = SP_REACT.useCallback((entry, section) => {
+    const onFocusTile = SP_REACT.useCallback((entry, section, index) => {
         setSelectedKey(entry.key);
         lastSpot = { section, key: entry.key };
+        if (section === "recent")
+            focusedRecent.current = index;
+        else
+            focusedRow.current = Math.floor(index / cols);
         bars.current?.hide();
         const el = tiles.current.get(tileKey(section, entry.key));
         if (!el)
@@ -1332,15 +1369,34 @@ function HomeShelf({ stock }) {
                 glide(scrollerRef.current, { top: pageTop() });
         }
         else {
-            keepInView(el);
+            centreRow(index);
         }
-    }, []);
+    }, [cols, rowH]);
     const onFocusTop = SP_REACT.useCallback(() => {
         bars.current?.show(false, true); // Steam's button hints; Home's own bar replaces Steam's top bar
         if (scrollerRef.current)
             glide(scrollerRef.current, { top: 0 });
     }, []);
     const focusKey = (key) => (key ? focusEl(tiles.current.get(key)) : undefined);
+    // Holding a direction can outrun the covers built around the screen: build the one you're
+    // moving to first, then focus it as soon as it exists.
+    const focusRecent = (idx) => {
+        focusedRecent.current = idx;
+        const key = tileKey("recent", recent[idx].key);
+        if (tiles.current.has(key))
+            return focusKey(key);
+        pendingFocus.current = key;
+        setHrange((r) => ({ first: Math.min(r.first, Math.max(0, idx - BUFFER_COVERS)), last: Math.max(r.last, idx + BUFFER_COVERS) }));
+    };
+    const focusLibrary = (idx) => {
+        const key = tileKey("grid", library[idx].key);
+        const row = Math.floor(idx / cols);
+        focusedRow.current = row;
+        if (tiles.current.has(key))
+            return focusKey(key);
+        pendingFocus.current = key;
+        setRange((r) => ({ first: Math.min(r.first, Math.max(0, row - BUFFER_ROWS)), last: Math.max(r.last, row + BUFFER_ROWS) }));
+    };
     const els = (keys) => keys.map((k) => tiles.current.get(k)).filter((x) => !!x);
     const topEls = () => els(TOP_ITEMS.map((t) => `top:${t.id}`));
     const visibleRecentEls = () => {
@@ -1377,9 +1433,9 @@ function HomeShelf({ stock }) {
         const from = tiles.current.get(tileKey(section, (section === "recent" ? recent : library)[i]?.key ?? ""));
         if (section === "recent") {
             if (dir === DIR_LEFT && i > 0)
-                focusKey(tileKey("recent", recent[i - 1].key));
+                focusRecent(i - 1);
             else if (dir === DIR_RIGHT && i + 1 < recent.length)
-                focusKey(tileKey("recent", recent[i + 1].key));
+                focusRecent(i + 1);
             else if (dir === DIR_DOWN && library.length)
                 focusEl(nearestByX(from, firstLibraryRowEls()));
             else if (dir === DIR_UP)
@@ -1401,10 +1457,9 @@ function HomeShelf({ stock }) {
             }
             target = i - cols;
         }
-        const next = target != null && target >= 0 ? library[target] : undefined;
-        if (next)
-            focusKey(tileKey("grid", next.key));
-    }, [recent, library, rows, cols]);
+        if (target != null && target >= 0 && target < library.length)
+            focusLibrary(target);
+    }, [recent, library, rows, cols, focusRecent, focusLibrary]);
     const hide = SP_REACT.useCallback((g, section) => {
         const list = section === "recent" ? recent : library;
         const i = list.findIndex((x) => x.key === String(g.appid));

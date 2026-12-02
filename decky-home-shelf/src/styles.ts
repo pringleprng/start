@@ -104,14 +104,14 @@ export const CSS = `
   overflow: hidden;
   background: #000;
   box-shadow: 0 0 0 1px rgba(168,85,247,.10);
-  transition: transform .16s ease, box-shadow .16s ease, filter 1.5s ease;
+  transition: transform .26s cubic-bezier(.33, 0, .2, 1), box-shadow .26s ease, filter 1.5s ease;
   cursor: pointer;
 }
 .hs-tile.hs-focused, .hs-tile.gpfocus, .hs-tile:focus-visible {
   transform: scale(1.06);
   box-shadow: 0 0 0 3px #a855f7, 0 0 24px 2px rgba(168,85,247,.55), 0 10px 30px rgba(0,0,0,.9);
   z-index: 2; outline: none;
-  transition: transform .16s ease, box-shadow .16s ease, filter .2s ease;
+  transition: transform .26s cubic-bezier(.33, 0, .2, 1), box-shadow .26s ease, filter .2s ease;
 }
 .hs-tile-art {
   position: absolute; inset: 0; width: 100%; height: 100%;
