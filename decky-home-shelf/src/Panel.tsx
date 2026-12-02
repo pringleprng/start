@@ -133,7 +133,7 @@ export function Panel() {
         <PanelSectionRow>
           <ToggleField
             label="Group game series"
-            description="Halo, Final Fantasy and other series each show as one cover. Series come from Wikidata, Steam and matching titles."
+            description="In your library (the bottom part of Home), Halo, Final Fantasy and other series each show as one cover. The recently played row keeps every game separate. Series come from Wikidata, Steam and matching titles."
             checked={s.groupSeries}
             onChange={(groupSeries) => updateSettings({ groupSeries })}
           />
@@ -158,7 +158,7 @@ export function Panel() {
         {collections.length > 0 && (
           <>
             <PanelSectionRow>
-              <div style={note}>Your Steam collections: switch one on to show it as one cover too. Selecting it opens the collection.</div>
+              <div style={note}>Your Steam collections: switch one on to show it as one cover in your library too. Selecting it opens the collection.</div>
             </PanelSectionRow>
             {collections.map((c) => (
               <PanelSectionRow key={c.id}>
@@ -172,14 +172,6 @@ export function Panel() {
             ))}
           </>
         )}
-        <PanelSectionRow>
-          <ToggleField
-            label="Combine in the library too"
-            description="Off: only in the recently played row."
-            checked={s.combineInLibrary}
-            onChange={(combineInLibrary) => updateSettings({ combineInLibrary })}
-          />
-        </PanelSectionRow>
       </PanelSection>
 
       <PanelSection title="Family libraries">

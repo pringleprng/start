@@ -422,7 +422,8 @@ function Status() {
  * Library, Store, Media, Downloads, Friends, Settings, a search bar, Quick Access, your profile, notifications,
  * and the clock and battery; then a small row with every game you've played, newest first, that
  * scrolls on to the right; then every game in the library as box art, most recently bought first.
- * Collections you choose to combine show as one cover (in the row, and optionally the library).
+ * In the library, game series and the collections you choose show as one cover each; the
+ * recently played row keeps every game separate.
  */
 export function HomeShelf({ stock }: { stock?: ReactNode }) {
   const settings = useSettings();
@@ -460,10 +461,14 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
   const seriesVersion = useSeriesVersion();
   const [sheet, setSheet] = useState<{ entry: Entry; from: string } | null>(null);
   const [sheetGame, setSheetGame] = useState<Game | null>(null);
-  const recent = useMemo(() => (settings.showRecent ? combine(getRecent(settings), settings) : []), [settings, tick, seriesVersion]);
+  // Top row: every played game on its own. Bottom (library): series and collections combined.
+  const recent = useMemo(
+    () => (settings.showRecent ? getRecent(settings).map((g): Entry => ({ key: String(g.appid), game: g })) : []),
+    [settings, tick],
+  );
   const libraryGames = useMemo(() => getLibrary(settings), [settings, tick]);
   const library = useMemo(
-    () => (settings.combineInLibrary ? combine(libraryGames, settings) : libraryGames.map((g): Entry => ({ key: String(g.appid), game: g }))),
+    () => combine(libraryGames, settings),
     [libraryGames, settings, seriesVersion],
   );
   // Find out which series your games belong to (asked once per game, then remembered).

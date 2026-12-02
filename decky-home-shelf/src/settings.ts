@@ -10,8 +10,6 @@ export interface Settings {
   hiddenLenders: number[];
   /** Steam collections (IDs) shown as one cover on Home instead of each game. */
   combined: string[];
-  /** Also combine collections and series in the library grid (not just the recently played row). */
-  combineInLibrary: boolean;
   /** Show each game series (Halo, Final Fantasy, ...) as one cover. */
   groupSeries: boolean;
   /** Series (keys) you chose to show as separate games again. */
@@ -40,7 +38,6 @@ export const DEFAULTS: Settings = {
   hidden: [],
   hiddenLenders: [],
   combined: [],
-  combineInLibrary: true,
   groupSeries: true,
   splitSeries: [],
   perRow: 5,
@@ -79,7 +76,6 @@ function normalize(raw: Partial<Settings> | null | undefined): Settings {
     hidden,
     hiddenLenders,
     combined,
-    combineInLibrary: bool(s.combineInLibrary, DEFAULTS.combineInLibrary),
     groupSeries: bool(s.groupSeries, DEFAULTS.groupSeries),
     splitSeries: Array.isArray(s.splitSeries) ? Array.from(new Set(s.splitSeries.filter((k) => typeof k === "string" && k))) : [],
     perRow: clamp(s.perRow, 3, 8, DEFAULTS.perRow),

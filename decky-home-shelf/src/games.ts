@@ -384,8 +384,9 @@ export function detectSeries(settings: Settings): { key: string; name: string; g
 }
 
 /**
- * Turns a sorted list of games into entries, folding each combined collection, then each game
- * series, into one entry where its first member (newest played / bought) would have been.
+ * Turns a sorted list of games (the library, newest bought first) into entries, folding each
+ * combined collection, then each game series, into one entry where its first member would have
+ * been. (The recently played row doesn't use this: it keeps every game separate.)
  * A game in several combined collections goes into the first one you combined; collections win
  * over series. A group with only one game showing is just that game.
  */

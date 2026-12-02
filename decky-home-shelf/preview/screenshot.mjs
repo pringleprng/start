@@ -95,7 +95,7 @@ await page.close();
 // 5a. A game series (found from titles, Steam and Wikidata), opened: oldest first.
 page = await open();
 await page.waitForTimeout(2000); // the series lookup is batched
-await page.locator(".hs-recent .hs-tile.hs-group").nth(1).focus();
+await page.locator(".hs-grid .hs-tile.hs-group").first().focus();
 await settle(page, 600);
 await shot(page, "series-cover.jpg");
 await page.keyboard.press("Enter");
@@ -103,9 +103,9 @@ await settle(page, 1200);
 await shot(page, "series-open.jpg");
 await page.close();
 
-// 5b. Collections combined: Space and Cozy each show as one cover (row and library).
-page = await open("", { hidden: [1013, 1014], combined: ["uc-space", "uc-cozy"], combineInLibrary: true });
-await page.locator(".hs-recent .hs-tile.hs-group").first().focus();
+// 5b. Collections combined: Space and Cozy each show as one cover in the library.
+page = await open("", { hidden: [1013, 1014], combined: ["uc-space", "uc-cozy"] });
+await page.locator(".hs-grid .hs-tile.hs-group").first().focus();
 await settle(page, 1200);
 await shot(page, "combined.jpg");
 await page.close();

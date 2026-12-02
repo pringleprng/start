@@ -14,8 +14,9 @@ themes Steam's whole Game Mode UI black with purple highlights:
   nothing can snap it into place. The background art changes once you've settled, with a slow fade.
   Touchscreen and mouse wheel scroll it too. Big libraries stay quick: only the covers near the screen are
   built.
-- **Game series as one cover, automatically.** Halo, Halo 2 and Halo 3, or Final Fantasy I–IV,
-  show as a single cover (their box art two by two) where the series' most recently played game
+- **Game series as one cover, automatically, in your library** (the bottom part of Home; the
+  recently played row keeps every game separate). Halo, Halo 2 and Halo 3, or Final Fantasy I–IV,
+  show as a single cover (their box art two by two) where the series' most recently bought game
   would be. Selecting it opens the series: its games oldest first; A goes to a game's page, B
   closes. Series come from three places, best first:
   1. **Wikidata**, the free, open database behind Wikipedia ("part of the series" by Steam app
@@ -27,10 +28,9 @@ themes Steam's whole Game Mode UI black with purple highlights:
   Quick Access lists the series it found, each with a switch, and ☰ › "Show these games
   separately" on a series cover splits it again.
 - **Combine collections into one cover.** Pick any of your Steam collections in Quick Access ›
-  Home Shelf › **Combine games** and its games show on Home as a single cover where its most
-  recently played game would be. Selecting it opens the collection in your Library. Series and
-  collections are combined in the library grid too, unless you switch off "Combine in the library
-  too".
+  Home Shelf › **Combine games** and its games show as a single cover in your library (the bottom
+  part of Home). Selecting it opens the collection in your Library. The recently played row keeps
+  every game separate.
 - **Go all the way up for a slim one-line top bar**: icons for the Library, Store, Media, Downloads,
   Friends and Settings, a search bar, a Quick Access button (opens straight to Decky, where Home
   Shelf's settings are), then your profile (your avatar), notifications, the clock and the battery
@@ -146,8 +146,8 @@ Without SSH: copy `home-shelf.zip` (prebuilt in this folder; `./install.sh --zip
 
 **Quick Access (⋯) › Decky › Home Shelf** has:
 - Home Shelf on/off (off = Steam's normal Home)
-- **Combine games**: group game series on/off, one switch per series found, one switch per Steam
-  collection, and "Combine in the library too"
+- **Combine games** (library only): group game series on/off, one switch per series found, one
+  switch per Steam collection
 - **Family libraries**: one switch per family member sharing games with you
 - the recently played row on/off, library box art per row (3 to 8, 5 by default), non-Steam games
 - auto-hide the top and bottom bars
