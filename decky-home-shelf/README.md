@@ -11,8 +11,11 @@ themes Steam's whole Game Mode UI black with purple highlights:
   and you're on the same game again. Moving between rows is a smooth scroll: each press glides the page by exactly one row (easing in
   and out, about half a second), keeping the row you're on at the same height on screen. The page
   moves as one GPU layer, so the motion stays smooth even while Steam is busy loading covers, and
-  nothing can snap it into place. The background art changes the moment you move (the art for the
-  games around you is loaded ahead of time).
+  nothing can snap it into place. Holding a direction (or pressing quickly) scrolls continuously:
+  each press carries on at the speed the page is already going instead of starting again from a
+  standstill, so it never stutters or falls behind and then rushes to catch up. The background art
+  changes the moment you move (the art for the games around you is loaded ahead of time); while
+  you hold a direction it waits until you stop instead of flashing every game you pass.
   Touchscreen and mouse wheel scroll it too. Big libraries stay quick: only the covers near the screen are
   built.
 - **Game series as one cover, automatically, in your library** (the bottom part of Home; the

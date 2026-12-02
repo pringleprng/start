@@ -16,12 +16,12 @@ export const CSS = `
 .hs-hero {
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; object-position: center 30%;
-  filter: blur(var(--hs-blur, 0px));
   transform: scale(1.04);
   opacity: 0; transition: opacity .1s linear;   /* shows as soon as it's loaded */
 }
 .hs-hero.hs-img-loaded { opacity: 1; }
-.hs-hero-from-cover { filter: blur(calc(var(--hs-blur, 0px) + 40px)) saturate(1.2); transform: scale(1.3); }
+.hs-blurred .hs-hero { filter: blur(var(--hs-blur, 0px)); }   /* no filter at all unless asked for */
+.hs-backdrop .hs-hero-from-cover { filter: blur(calc(var(--hs-blur, 0px) + 40px)) saturate(1.2); transform: scale(1.3); }
 .hs-dim { position: absolute; inset: 0; background: #000; transition: opacity .3s; }
 .hs-vignette {
   position: absolute; inset: 0;
@@ -38,11 +38,10 @@ export const CSS = `
 }
 .hs-scroller::-webkit-scrollbar { display: none; }
 .hs-shift { transition: transform 1.5s ease; }
-/* Moving between rows: the whole page glides as one GPU layer, easing in and out. */
+/* Moving between rows: the whole page glides as one GPU layer (animated from slide.ts). */
 .hs-page {
   position: relative;
   will-change: transform;
-  transition: transform .52s cubic-bezier(.45, .05, .25, 1);
 }
 
 /* Slim one-line top bar: Library, Store, Media, Downloads, Friends, Settings, search ...
@@ -90,7 +89,6 @@ export const CSS = `
   display: flex; gap: 18px;
   width: max-content;
   will-change: transform;
-  transition: transform .4s cubic-bezier(.45, .05, .25, 1);
 }
 .hs-recent::-webkit-scrollbar { display: none; }
 .hs-recent .hs-tile { flex: 0 0 auto; width: 124px; }

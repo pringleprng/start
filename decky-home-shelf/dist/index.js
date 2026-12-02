@@ -167,6 +167,14 @@ class Bars {
         this.tagged = new Set();
         this.topHidden = false;
         this.bottomHidden = false;
+        // Steam's own class names for the bars, looked up once.
+        this.footerSel = cls(DFL.footerClasses, "BasicFooter");
+        this.headerSel = (() => {
+            const header = findMod((m) => m.Header && m.InQuickAccess);
+            const top = cls(header, "Header");
+            const inQam = cls(header, "InQuickAccess");
+            return top && inQam ? `${top}:not(${inQam})` : undefined;
+        })();
         // Focus anywhere outside the grid (the bars themselves, Quick Access, the main menu, a
         // context menu) brings the bars back, so their button hints are there when you need them.
         // The grid hides them again when a box gets focus.
@@ -242,15 +250,11 @@ class Bars {
             this.mark(this.strip("top"), "top");
         if (!this.bottomHidden)
             this.mark(this.strip("bottom"), "bottom");
-        const footer = cls(DFL.footerClasses, "BasicFooter");
-        if (footer)
-            this.doc.querySelectorAll(footer).forEach((el) => this.mark(el, "bottom"));
+        if (this.footerSel)
+            this.doc.querySelectorAll(this.footerSel).forEach((el) => this.mark(el, "bottom"));
         // The top bar; the same component also heads Quick Access, which must be left alone.
-        const header = findMod((m) => m.Header && m.InQuickAccess);
-        const top = cls(header, "Header");
-        const inQam = cls(header, "InQuickAccess");
-        if (top && inQam)
-            this.doc.querySelectorAll(`${top}:not(${inQam})`).forEach((el) => this.mark(el, "top"));
+        if (this.headerSel)
+            this.doc.querySelectorAll(this.headerSel).forEach((el) => this.mark(el, "top"));
     }
     apply() {
         const html = this.doc.documentElement.classList;
@@ -266,6 +270,8 @@ class Bars {
         this.apply();
     }
     hide() {
+        if (this.topHidden && this.bottomHidden)
+            return; // already out of the way: nothing to do on each move
         this.tag();
         this.topHidden = true;
         this.bottomHidden = true;
@@ -1000,6 +1006,133 @@ function useSettings() {
     return s;
 }
 
+/**
+ * Moves a layer (the page up and down, the recently played row sideways) as a GPU animation.
+ *
+ * A single press eases in and out gently. A press that comes while the layer is still moving
+ * (holding the D-pad, quick taps) carries on at the speed it's already going and eases out at the
+ * new place, so the motion never stops and restarts between presses and never falls far behind.
+ * The browser's compositor draws it, so it stays smooth even while Steam is busy.
+ */
+/** From standing still: gentle start, gentle stop. */
+const REST = [0.45, 0.05, 0.25, 1];
+const REST_SLOPE = REST[1] / REST[0];
+/** A CSS cubic-bezier timing function: progress at time p, and how fast it's changing there. */
+function bezier([x1, y1, x2, y2]) {
+    const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+    const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+    const X = (u) => ((ax * u + bx) * u + cx) * u;
+    const Y = (u) => ((ay * u + by) * u + cy) * u;
+    const dX = (u) => (3 * ax * u + 2 * bx) * u + cx;
+    const dY = (u) => (3 * ay * u + 2 * by) * u + cy;
+    const solve = (x) => {
+        let u = x;
+        for (let i = 0; i < 8; i++) {
+            const e = X(u) - x;
+            const d = dX(u);
+            if (Math.abs(e) < 1e-7 || Math.abs(d) < 1e-6)
+                break;
+            u -= e / d;
+        }
+        if (u >= 0 && u <= 1 && Math.abs(X(u) - x) < 1e-4)
+            return u;
+        let lo = 0, hi = 1;
+        u = x;
+        for (let i = 0; i < 40; i++) {
+            if (X(u) < x)
+                lo = u;
+            else
+                hi = u;
+            u = (lo + hi) / 2;
+        }
+        return u;
+    };
+    return {
+        at: (p) => Y(solve(p)),
+        slope: (p) => {
+            const u = solve(p);
+            const d = dX(u);
+            return d > 1e-6 ? dY(u) / d : 0;
+        },
+    };
+}
+const runs = new WeakMap();
+const targets = new WeakMap();
+const transform = (axis, v) => (axis === "y" ? `translate3d(0, ${-v}px, 0)` : `translate3d(${-v}px, 0, 0)`);
+const now = (el) => (el.ownerDocument.defaultView ?? window).performance.now();
+/** Where the layer is drawn right now (pixels moved), and how fast it's going (pixels per ms). */
+function where(el) {
+    const run = runs.get(el);
+    const target = targets.get(el) ?? 0;
+    if (!run)
+        return { at: target, speed: 0 };
+    // The animation's own clock: it only starts counting once it's actually on screen.
+    const t = run.anim ? (typeof run.anim.currentTime === "number" ? run.anim.currentTime : 0) : now(el) - run.start;
+    if (t >= run.dur)
+        return { at: run.to, speed: 0 };
+    const b = bezier(run.curve);
+    const p = Math.max(0, t / run.dur);
+    const d = run.to - run.from;
+    return { at: run.from + d * b.at(p), speed: (d * b.slope(p)) / run.dur };
+}
+/**
+ * Moves `el` so it's shifted `to` pixels (up for "y", left for "x").
+ * `rest`: how long a move from standing still takes; `moving`: a move that takes over from one
+ * still running. `animate: false` jumps there (arriving on Home, following a finger).
+ */
+function slide(el, axis, to, { animate = true, rest = 520, moving = 380 } = {}) {
+    const { at, speed } = where(el);
+    const run = runs.get(el);
+    targets.set(el, to);
+    el.style.transform = transform(axis, to);
+    if (run) {
+        run.anim?.cancel();
+        runs.delete(el);
+    }
+    const d = to - at;
+    if (!animate || (Math.abs(d) < 0.5 && Math.abs(speed) < 0.02)) {
+        if (typeof el.animate !== "function") {
+            // Fallback mode (CSS transition): apply now, without animating.
+            el.style.transition = "none";
+        }
+        return;
+    }
+    const fast = Math.abs(speed) > 0.05;
+    const dur = fast ? moving : rest;
+    let curve = REST;
+    if (Math.abs(d) >= 1) {
+        // Start at the speed it's already going: the curve's starting slope is that speed.
+        const s = (speed * dur) / d;
+        if (s > REST_SLOPE || s < 0) {
+            const x1 = s > 0 ? Math.min(0.33, 0.95 / s) : 0.33;
+            curve = [x1, Math.max(-1, Math.min(1, s * x1)), 0.25, 1];
+        }
+    }
+    const easing = `cubic-bezier(${curve.map((n) => +n.toFixed(4)).join(", ")})`;
+    if (typeof el.animate === "function") {
+        const anim = el.animate([{ transform: transform(axis, at) }, { transform: transform(axis, to) }], { duration: dur, easing });
+        // `at` is where the last frame drew it. Start the new move on that same clock, so the next
+        // frame carries straight on from there instead of standing still for a frame.
+        const clock = el.ownerDocument.timeline?.currentTime;
+        if (typeof clock === "number")
+            anim.startTime = clock;
+        const r = { from: at, to, dur, curve, start: now(el), anim };
+        runs.set(el, r);
+        anim.onfinish = () => {
+            if (runs.get(el) === r)
+                runs.delete(el);
+        };
+    }
+    else {
+        // No Web Animations: a CSS transition from where it is now.
+        el.style.transition = "none";
+        el.style.transform = transform(axis, at);
+        el.style.transition = `transform ${dur}ms ${easing}`;
+        el.style.transform = transform(axis, to);
+        runs.set(el, { from: at, to, dur, curve, start: now(el) });
+    }
+}
+
 // Everything is scoped under .hs-root so nothing leaks into the rest of Steam.
 // OLED: the page is true black (#000, pixels off) wherever there isn't game art, and
 // nothing bright stays put: no text, no static bars, art fades out when idle.
@@ -1018,12 +1151,12 @@ const CSS = `
 .hs-hero {
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; object-position: center 30%;
-  filter: blur(var(--hs-blur, 0px));
   transform: scale(1.04);
   opacity: 0; transition: opacity .1s linear;   /* shows as soon as it's loaded */
 }
 .hs-hero.hs-img-loaded { opacity: 1; }
-.hs-hero-from-cover { filter: blur(calc(var(--hs-blur, 0px) + 40px)) saturate(1.2); transform: scale(1.3); }
+.hs-blurred .hs-hero { filter: blur(var(--hs-blur, 0px)); }   /* no filter at all unless asked for */
+.hs-backdrop .hs-hero-from-cover { filter: blur(calc(var(--hs-blur, 0px) + 40px)) saturate(1.2); transform: scale(1.3); }
 .hs-dim { position: absolute; inset: 0; background: #000; transition: opacity .3s; }
 .hs-vignette {
   position: absolute; inset: 0;
@@ -1040,11 +1173,10 @@ const CSS = `
 }
 .hs-scroller::-webkit-scrollbar { display: none; }
 .hs-shift { transition: transform 1.5s ease; }
-/* Moving between rows: the whole page glides as one GPU layer, easing in and out. */
+/* Moving between rows: the whole page glides as one GPU layer (animated from slide.ts). */
 .hs-page {
   position: relative;
   will-change: transform;
-  transition: transform .52s cubic-bezier(.45, .05, .25, 1);
 }
 
 /* Slim one-line top bar: Library, Store, Media, Downloads, Friends, Settings, search ...
@@ -1092,7 +1224,6 @@ const CSS = `
   display: flex; gap: 18px;
   width: max-content;
   will-change: transform;
-  transition: transform .4s cubic-bezier(.45, .05, .25, 1);
 }
 .hs-recent::-webkit-scrollbar { display: none; }
 .hs-recent .hs-tile { flex: 0 0 auto; width: 124px; }
@@ -1210,7 +1341,7 @@ function Backdrop({ game, blur, dim }) {
             return;
         setLayers((prev) => (prev[prev.length - 1]?.game.appid === game.appid ? prev : [...prev.slice(-1), { game, n: ++counter.current }]));
     }, [game?.appid]);
-    return (SP_JSX.jsxs("div", { className: "hs-backdrop", style: { ["--hs-blur"]: `${blur}px` }, children: [layers.map(({ game: g, n }) => (SP_JSX.jsx("div", { className: "hs-layer", children: SP_JSX.jsx(Art, { urls: artUrls(g, "hero"), className: "hs-hero", fallback: SP_JSX.jsx(Art, { urls: artUrls(g, "portrait"), className: "hs-hero hs-hero-from-cover" }) }) }, n))), SP_JSX.jsx("div", { className: "hs-dim", style: { opacity: dim / 100 } }), SP_JSX.jsx("div", { className: "hs-vignette" })] }));
+    return (SP_JSX.jsxs("div", { className: `hs-backdrop${blur > 0 ? " hs-blurred" : ""}`, style: { ["--hs-blur"]: `${blur}px` }, children: [layers.map(({ game: g, n }) => (SP_JSX.jsx("div", { className: "hs-layer", children: SP_JSX.jsx(Art, { urls: artUrls(g, "hero"), className: "hs-hero", fallback: SP_JSX.jsx(Art, { urls: artUrls(g, "portrait"), className: "hs-hero hs-hero-from-cover" }) }) }, n))), SP_JSX.jsx("div", { className: "hs-dim", style: { opacity: dim / 100 } }), SP_JSX.jsx("div", { className: "hs-vignette" })] }));
 }
 /**
  * A series, opened: its games' box art, oldest first (Halo, Halo 2, Halo 3 ...). A goes to a
@@ -1282,7 +1413,7 @@ function SeriesSheet({ entry, onClose, onFocusGame }) {
                 }, children: SP_JSX.jsx(Art, { urls: artUrls(g, "portrait"), className: "hs-tile-art", fallback: SP_JSX.jsx(Art, { urls: artUrls(g, "landscape"), className: "hs-tile-art hs-tile-art-wide" }) }) }, g.appid))) }) }));
 }
 const tileKey = (section, key) => `${section}:${key}`;
-function Tile({ entry, section, index, setRef, onFocusTile, onHide, onMove, onOpenSeries, preferred, }) {
+function TileView({ entry, section, index, setRef, onFocusTile, onHide, onMove, onOpenSeries, preferred, }) {
     const el = SP_REACT.useRef(null);
     const key = tileKey(section, entry.key);
     const { game, group } = entry;
@@ -1301,6 +1432,47 @@ function Tile({ entry, section, index, setRef, onFocusTile, onHide, onMove, onOp
             e.preventDefault();
             menu();
         }, children: group ? (SP_JSX.jsx(GroupArt, { games: group.games })) : (SP_JSX.jsx(Art, { lazy: true, urls: artUrls(game, "portrait"), className: "hs-tile-art", fallback: SP_JSX.jsx(Art, { lazy: true, urls: artUrls(game, "landscape"), className: "hs-tile-art hs-tile-art-wide" }) })) }));
+}
+/** Same game(s) on the cover: a tile only needs drawing again when what it shows changes. */
+const sameEntry = (a, b) => a === b ||
+    (a.key === b.key &&
+        a.game.appid === b.game.appid &&
+        a.group?.name === b.group?.name &&
+        (a.group?.games ?? []).map((g) => g.appid).join() === (b.group?.games ?? []).map((g) => g.appid).join());
+const Tile = SP_REACT.memo(TileView, (a, b) => sameEntry(a.entry, b.entry) &&
+    a.section === b.section &&
+    a.index === b.index &&
+    a.preferred === b.preferred &&
+    a.setRef === b.setRef &&
+    a.onFocusTile === b.onFocusTile &&
+    a.onHide === b.onHide &&
+    a.onMove === b.onMove &&
+    a.onOpenSeries === b.onOpenSeries);
+/** A function that keeps the same identity but always runs the latest version (so tiles needn't redraw). */
+function useStable(fn) {
+    const latest = SP_REACT.useRef(fn);
+    latest.current = fn;
+    return SP_REACT.useCallback((...args) => latest.current(...args), []);
+}
+/** The previous list when nothing in it changed, so nothing redraws for nothing. */
+function useSameList(next, same) {
+    const prev = SP_REACT.useRef(next);
+    if (prev.current !== next && (prev.current.length !== next.length || next.some((x, i) => !same(x, prev.current[i]))))
+        prev.current = next;
+    return prev.current;
+}
+const sameGame = (a, b) => a.appid === b.appid && a.lastPlayed === b.lastPlayed;
+/** Runs `fn` once the next frame is on screen, so a move starts before any other work. */
+function afterPaint(win, fn) {
+    let done = false;
+    const go = () => {
+        if (!done) {
+            done = true;
+            fn();
+        }
+    };
+    win.requestAnimationFrame(() => win.setTimeout(go, 0));
+    win.setTimeout(go, 100); // rAF doesn't run while the window is hidden
 }
 const chunk = (items, size) => {
     const rows = [];
@@ -1384,7 +1556,7 @@ const TOP_ITEMS = [
     { id: "profile", Icon: MdAccountCircle, label: "My profile", run: () => openProfile() },
     { id: "notifications", Icon: MdNotifications, label: "Notifications", run: () => openNotifications() },
 ];
-function TopButton({ item, index, setRef, onFocusTop, onTopMove, }) {
+const TopButton = SP_REACT.memo(function TopButton({ item, index, setRef, onFocusTop, onTopMove, }) {
     const el = SP_REACT.useRef(null);
     const last = SP_REACT.useRef(0);
     const ref = SP_REACT.useCallback((node) => {
@@ -1405,7 +1577,11 @@ function TopButton({ item, index, setRef, onFocusTop, onTopMove, }) {
             if (dir === DIR_UP || dir === DIR_DOWN || dir === DIR_LEFT || dir === DIR_RIGHT)
                 onTopMove(index, dir, e);
         }, children: avatar ? SP_JSX.jsx("img", { src: avatar, alt: "", draggable: false }) : SP_JSX.jsx(item.Icon, { size: search ? 18 : 20 }) }));
-}
+});
+/** One row of the library (drawn again only when its covers change). */
+const GridRow = SP_REACT.memo(function GridRow({ line, row, cols, preferredKey, setRef, onFocusTile, onHide, onMove, onOpenSeries }) {
+    return (SP_JSX.jsx(DFL.Focusable, { className: "hs-grid-row", "flow-children": "row", navEntryPreferPosition: DFL.NavEntryPositionPreferences.MAINTAIN_X, children: line.map((e, c) => (SP_JSX.jsx(Tile, { entry: e, section: "grid", index: row * cols + c, preferred: tileKey("grid", e.key) === preferredKey, setRef: setRef, onFocusTile: onFocusTile, onHide: onHide, onMove: onMove, onOpenSeries: onOpenSeries }, e.key))) }));
+});
 /** Clock and battery for the top bar (Steam's own bar stays tucked away on Home). */
 function Status() {
     const [now, setNow] = SP_REACT.useState(() => new Date());
@@ -1464,9 +1640,15 @@ function HomeShelf({ stock }) {
     // How far the page is moved up, and the recent row moved left (pixels).
     const offsetY = SP_REACT.useRef(0);
     const offsetX = SP_REACT.useRef(0);
+    const preferredRef = SP_REACT.useRef("");
+    // When you last pressed something: background work waits until you've stopped moving around.
+    const lastInput = SP_REACT.useRef(0);
     // Pick up a game you just closed without needing to leave Home.
     SP_REACT.useEffect(() => {
-        const id = setInterval(() => setTick((t) => t + 1), 15000);
+        const id = setInterval(() => {
+            if (Date.now() - lastInput.current > 3000)
+                setTick((t) => t + 1);
+        }, 15000);
         return () => clearInterval(id);
     }, []);
     // Entries: games, or collections / series shown as one cover.
@@ -1474,8 +1656,9 @@ function HomeShelf({ stock }) {
     const [sheet, setSheet] = SP_REACT.useState(null);
     const [sheetGame, setSheetGame] = SP_REACT.useState(null);
     // Top row: every played game on its own. Bottom (library): series and collections combined.
-    const recent = SP_REACT.useMemo(() => (settings.showRecent ? getRecent(settings).map((g) => ({ key: String(g.appid), game: g })) : []), [settings, tick]);
-    const libraryGames = SP_REACT.useMemo(() => getLibrary(settings), [settings, tick]);
+    const recentGames = useSameList(SP_REACT.useMemo(() => (settings.showRecent ? getRecent(settings) : []), [settings, tick]), sameGame);
+    const recent = SP_REACT.useMemo(() => recentGames.map((g) => ({ key: String(g.appid), game: g })), [recentGames]);
+    const libraryGames = useSameList(SP_REACT.useMemo(() => getLibrary(settings), [settings, tick]), sameGame);
     const library = SP_REACT.useMemo(() => combine(libraryGames, settings), [libraryGames, settings, seriesVersion]);
     // Find out which series your games belong to (asked once per game, then remembered).
     SP_REACT.useEffect(() => {
@@ -1507,40 +1690,43 @@ function HomeShelf({ stock }) {
     const updateRange = SP_REACT.useCallback(() => {
         const scroller = scrollerRef.current;
         const rowH = rowHRef.current;
+        // Everything between where the page is drawn now (it may still be moving) and where it's going.
         if (scroller && gridRef.current) {
             const top = gridRowsTop();
-            const y = offsetY.current;
+            const drawn = pageRef.current ? where(pageRef.current).at : offsetY.current;
+            const lo = Math.min(drawn, offsetY.current);
+            const hi = Math.max(drawn, offsetY.current);
             const fr = focusedRow.current;
-            const first = Math.max(0, Math.min(Math.floor((y - top) / rowH) - BUFFER_ROWS, fr - BUFFER_ROWS));
-            const last = Math.max(first, Math.ceil((y + scroller.clientHeight - top) / rowH) + BUFFER_ROWS, fr + BUFFER_ROWS);
+            const first = Math.max(0, Math.min(Math.floor((lo - top) / rowH) - BUFFER_ROWS, fr - BUFFER_ROWS));
+            const last = Math.max(first, Math.ceil((hi + scroller.clientHeight - top) / rowH) + BUFFER_ROWS, fr + BUFFER_ROWS);
             setRange((r) => (r.first === first && r.last === last ? r : { first, last }));
         }
         if (recentRowRef.current) {
-            const x = offsetX.current;
+            const drawn = trackRef.current ? where(trackRef.current).at : offsetX.current;
+            const lo = Math.min(drawn, offsetX.current);
+            const hi = Math.max(drawn, offsetX.current);
             const fc = focusedRecent.current;
-            const first = Math.max(0, Math.min(Math.floor(x / RECENT_STEP) - BUFFER_COVERS, fc - BUFFER_COVERS));
-            const last = Math.max(first, Math.ceil((x + visibleRowWidth()) / RECENT_STEP) + BUFFER_COVERS, fc + BUFFER_COVERS);
+            const first = Math.max(0, Math.min(Math.floor(lo / RECENT_STEP) - BUFFER_COVERS, fc - BUFFER_COVERS));
+            const last = Math.max(first, Math.ceil((hi + visibleRowWidth()) / RECENT_STEP) + BUFFER_COVERS, fc + BUFFER_COVERS);
             setHrange((r) => (r.first === first && r.last === last ? r : { first, last }));
         }
     }, []);
-    /**
-     * Moving the page. It's a GPU layer moved with a CSS transform and a gentle ease-in-out, so
-     * the browser draws the motion itself, smoothly, even while Steam's UI is busy loading the next
-     * covers. `animate: false` jumps (arriving on Home, dragging with a finger).
-     */
-    const place = (el, transform, animate) => {
-        if (!el)
+    // Building the covers that come into view waits until the move has started on screen.
+    const rangeQueued = SP_REACT.useRef(false);
+    const queueRange = () => {
+        if (rangeQueued.current)
             return;
-        if (animate) {
-            el.style.transition = "";
-            el.style.transform = transform;
-        }
-        else {
-            el.style.transition = "none";
-            el.style.transform = transform;
-            el.style.transition = "";
-        }
+        rangeQueued.current = true;
+        afterPaint(rootRef.current?.ownerDocument.defaultView ?? window, () => {
+            rangeQueued.current = false;
+            updateRange();
+        });
     };
+    /**
+     * Moving the page: a GPU layer (see slide.ts), so the browser draws the motion itself, smoothly,
+     * even while Steam's UI is busy. Presses that come while it's moving carry on at the same speed.
+     * `animate: false` jumps (arriving on Home, dragging with a finger).
+     */
     const moveY = (y, animate = true) => {
         const scroller = scrollerRef.current;
         const page = pageRef.current;
@@ -1551,8 +1737,11 @@ function HomeShelf({ stock }) {
         if (to === offsetY.current && animate)
             return;
         offsetY.current = to;
-        place(page, `translate3d(0, ${-to}px, 0)`, animate);
-        updateRange();
+        slide(page, "y", to, { animate, rest: 520, moving: 300 });
+        if (animate)
+            queueRange();
+        else
+            updateRange();
     };
     const moveX = (x, animate = true) => {
         const track = trackRef.current;
@@ -1563,8 +1752,11 @@ function HomeShelf({ stock }) {
         if (to === offsetX.current && animate)
             return;
         offsetX.current = to;
-        place(track, `translate3d(${-to}px, 0, 0)`, animate);
-        updateRange();
+        slide(track, "x", to, { animate, rest: 400, moving: 280 });
+        if (animate)
+            queueRange();
+        else
+            updateRange();
     };
     SP_REACT.useLayoutEffect(() => {
         const scroller = scrollerRef.current;
@@ -1590,6 +1782,7 @@ function HomeShelf({ stock }) {
         scroller.addEventListener("scroll", lock, { passive: true, capture: true });
         // Mouse wheel / trackpad.
         const onWheel = (e) => {
+            lastInput.current = Date.now();
             const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? scroller.clientHeight : 1;
             const inRow = recentRowRef.current?.contains(e.target) && Math.abs(e.deltaX) > Math.abs(e.deltaY);
             if (inRow)
@@ -1753,30 +1946,51 @@ function HomeShelf({ stock }) {
         else if (right + margin > offsetX.current + span)
             moveX(right + margin - span);
     };
-    const onFocusTile = SP_REACT.useCallback((entry, section, index) => {
-        setSelectedKey(entry.key);
+    // The background follows the selection straight away. While you hold a direction it waits
+    // until you stop, instead of flashing every game you pass (and loading all their art).
+    const lastSelect = SP_REACT.useRef(0);
+    const selectTimer = SP_REACT.useRef(undefined);
+    SP_REACT.useEffect(() => () => clearTimeout(selectTimer.current), []);
+    const select = (key, then) => {
+        const win = rootRef.current?.ownerDocument.defaultView ?? window;
+        const now = Date.now();
+        const quick = now - lastSelect.current < 180;
+        lastSelect.current = now;
+        win.clearTimeout(selectTimer.current);
+        const apply = () => {
+            setSelectedKey(key);
+            then();
+        };
+        if (quick)
+            selectTimer.current = win.setTimeout(apply, 140);
+        else
+            afterPaint(win, apply);
+    };
+    const onFocusTile = useStable((entry, section, index) => {
+        lastInput.current = Date.now();
         lastSpot = { section, key: entry.key };
         if (section === "recent")
             focusedRecent.current = index;
         else
             focusedRow.current = Math.floor(index / cols);
+        // Move first: nothing else should hold up the start of the motion.
+        const el = tiles.current.get(tileKey(section, entry.key));
+        if (el) {
+            if (section === "recent") {
+                keepInRow(el);
+                moveY(pageTop());
+            }
+            else {
+                centreRow(index);
+            }
+        }
         bars.current?.hide();
+        // Then the background, and the art for the games around it so it's ready when you get there.
         const win = rootRef.current?.ownerDocument.defaultView ?? window;
         const list = section === "recent" ? recentRef.current : libraryRef.current;
         const near = section === "recent" ? [-2, -1, 1, 2] : [-1, 1, -cols, cols, cols - 1, cols + 1];
-        for (const d of near)
-            preloadHero(list[index + d]?.game, win);
-        const el = tiles.current.get(tileKey(section, entry.key));
-        if (!el)
-            return;
-        if (section === "recent") {
-            keepInRow(el);
-            moveY(pageTop());
-        }
-        else {
-            centreRow(index);
-        }
-    }, [cols, rowH]);
+        select(entry.key, () => near.forEach((d) => preloadHero(list[index + d]?.game, win)));
+    });
     const openSeries = SP_REACT.useCallback((entry, section) => {
         setSheetGame(null);
         setSheet({ entry, from: tileKey(section, entry.key) });
@@ -1789,10 +2003,11 @@ function HomeShelf({ stock }) {
         });
         setSheetGame(null);
     }, []);
-    const onFocusTop = SP_REACT.useCallback(() => {
+    const onFocusTop = useStable(() => {
+        lastInput.current = Date.now();
         bars.current?.show(false, true); // Steam's button hints; Home's own bar replaces Steam's top bar
         moveY(0);
-    }, []);
+    });
     const focusKey = (key) => (key ? focusEl(tiles.current.get(key)) : undefined);
     // Holding a direction can outrun the covers built around the screen: build the one you're
     // moving to first, then focus it as soon as it exists.
@@ -1830,7 +2045,7 @@ function HomeShelf({ stock }) {
     //  Recent row: left/right along it (it keeps going to the right); up to the top bar; down to the library.
     //  Library: left/right box to box (wrapping onto the row above/below); up/down keep the column;
     //  up from its top row goes back to the recent row.
-    const onTopMove = SP_REACT.useCallback((i, dir, e) => {
+    const onTopMove = useStable((i, dir, e) => {
         if (dir === DIR_UP)
             return; // let Steam take you up into its own top bar
         e.preventDefault();
@@ -1842,8 +2057,9 @@ function HomeShelf({ stock }) {
             focusKey(`top:${TOP_ITEMS[i + 1].id}`);
         else if (dir === DIR_DOWN)
             focusEl(nearestByX(from, recent.length ? visibleRecentEls() : firstLibraryRowEls()));
-    }, [recent, rows]);
-    const onMove = SP_REACT.useCallback((section, i, dir, e) => {
+    });
+    const onMove = useStable((section, i, dir, e) => {
+        lastInput.current = Date.now();
         e.preventDefault();
         e.stopPropagation();
         const from = tiles.current.get(tileKey(section, (section === "recent" ? recent : library)[i]?.key ?? ""));
@@ -1875,8 +2091,8 @@ function HomeShelf({ stock }) {
         }
         if (target != null && target >= 0 && target < library.length)
             focusLibrary(target);
-    }, [recent, library, rows, cols, focusRecent, focusLibrary]);
-    const hide = SP_REACT.useCallback((g, section) => {
+    });
+    const hide = useStable((g, section) => {
         const list = section === "recent" ? recent : library;
         const i = list.findIndex((x) => x.key === String(g.appid));
         const next = list[i + 1] ?? list[i - 1] ?? null;
@@ -1889,7 +2105,7 @@ function HomeShelf({ stock }) {
         catch {
             /* toasts are a nicety */
         }
-    }, [recent, library]);
+    });
     // Put focus where it was asked for (after hiding a game, or when arriving) once that box exists.
     SP_REACT.useEffect(() => {
         const key = pendingFocus.current;
@@ -1913,11 +2129,11 @@ function HomeShelf({ stock }) {
     const last = Math.min(range.last, rows.length - 1);
     const rFirst = Math.min(hrange.first, Math.max(0, recent.length - 1));
     const rLast = Math.min(hrange.last, recent.length - 1);
-    const preferredKey = lastSpot ? tileKey(lastSpot.section, lastSpot.key) : recent[0] ? tileKey("recent", recent[0].key) : library[0] ? tileKey("grid", library[0].key) : "";
-    return (SP_JSX.jsxs("div", { className: `hs-root${idle ? " hs-idle" : ""}`, ref: rootRef, children: [SP_JSX.jsx("style", { children: CSS }), settings.backdrop && SP_JSX.jsx(Backdrop, { game: background, blur: settings.blur, dim: settings.dim }), SP_JSX.jsx("div", { className: "hs-scroller", ref: scrollerRef, children: SP_JSX.jsx("div", { className: "hs-shift", style: { transform: `translate(${shift.x}px, ${shift.y}px)` }, children: SP_JSX.jsxs("div", { className: "hs-page", ref: pageRef, children: [SP_JSX.jsxs(DFL.Focusable, { className: "hs-topbar", "flow-children": "row", children: [TOP_ITEMS.map((item, i) => (SP_JSX.jsx(TopButton, { item: item, index: i, setRef: setRef, onFocusTop: onFocusTop, onTopMove: onTopMove }, item.id))), SP_JSX.jsx(Status, {})] }), recent.length > 0 && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(DFL.Focusable, { className: "hs-recent", "flow-children": "row", ref: recentRowRef, children: SP_JSX.jsxs("div", { className: "hs-recent-track", ref: trackRef, children: [rFirst > 0 && SP_JSX.jsx("div", { style: { flex: `0 0 ${rFirst * RECENT_STEP - 18}px` } }), recent.slice(rFirst, rLast + 1).map((e, k) => (SP_JSX.jsx(Tile, { entry: e, section: "recent", index: rFirst + k, preferred: tileKey("recent", e.key) === preferredKey, setRef: setRef, onFocusTile: onFocusTile, onHide: hide, onMove: onMove, onOpenSeries: openSeries }, e.key))), rLast < recent.length - 1 && SP_JSX.jsx("div", { style: { flex: `0 0 ${(recent.length - 1 - rLast) * RECENT_STEP - 18}px` } }), SP_JSX.jsx("div", { className: "hs-recent-end" })] }) }), SP_JSX.jsx("div", { className: "hs-divider" })] })), SP_JSX.jsxs("div", { className: "hs-grid", ref: gridRef, style: { ["--hs-cols"]: cols }, children: [first > 0 && SP_JSX.jsx("div", { style: { height: first * rowH } }), rows.slice(first, last + 1).map((line, k) => {
-                                        const r = first + k;
-                                        return (SP_JSX.jsx(DFL.Focusable, { className: "hs-grid-row", "flow-children": "row", navEntryPreferPosition: DFL.NavEntryPositionPreferences.MAINTAIN_X, children: line.map((e, c) => (SP_JSX.jsx(Tile, { entry: e, section: "grid", index: r * cols + c, preferred: tileKey("grid", e.key) === preferredKey, setRef: setRef, onFocusTile: onFocusTile, onHide: hide, onMove: onMove, onOpenSeries: openSeries }, e.key))) }, r));
-                                    }), last < rows.length - 1 && SP_JSX.jsx("div", { style: { height: (rows.length - 1 - last) * rowH } })] })] }) }) }), sheetEntry && SP_JSX.jsx(SeriesSheet, { entry: sheetEntry, onClose: closeSeries, onFocusGame: setSheetGame }, sheetEntry.key)] }));
+    // Where Steam should put focus when Home opens (only matters then, so it doesn't follow every move).
+    if (!preferredRef.current)
+        preferredRef.current = lastSpot ? tileKey(lastSpot.section, lastSpot.key) : recent[0] ? tileKey("recent", recent[0].key) : library[0] ? tileKey("grid", library[0].key) : "";
+    const preferredKey = preferredRef.current;
+    return (SP_JSX.jsxs("div", { className: `hs-root${idle ? " hs-idle" : ""}`, ref: rootRef, children: [SP_JSX.jsx("style", { children: CSS }), settings.backdrop && SP_JSX.jsx(Backdrop, { game: background, blur: settings.blur, dim: settings.dim }), SP_JSX.jsx("div", { className: "hs-scroller", ref: scrollerRef, children: SP_JSX.jsx("div", { className: "hs-shift", style: { transform: `translate(${shift.x}px, ${shift.y}px)` }, children: SP_JSX.jsxs("div", { className: "hs-page", ref: pageRef, children: [SP_JSX.jsxs(DFL.Focusable, { className: "hs-topbar", "flow-children": "row", children: [TOP_ITEMS.map((item, i) => (SP_JSX.jsx(TopButton, { item: item, index: i, setRef: setRef, onFocusTop: onFocusTop, onTopMove: onTopMove }, item.id))), SP_JSX.jsx(Status, {})] }), recent.length > 0 && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(DFL.Focusable, { className: "hs-recent", "flow-children": "row", ref: recentRowRef, children: SP_JSX.jsxs("div", { className: "hs-recent-track", ref: trackRef, children: [rFirst > 0 && SP_JSX.jsx("div", { style: { flex: `0 0 ${rFirst * RECENT_STEP - 18}px` } }), recent.slice(rFirst, rLast + 1).map((e, k) => (SP_JSX.jsx(Tile, { entry: e, section: "recent", index: rFirst + k, preferred: tileKey("recent", e.key) === preferredKey, setRef: setRef, onFocusTile: onFocusTile, onHide: hide, onMove: onMove, onOpenSeries: openSeries }, e.key))), rLast < recent.length - 1 && SP_JSX.jsx("div", { style: { flex: `0 0 ${(recent.length - 1 - rLast) * RECENT_STEP - 18}px` } }), SP_JSX.jsx("div", { className: "hs-recent-end" })] }) }), SP_JSX.jsx("div", { className: "hs-divider" })] })), SP_JSX.jsxs("div", { className: "hs-grid", ref: gridRef, style: { ["--hs-cols"]: cols }, children: [first > 0 && SP_JSX.jsx("div", { style: { height: first * rowH } }), rows.slice(first, last + 1).map((line, k) => (SP_JSX.jsx(GridRow, { line: line, row: first + k, cols: cols, preferredKey: line.some((e) => tileKey("grid", e.key) === preferredKey) ? preferredKey : "", setRef: setRef, onFocusTile: onFocusTile, onHide: hide, onMove: onMove, onOpenSeries: openSeries }, first + k))), last < rows.length - 1 && SP_JSX.jsx("div", { style: { height: (rows.length - 1 - last) * rowH } })] })] }) }) }), sheetEntry && SP_JSX.jsx(SeriesSheet, { entry: sheetEntry, onClose: closeSeries, onFocusGame: setSheetGame }, sheetEntry.key)] }));
 }
 
 const note = { fontSize: 12, lineHeight: 1.4, color: "#b9a7d1", padding: "2px 0 6px" };

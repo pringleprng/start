@@ -1,6 +1,6 @@
 import { Focusable, Menu, MenuItem, NavEntryPositionPreferences, showContextMenu } from "@decky/ui";
 import { toaster } from "@decky/api";
-import { ComponentType, ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ComponentType, ReactNode, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MdAccountCircle, MdDownload, MdMoreHoriz, MdNotifications, MdPeople, MdPhotoLibrary, MdSearch, MdSettings, MdStorefront, MdVideoLibrary } from "react-icons/md";
 import { Art } from "./Art";
 import { Bars } from "./bars";
@@ -8,6 +8,7 @@ import { Entry, Game, artUrls, combine, getLibrary, getRecent, openGame } from "
 import { myAvatarUrl, openCollection, openDownloads, openFriends, openLibrary, openMedia, openNotifications, openProfile, openQuickAccess, openSearch, openSettings, openStore } from "./nav";
 import { useSeriesVersion, wantSeries } from "./series";
 import { getSettings, hideFromHome, updateSettings, useSettings } from "./settings";
+import { slide, where } from "./slide";
 import { CSS } from "./styles";
 
 const DIR_UP = 9;
@@ -82,7 +83,7 @@ function Backdrop({ game, blur, dim }: { game: Game | null; blur: number; dim: n
   }, [game?.appid]);
 
   return (
-    <div className="hs-backdrop" style={{ ["--hs-blur" as any]: `${blur}px` }}>
+    <div className={`hs-backdrop${blur > 0 ? " hs-blurred" : ""}`} style={{ ["--hs-blur" as any]: `${blur}px` }}>
       {layers.map(({ game: g, n }) => (
         <div className="hs-layer" key={n}>
           <Art
@@ -204,7 +205,7 @@ function SeriesSheet({ entry, onClose, onFocusGame }: { entry: Entry; onClose: (
 type Section = "recent" | "grid";
 const tileKey = (section: Section, key: string) => `${section}:${key}`;
 
-function Tile({
+function TileView({
   entry,
   section,
   index,
@@ -279,6 +280,55 @@ function Tile({
       )}
     </Focusable>
   );
+}
+
+/** Same game(s) on the cover: a tile only needs drawing again when what it shows changes. */
+const sameEntry = (a: Entry, b: Entry) =>
+  a === b ||
+  (a.key === b.key &&
+    a.game.appid === b.game.appid &&
+    a.group?.name === b.group?.name &&
+    (a.group?.games ?? []).map((g) => g.appid).join() === (b.group?.games ?? []).map((g) => g.appid).join());
+const Tile = memo(
+  TileView,
+  (a, b) =>
+    sameEntry(a.entry, b.entry) &&
+    a.section === b.section &&
+    a.index === b.index &&
+    a.preferred === b.preferred &&
+    a.setRef === b.setRef &&
+    a.onFocusTile === b.onFocusTile &&
+    a.onHide === b.onHide &&
+    a.onMove === b.onMove &&
+    a.onOpenSeries === b.onOpenSeries,
+);
+
+/** A function that keeps the same identity but always runs the latest version (so tiles needn't redraw). */
+function useStable<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+  const latest = useRef(fn);
+  latest.current = fn;
+  return useCallback((...args: A) => latest.current(...args), []);
+}
+
+/** The previous list when nothing in it changed, so nothing redraws for nothing. */
+function useSameList<T>(next: T[], same: (a: T, b: T) => boolean): T[] {
+  const prev = useRef(next);
+  if (prev.current !== next && (prev.current.length !== next.length || next.some((x, i) => !same(x, prev.current[i])))) prev.current = next;
+  return prev.current;
+}
+const sameGame = (a: Game, b: Game) => a.appid === b.appid && a.lastPlayed === b.lastPlayed;
+
+/** Runs `fn` once the next frame is on screen, so a move starts before any other work. */
+function afterPaint(win: Window, fn: () => void) {
+  let done = false;
+  const go = () => {
+    if (!done) {
+      done = true;
+      fn();
+    }
+  };
+  win.requestAnimationFrame(() => win.setTimeout(go, 0));
+  win.setTimeout(go, 100); // rAF doesn't run while the window is hidden
 }
 
 const chunk = <T,>(items: T[], size: number): T[][] => {
@@ -367,7 +417,7 @@ const TOP_ITEMS: TopItem[] = [
   { id: "notifications", Icon: MdNotifications, label: "Notifications", run: () => openNotifications() },
 ];
 
-function TopButton({
+const TopButton = memo(function TopButton({
   item,
   index,
   setRef,
@@ -413,7 +463,41 @@ function TopButton({
       {avatar ? <img src={avatar} alt="" draggable={false} /> : <item.Icon size={search ? 18 : 20} />}
     </Focusable>
   );
-}
+});
+
+type RowProps = {
+  line: Entry[];
+  row: number;
+  cols: number;
+  /** The cover Steam should focus first, if it's in this row. */
+  preferredKey: string;
+  setRef: (key: string, el: HTMLDivElement | null) => void;
+  onFocusTile: (e: Entry, section: Section, index: number) => void;
+  onHide: (g: Game, section: Section) => void;
+  onMove: (section: Section, index: number, dir: number, e: Event) => void;
+  onOpenSeries: (e: Entry, section: Section) => void;
+};
+/** One row of the library (drawn again only when its covers change). */
+const GridRow = memo(function GridRow({ line, row, cols, preferredKey, setRef, onFocusTile, onHide, onMove, onOpenSeries }: RowProps) {
+  return (
+    <Focusable className="hs-grid-row" flow-children="row" navEntryPreferPosition={NavEntryPositionPreferences.MAINTAIN_X}>
+      {line.map((e, c) => (
+        <Tile
+          key={e.key}
+          entry={e}
+          section="grid"
+          index={row * cols + c}
+          preferred={tileKey("grid", e.key) === preferredKey}
+          setRef={setRef}
+          onFocusTile={onFocusTile}
+          onHide={onHide}
+          onMove={onMove}
+          onOpenSeries={onOpenSeries}
+        />
+      ))}
+    </Focusable>
+  );
+});
 
 /** Clock and battery for the top bar (Steam's own bar stays tucked away on Home). */
 function Status() {
@@ -486,10 +570,15 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
   // How far the page is moved up, and the recent row moved left (pixels).
   const offsetY = useRef(0);
   const offsetX = useRef(0);
+  const preferredRef = useRef("");
 
+  // When you last pressed something: background work waits until you've stopped moving around.
+  const lastInput = useRef(0);
   // Pick up a game you just closed without needing to leave Home.
   useEffect(() => {
-    const id = setInterval(() => setTick((t) => t + 1), 15000);
+    const id = setInterval(() => {
+      if (Date.now() - lastInput.current > 3000) setTick((t) => t + 1);
+    }, 15000);
     return () => clearInterval(id);
   }, []);
 
@@ -498,11 +587,15 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
   const [sheet, setSheet] = useState<{ entry: Entry; from: string } | null>(null);
   const [sheetGame, setSheetGame] = useState<Game | null>(null);
   // Top row: every played game on its own. Bottom (library): series and collections combined.
-  const recent = useMemo(
-    () => (settings.showRecent ? getRecent(settings).map((g): Entry => ({ key: String(g.appid), game: g })) : []),
-    [settings, tick],
+  const recentGames = useSameList(
+    useMemo(() => (settings.showRecent ? getRecent(settings) : []), [settings, tick]),
+    sameGame,
   );
-  const libraryGames = useMemo(() => getLibrary(settings), [settings, tick]);
+  const recent = useMemo(() => recentGames.map((g): Entry => ({ key: String(g.appid), game: g })), [recentGames]);
+  const libraryGames = useSameList(
+    useMemo(() => getLibrary(settings), [settings, tick]),
+    sameGame,
+  );
   const library = useMemo(
     () => combine(libraryGames, settings),
     [libraryGames, settings, seriesVersion],
@@ -539,40 +632,44 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
   const updateRange = useCallback(() => {
     const scroller = scrollerRef.current;
     const rowH = rowHRef.current;
+    // Everything between where the page is drawn now (it may still be moving) and where it's going.
     if (scroller && gridRef.current) {
       const top = gridRowsTop();
-      const y = offsetY.current;
+      const drawn = pageRef.current ? where(pageRef.current).at : offsetY.current;
+      const lo = Math.min(drawn, offsetY.current);
+      const hi = Math.max(drawn, offsetY.current);
       const fr = focusedRow.current;
-      const first = Math.max(0, Math.min(Math.floor((y - top) / rowH) - BUFFER_ROWS, fr - BUFFER_ROWS));
-      const last = Math.max(first, Math.ceil((y + scroller.clientHeight - top) / rowH) + BUFFER_ROWS, fr + BUFFER_ROWS);
+      const first = Math.max(0, Math.min(Math.floor((lo - top) / rowH) - BUFFER_ROWS, fr - BUFFER_ROWS));
+      const last = Math.max(first, Math.ceil((hi + scroller.clientHeight - top) / rowH) + BUFFER_ROWS, fr + BUFFER_ROWS);
       setRange((r) => (r.first === first && r.last === last ? r : { first, last }));
     }
     if (recentRowRef.current) {
-      const x = offsetX.current;
+      const drawn = trackRef.current ? where(trackRef.current).at : offsetX.current;
+      const lo = Math.min(drawn, offsetX.current);
+      const hi = Math.max(drawn, offsetX.current);
       const fc = focusedRecent.current;
-      const first = Math.max(0, Math.min(Math.floor(x / RECENT_STEP) - BUFFER_COVERS, fc - BUFFER_COVERS));
-      const last = Math.max(first, Math.ceil((x + visibleRowWidth()) / RECENT_STEP) + BUFFER_COVERS, fc + BUFFER_COVERS);
+      const first = Math.max(0, Math.min(Math.floor(lo / RECENT_STEP) - BUFFER_COVERS, fc - BUFFER_COVERS));
+      const last = Math.max(first, Math.ceil((hi + visibleRowWidth()) / RECENT_STEP) + BUFFER_COVERS, fc + BUFFER_COVERS);
       setHrange((r) => (r.first === first && r.last === last ? r : { first, last }));
     }
   }, []);
 
-  /**
-   * Moving the page. It's a GPU layer moved with a CSS transform and a gentle ease-in-out, so
-   * the browser draws the motion itself, smoothly, even while Steam's UI is busy loading the next
-   * covers. `animate: false` jumps (arriving on Home, dragging with a finger).
-   */
-  const place = (el: HTMLElement | null, transform: string, animate: boolean) => {
-    if (!el) return;
-    if (animate) {
-      el.style.transition = "";
-      el.style.transform = transform;
-    } else {
-      el.style.transition = "none";
-      el.style.transform = transform;
-      void el.offsetHeight; // apply now, then let later moves animate again
-      el.style.transition = "";
-    }
+  // Building the covers that come into view waits until the move has started on screen.
+  const rangeQueued = useRef(false);
+  const queueRange = () => {
+    if (rangeQueued.current) return;
+    rangeQueued.current = true;
+    afterPaint(rootRef.current?.ownerDocument.defaultView ?? window, () => {
+      rangeQueued.current = false;
+      updateRange();
+    });
   };
+
+  /**
+   * Moving the page: a GPU layer (see slide.ts), so the browser draws the motion itself, smoothly,
+   * even while Steam's UI is busy. Presses that come while it's moving carry on at the same speed.
+   * `animate: false` jumps (arriving on Home, dragging with a finger).
+   */
   const moveY = (y: number, animate = true) => {
     const scroller = scrollerRef.current;
     const page = pageRef.current;
@@ -581,8 +678,9 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     const to = Math.round(Math.max(0, Math.min(y, max)));
     if (to === offsetY.current && animate) return;
     offsetY.current = to;
-    place(page, `translate3d(0, ${-to}px, 0)`, animate);
-    updateRange();
+    slide(page, "y", to, { animate, rest: 520, moving: 300 });
+    if (animate) queueRange();
+    else updateRange();
   };
   const moveX = (x: number, animate = true) => {
     const track = trackRef.current;
@@ -591,8 +689,9 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     const to = Math.round(Math.max(0, Math.min(x, max)));
     if (to === offsetX.current && animate) return;
     offsetX.current = to;
-    place(track, `translate3d(${-to}px, 0, 0)`, animate);
-    updateRange();
+    slide(track, "x", to, { animate, rest: 400, moving: 280 });
+    if (animate) queueRange();
+    else updateRange();
   };
 
   useLayoutEffect(() => {
@@ -616,6 +715,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     scroller.addEventListener("scroll", lock, { passive: true, capture: true });
     // Mouse wheel / trackpad.
     const onWheel = (e: WheelEvent) => {
+      lastInput.current = Date.now();
       const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? scroller.clientHeight : 1;
       const inRow = recentRowRef.current?.contains(e.target as Node) && Math.abs(e.deltaX) > Math.abs(e.deltaY);
       if (inRow) moveX(offsetX.current + e.deltaX * k);
@@ -767,28 +867,47 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     else if (right + margin > offsetX.current + span) moveX(right + margin - span);
   };
 
-  const onFocusTile = useCallback(
-    (entry: Entry, section: Section, index: number) => {
-      setSelectedKey(entry.key);
-      lastSpot = { section, key: entry.key };
-      if (section === "recent") focusedRecent.current = index;
-      else focusedRow.current = Math.floor(index / cols);
-      bars.current?.hide();
-      const win = rootRef.current?.ownerDocument.defaultView ?? window;
-      const list = section === "recent" ? recentRef.current : libraryRef.current;
-      const near = section === "recent" ? [-2, -1, 1, 2] : [-1, 1, -cols, cols, cols - 1, cols + 1];
-      for (const d of near) preloadHero(list[index + d]?.game, win);
-      const el = tiles.current.get(tileKey(section, entry.key));
-      if (!el) return;
+  // The background follows the selection straight away. While you hold a direction it waits
+  // until you stop, instead of flashing every game you pass (and loading all their art).
+  const lastSelect = useRef(0);
+  const selectTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(selectTimer.current), []);
+  const select = (key: string, then: () => void) => {
+    const win = rootRef.current?.ownerDocument.defaultView ?? window;
+    const now = Date.now();
+    const quick = now - lastSelect.current < 180;
+    lastSelect.current = now;
+    win.clearTimeout(selectTimer.current);
+    const apply = () => {
+      setSelectedKey(key);
+      then();
+    };
+    if (quick) selectTimer.current = win.setTimeout(apply, 140);
+    else afterPaint(win, apply);
+  };
+
+  const onFocusTile = useStable((entry: Entry, section: Section, index: number) => {
+    lastInput.current = Date.now();
+    lastSpot = { section, key: entry.key };
+    if (section === "recent") focusedRecent.current = index;
+    else focusedRow.current = Math.floor(index / cols);
+    // Move first: nothing else should hold up the start of the motion.
+    const el = tiles.current.get(tileKey(section, entry.key));
+    if (el) {
       if (section === "recent") {
         keepInRow(el);
         moveY(pageTop());
       } else {
         centreRow(index);
       }
-    },
-    [cols, rowH],
-  );
+    }
+    bars.current?.hide();
+    // Then the background, and the art for the games around it so it's ready when you get there.
+    const win = rootRef.current?.ownerDocument.defaultView ?? window;
+    const list = section === "recent" ? recentRef.current : libraryRef.current;
+    const near = section === "recent" ? [-2, -1, 1, 2] : [-1, 1, -cols, cols, cols - 1, cols + 1];
+    select(entry.key, () => near.forEach((d) => preloadHero(list[index + d]?.game, win)));
+  });
 
   const openSeries = useCallback((entry: Entry, section: Section) => {
     setSheetGame(null);
@@ -802,10 +921,11 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     setSheetGame(null);
   }, []);
 
-  const onFocusTop = useCallback(() => {
+  const onFocusTop = useStable(() => {
+    lastInput.current = Date.now();
     bars.current?.show(false, true); // Steam's button hints; Home's own bar replaces Steam's top bar
     moveY(0);
-  }, []);
+  });
 
   const focusKey = (key: string | undefined) => (key ? focusEl(tiles.current.get(key)) : undefined);
   // Holding a direction can outrun the covers built around the screen: build the one you're
@@ -843,7 +963,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
   //  Recent row: left/right along it (it keeps going to the right); up to the top bar; down to the library.
   //  Library: left/right box to box (wrapping onto the row above/below); up/down keep the column;
   //  up from its top row goes back to the recent row.
-  const onTopMove = useCallback(
+  const onTopMove = useStable(
     (i: number, dir: number, e: Event) => {
       if (dir === DIR_UP) return; // let Steam take you up into its own top bar
       e.preventDefault();
@@ -853,11 +973,11 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
       else if (dir === DIR_RIGHT && i + 1 < TOP_ITEMS.length) focusKey(`top:${TOP_ITEMS[i + 1].id}`);
       else if (dir === DIR_DOWN) focusEl(nearestByX(from, recent.length ? visibleRecentEls() : firstLibraryRowEls()));
     },
-    [recent, rows],
   );
 
-  const onMove = useCallback(
+  const onMove = useStable(
     (section: Section, i: number, dir: number, e: Event) => {
+      lastInput.current = Date.now();
       e.preventDefault();
       e.stopPropagation();
       const from = tiles.current.get(tileKey(section, (section === "recent" ? recent : library)[i]?.key ?? ""));
@@ -884,10 +1004,9 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
       }
       if (target != null && target >= 0 && target < library.length) focusLibrary(target);
     },
-    [recent, library, rows, cols, focusRecent, focusLibrary],
   );
 
-  const hide = useCallback(
+  const hide = useStable(
     (g: Game, section: Section) => {
       const list = section === "recent" ? recent : library;
       const i = list.findIndex((x) => x.key === String(g.appid));
@@ -901,7 +1020,6 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
         /* toasts are a nicety */
       }
     },
-    [recent, library],
   );
 
   // Put focus where it was asked for (after hiding a game, or when arriving) once that box exists.
@@ -926,7 +1044,10 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
   const last = Math.min(range.last, rows.length - 1);
   const rFirst = Math.min(hrange.first, Math.max(0, recent.length - 1));
   const rLast = Math.min(hrange.last, recent.length - 1);
-  const preferredKey = lastSpot ? tileKey(lastSpot.section, lastSpot.key) : recent[0] ? tileKey("recent", recent[0].key) : library[0] ? tileKey("grid", library[0].key) : "";
+  // Where Steam should put focus when Home opens (only matters then, so it doesn't follow every move).
+  if (!preferredRef.current)
+    preferredRef.current = lastSpot ? tileKey(lastSpot.section, lastSpot.key) : recent[0] ? tileKey("recent", recent[0].key) : library[0] ? tileKey("grid", library[0].key) : "";
+  const preferredKey = preferredRef.current;
 
   return (
     <div className={`hs-root${idle ? " hs-idle" : ""}`} ref={rootRef}>
@@ -969,32 +1090,20 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
           )}
           <div className="hs-grid" ref={gridRef} style={{ ["--hs-cols" as any]: cols }}>
             {first > 0 && <div style={{ height: first * rowH }} />}
-            {rows.slice(first, last + 1).map((line, k) => {
-              const r = first + k;
-              return (
-                <Focusable
-                  key={r}
-                  className="hs-grid-row"
-                  flow-children="row"
-                  navEntryPreferPosition={NavEntryPositionPreferences.MAINTAIN_X}
-                >
-                  {line.map((e, c) => (
-                    <Tile
-                      key={e.key}
-                      entry={e}
-                      section="grid"
-                      index={r * cols + c}
-                      preferred={tileKey("grid", e.key) === preferredKey}
-                      setRef={setRef}
-                      onFocusTile={onFocusTile}
-                      onHide={hide}
-                      onMove={onMove}
-                      onOpenSeries={openSeries}
-                    />
-                  ))}
-                </Focusable>
-              );
-            })}
+            {rows.slice(first, last + 1).map((line, k) => (
+              <GridRow
+                key={first + k}
+                line={line}
+                row={first + k}
+                cols={cols}
+                preferredKey={line.some((e) => tileKey("grid", e.key) === preferredKey) ? preferredKey : ""}
+                setRef={setRef}
+                onFocusTile={onFocusTile}
+                onHide={hide}
+                onMove={onMove}
+                onOpenSeries={openSeries}
+              />
+            ))}
             {last < rows.length - 1 && <div style={{ height: (rows.length - 1 - last) * rowH }} />}
           </div>
         </div>

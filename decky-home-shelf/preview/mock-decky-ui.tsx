@@ -64,6 +64,8 @@ const gpfocus = {
 };
 
 export const Focusable = forwardRef<HTMLDivElement, any>(function Focusable(props, ref) {
+  // How many times buttons get drawn (tests use this to check covers don't redraw for nothing).
+  (window as any).__hsFocusableRenders = ((window as any).__hsFocusableRenders ?? 0) + 1;
   const {
     children,
     focusClassName,

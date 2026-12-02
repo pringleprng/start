@@ -18,6 +18,14 @@ export class Bars {
   private edgeTimer?: ReturnType<typeof setTimeout>;
   private topHidden = false;
   private bottomHidden = false;
+  // Steam's own class names for the bars, looked up once.
+  private footerSel = cls(footerClasses as any, "BasicFooter");
+  private headerSel = (() => {
+    const header = findMod((m) => m.Header && m.InQuickAccess);
+    const top = cls(header, "Header");
+    const inQam = cls(header, "InQuickAccess");
+    return top && inQam ? `${top}:not(${inQam})` : undefined;
+  })();
 
   /** `onTopEdge`: a finger or mouse at the top edge (Home shows its own top bar instead of Steam's). */
   constructor(
@@ -73,13 +81,9 @@ export class Bars {
     // Only look while a bar is showing; hidden ones can't be hit-tested.
     if (!this.topHidden) this.mark(this.strip("top"), "top");
     if (!this.bottomHidden) this.mark(this.strip("bottom"), "bottom");
-    const footer = cls(footerClasses as any, "BasicFooter");
-    if (footer) this.doc.querySelectorAll<HTMLElement>(footer).forEach((el) => this.mark(el, "bottom"));
+    if (this.footerSel) this.doc.querySelectorAll<HTMLElement>(this.footerSel).forEach((el) => this.mark(el, "bottom"));
     // The top bar; the same component also heads Quick Access, which must be left alone.
-    const header = findMod((m) => m.Header && m.InQuickAccess);
-    const top = cls(header, "Header");
-    const inQam = cls(header, "InQuickAccess");
-    if (top && inQam) this.doc.querySelectorAll<HTMLElement>(`${top}:not(${inQam})`).forEach((el) => this.mark(el, "top"));
+    if (this.headerSel) this.doc.querySelectorAll<HTMLElement>(this.headerSel).forEach((el) => this.mark(el, "top"));
   }
 
   private apply() {
@@ -96,6 +100,7 @@ export class Bars {
   }
 
   hide() {
+    if (this.topHidden && this.bottomHidden) return; // already out of the way: nothing to do on each move
     this.tag();
     this.topHidden = true;
     this.bottomHidden = true;
