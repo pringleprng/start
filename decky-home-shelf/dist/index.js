@@ -983,13 +983,13 @@ const CSS = `
 
 /* ---------- background: the selected game's own art, kept dark ---------- */
 .hs-backdrop { position: absolute; inset: 0; pointer-events: none; transition: opacity 2s ease; }
-.hs-layer { position: absolute; inset: 0; animation: hs-fade .6s ease both; }
+.hs-layer { position: absolute; inset: 0; animation: hs-fade 1s ease both; }
 .hs-hero {
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; object-position: center 30%;
   filter: blur(var(--hs-blur, 0px));
   transform: scale(1.04);
-  opacity: 0; transition: opacity .5s ease;
+  opacity: 0; transition: opacity .9s ease;
 }
 .hs-hero.hs-img-loaded { opacity: 1; }
 .hs-hero-from-cover { filter: blur(calc(var(--hs-blur, 0px) + 40px)) saturate(1.2); transform: scale(1.3); }
@@ -1004,11 +1004,17 @@ const CSS = `
 /* ---------- the grid ---------- */
 .hs-scroller {
   position: absolute; inset: 0;
-  overflow-y: auto; overflow-x: hidden;
-  scrollbar-width: none;
+  overflow: hidden;            /* the page moves as a layer (below), never by native scrolling */
+  touch-action: none;
 }
 .hs-scroller::-webkit-scrollbar { display: none; }
-.hs-page { transition: transform 1.5s ease; }
+.hs-shift { transition: transform 1.5s ease; }
+/* Moving between rows: the whole page glides as one GPU layer, easing in and out. */
+.hs-page {
+  position: relative;
+  will-change: transform;
+  transition: transform .52s cubic-bezier(.45, .05, .25, 1);
+}
 
 /* Slim one-line top bar: Library, Store, Media, Downloads, Friends, Settings, search ...
    profile, notifications, clock, battery. Icons in a dim purple, not white (OLED). */
@@ -1047,10 +1053,15 @@ const CSS = `
 /* small row of every game you've played, newest first */
 .hs-recent {
   position: relative;
-  display: flex; gap: 18px;
-  overflow-x: auto; overflow-y: hidden;
+  overflow: hidden;
   padding: 14px 48px 16px;
-  scrollbar-width: none;
+}
+.hs-recent-track {
+  position: relative;
+  display: flex; gap: 18px;
+  width: max-content;
+  will-change: transform;
+  transition: transform .4s cubic-bezier(.45, .05, .25, 1);
 }
 .hs-recent::-webkit-scrollbar { display: none; }
 .hs-recent .hs-tile { flex: 0 0 auto; width: 124px; }
@@ -1155,7 +1166,7 @@ function Backdrop({ game, blur, dim }) {
         // Wait a moment so flicking through the grid doesn't load every hero on the way.
         const t = setTimeout(() => {
             setLayers((prev) => prev[prev.length - 1]?.game.appid === game.appid ? prev : [...prev.slice(-1), { game, n: ++counter.current }]);
-        }, 160);
+        }, 480);
         return () => clearTimeout(t);
     }, [game?.appid]);
     return (SP_JSX.jsxs("div", { className: "hs-backdrop", style: { ["--hs-blur"]: `${blur}px` }, children: [layers.map(({ game: g, n }) => (SP_JSX.jsx("div", { className: "hs-layer", children: SP_JSX.jsx(Art, { urls: artUrls(g, "hero"), className: "hs-hero", fallback: SP_JSX.jsx(Art, { urls: artUrls(g, "portrait"), className: "hs-hero hs-hero-from-cover" }) }) }, n))), SP_JSX.jsx("div", { className: "hs-dim", style: { opacity: dim / 100 } }), SP_JSX.jsx("div", { className: "hs-vignette" })] }));
@@ -1253,8 +1264,6 @@ const BUFFER_COVERS = 10; // recent covers built left and right of the screen
  * starting from wherever the last one had got to, so quick presses flow into each other.
  */
 const glides = new WeakMap();
-/** Where each scroller was last left by us or by the person (not by a sudden jump). */
-const settled = new WeakMap();
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 function glide(el, to, ms = 380) {
     const win = el.ownerDocument.defaultView ?? window;
@@ -1276,7 +1285,6 @@ function glide(el, to, ms = 380) {
         const k = easeInOut(t);
         el.scrollTop = from.top + (target.top - from.top) * k;
         el.scrollLeft = from.left + (target.left - from.left) * k;
-        settled.set(el, { top: el.scrollTop, left: el.scrollLeft });
         if (t < 1)
             glides.set(el, win.requestAnimationFrame(step));
         else
@@ -1384,15 +1392,20 @@ function HomeShelf({ stock }) {
     const [width, setWidth] = SP_REACT.useState(1280);
     const rootRef = SP_REACT.useRef(null);
     const scrollerRef = SP_REACT.useRef(null);
+    const pageRef = SP_REACT.useRef(null);
     const recentRowRef = SP_REACT.useRef(null);
+    const trackRef = SP_REACT.useRef(null);
     const gridRef = SP_REACT.useRef(null);
     const tiles = SP_REACT.useRef(new Map());
     const pendingFocus = SP_REACT.useRef(null);
     const bars = SP_REACT.useRef(null);
     // Where focus is (or is going), so the covers around it always stay built, even while the
-    // scrolling is still catching up with quick presses.
+    // page is still moving after quick presses.
     const focusedRecent = SP_REACT.useRef(0);
     const focusedRow = SP_REACT.useRef(0);
+    // How far the page is moved up, and the recent row moved left (pixels).
+    const offsetY = SP_REACT.useRef(0);
+    const offsetX = SP_REACT.useRef(0);
     // Pick up a game you just closed without needing to leave Home.
     SP_REACT.useEffect(() => {
         const id = setInterval(() => setTick((t) => t + 1), 15000);
@@ -1418,88 +1431,162 @@ function HomeShelf({ stock }) {
     // ones near the screen need to exist.
     const cardW = Math.max(40, (width - GRID_PAD * 2 - GRID_GAP * (cols - 1)) / cols);
     const rowH = cardW * 1.5 + GRID_GAP;
+    const rowHRef = SP_REACT.useRef(rowH);
+    rowHRef.current = rowH;
+    /** Page position where the first library row starts (unaffected by the page's movement). */
     const gridRowsTop = () => {
-        const scroller = scrollerRef.current;
         const grid = gridRef.current;
-        if (!scroller || !grid)
-            return 0;
-        return (grid.getBoundingClientRect().top -
-            scroller.getBoundingClientRect().top +
-            scroller.scrollTop +
-            parseFloat(getComputedStyle(grid).paddingTop || "0"));
+        return grid ? grid.offsetTop + parseFloat(getComputedStyle(grid).paddingTop || "0") : 0;
     };
-    /** Scroll position that puts the recent row (the top of the page proper) at the top. */
-    const pageTop = () => {
-        const scroller = scrollerRef.current;
-        const anchor = recentRowRef.current ?? gridRef.current;
-        if (!scroller || !anchor)
-            return 0;
-        return Math.max(0, anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop);
-    };
+    /** Page position of the recent row (the top of the page proper; the top bar is above it). */
+    const pageTop = () => (recentRowRef.current ?? gridRef.current)?.offsetTop ?? 0;
+    const visibleRowWidth = () => Math.max(0, (recentRowRef.current?.clientWidth ?? 0) - RECENT_PAD);
     const updateRange = SP_REACT.useCallback(() => {
         const scroller = scrollerRef.current;
+        const rowH = rowHRef.current;
         if (scroller && gridRef.current) {
             const top = gridRowsTop();
+            const y = offsetY.current;
             const fr = focusedRow.current;
-            const first = Math.max(0, Math.min(Math.floor((scroller.scrollTop - top) / rowH) - BUFFER_ROWS, fr - BUFFER_ROWS));
-            const last = Math.max(first, Math.ceil((scroller.scrollTop + scroller.clientHeight - top) / rowH) + BUFFER_ROWS, fr + BUFFER_ROWS);
+            const first = Math.max(0, Math.min(Math.floor((y - top) / rowH) - BUFFER_ROWS, fr - BUFFER_ROWS));
+            const last = Math.max(first, Math.ceil((y + scroller.clientHeight - top) / rowH) + BUFFER_ROWS, fr + BUFFER_ROWS);
             setRange((r) => (r.first === first && r.last === last ? r : { first, last }));
         }
-        const row = recentRowRef.current;
-        if (row) {
+        if (recentRowRef.current) {
+            const x = offsetX.current;
             const fc = focusedRecent.current;
-            const first = Math.max(0, Math.min(Math.floor((row.scrollLeft - RECENT_PAD) / RECENT_STEP) - BUFFER_COVERS, fc - BUFFER_COVERS));
-            const last = Math.max(first, Math.ceil((row.scrollLeft + row.clientWidth - RECENT_PAD) / RECENT_STEP) + BUFFER_COVERS, fc + BUFFER_COVERS);
+            const first = Math.max(0, Math.min(Math.floor(x / RECENT_STEP) - BUFFER_COVERS, fc - BUFFER_COVERS));
+            const last = Math.max(first, Math.ceil((x + visibleRowWidth()) / RECENT_STEP) + BUFFER_COVERS, fc + BUFFER_COVERS);
             setHrange((r) => (r.first === first && r.last === last ? r : { first, last }));
         }
-    }, [rowH]);
+    }, []);
+    /**
+     * Moving the page. It's a GPU layer moved with a CSS transform and a gentle ease-in-out, so
+     * the browser draws the motion itself, smoothly, even while Steam's UI is busy loading the next
+     * covers. `animate: false` jumps (arriving on Home, dragging with a finger).
+     */
+    const place = (el, transform, animate) => {
+        if (!el)
+            return;
+        if (animate) {
+            el.style.transition = "";
+            el.style.transform = transform;
+        }
+        else {
+            el.style.transition = "none";
+            el.style.transform = transform;
+            el.style.transition = "";
+        }
+    };
+    const moveY = (y, animate = true) => {
+        const scroller = scrollerRef.current;
+        const page = pageRef.current;
+        if (!scroller || !page)
+            return;
+        const max = Math.max(0, page.offsetHeight - scroller.clientHeight);
+        const to = Math.round(Math.max(0, Math.min(y, max)));
+        if (to === offsetY.current && animate)
+            return;
+        offsetY.current = to;
+        place(page, `translate3d(0, ${-to}px, 0)`, animate);
+        updateRange();
+    };
+    const moveX = (x, animate = true) => {
+        const track = trackRef.current;
+        if (!track)
+            return;
+        const max = Math.max(0, track.scrollWidth - visibleRowWidth());
+        const to = Math.round(Math.max(0, Math.min(x, max)));
+        if (to === offsetX.current && animate)
+            return;
+        offsetX.current = to;
+        place(track, `translate3d(${-to}px, 0, 0)`, animate);
+        updateRange();
+    };
     SP_REACT.useLayoutEffect(() => {
         const scroller = scrollerRef.current;
         if (!scroller)
             return undefined;
         const measure = () => {
             setWidth(scroller.clientWidth || 1280);
+            moveY(offsetY.current, false);
             updateRange();
         };
         measure();
-        let frame = 0;
-        // Someone else (Steam's own navigation, the browser) may snap a newly focused cover into view
-        // in one jump. Before that frame is drawn, put the scroll back and glide there instead. Small
-        // steps and anything right after a touch, mouse or wheel are the person scrolling: left alone.
-        let lastHand = 0;
-        const onHand = () => (lastHand = Date.now());
-        const handEvents = ["pointerdown", "pointermove", "wheel", "touchstart", "touchmove"];
-        handEvents.forEach((ev) => scroller.addEventListener(ev, onHand, { passive: true, capture: true }));
-        const onScroll = (e) => {
+        // The page never scrolls natively; if Steam's navigation or the browser tries to snap
+        // something into view, undo it before it's drawn (focus handling moves the page smoothly).
+        const lock = (e) => {
             const el = e.target;
             if (el === scroller || el === recentRowRef.current) {
-                const last = settled.get(el);
-                const jumped = last && (Math.abs(el.scrollTop - last.top) > 60 || Math.abs(el.scrollLeft - last.left) > 60);
-                if (jumped && !glides.has(el) && Date.now() - lastHand > 600) {
-                    const to = { top: el.scrollTop, left: el.scrollLeft };
-                    el.scrollTop = last.top;
-                    el.scrollLeft = last.left;
-                    glide(el, to, el === scroller ? 380 : 280);
-                }
-                else if (!glides.has(el)) {
-                    settled.set(el, { top: el.scrollTop, left: el.scrollLeft });
-                }
+                if (el.scrollTop)
+                    el.scrollTop = 0;
+                if (el.scrollLeft)
+                    el.scrollLeft = 0;
             }
-            cancelAnimationFrame(frame);
-            frame = requestAnimationFrame(updateRange);
         };
-        // Capture: the recent row scrolls sideways inside the page.
-        scroller.addEventListener("scroll", onScroll, { passive: true, capture: true });
+        scroller.addEventListener("scroll", lock, { passive: true, capture: true });
+        // Mouse wheel / trackpad.
+        const onWheel = (e) => {
+            const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? scroller.clientHeight : 1;
+            const inRow = recentRowRef.current?.contains(e.target) && Math.abs(e.deltaX) > Math.abs(e.deltaY);
+            if (inRow)
+                moveX(offsetX.current + e.deltaX * k);
+            else
+                moveY(offsetY.current + e.deltaY * k);
+        };
+        scroller.addEventListener("wheel", onWheel, { passive: true });
+        // Finger on the touchscreen: the page (or the recent row, sideways) follows it.
+        let drag = null;
+        let swallowClick = false;
+        const onDown = (e) => {
+            if (e.pointerType !== "touch" && e.pointerType !== "pen")
+                return;
+            drag = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: offsetX.current, oy: offsetY.current, axis: "", inRow: !!recentRowRef.current?.contains(e.target) };
+        };
+        const onMovePtr = (e) => {
+            if (!drag || e.pointerId !== drag.id)
+                return;
+            const dx = e.clientX - drag.x;
+            const dy = e.clientY - drag.y;
+            if (!drag.axis && Math.hypot(dx, dy) > 8)
+                drag.axis = drag.inRow && Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+            if (drag.axis === "y")
+                moveY(drag.oy - dy, false);
+            if (drag.axis === "x")
+                moveX(drag.ox - dx, false);
+        };
+        const onUp = (e) => {
+            if (!drag || e.pointerId !== drag.id)
+                return;
+            swallowClick = !!drag.axis;
+            drag = null;
+        };
+        const onClick = (e) => {
+            if (swallowClick) {
+                e.stopPropagation();
+                e.preventDefault();
+                swallowClick = false;
+            }
+        };
+        scroller.addEventListener("pointerdown", onDown, { passive: true });
+        scroller.addEventListener("pointermove", onMovePtr, { passive: true });
+        scroller.addEventListener("pointerup", onUp, { passive: true });
+        scroller.addEventListener("pointercancel", onUp, { passive: true });
+        scroller.addEventListener("click", onClick, true);
         const win = scroller.ownerDocument.defaultView ?? window;
         win.addEventListener("resize", measure);
         return () => {
-            cancelAnimationFrame(frame);
-            scroller.removeEventListener("scroll", onScroll, { capture: true });
-            handEvents.forEach((ev) => scroller.removeEventListener(ev, onHand, { capture: true }));
+            scroller.removeEventListener("scroll", lock, { capture: true });
+            scroller.removeEventListener("wheel", onWheel);
+            scroller.removeEventListener("pointerdown", onDown);
+            scroller.removeEventListener("pointermove", onMovePtr);
+            scroller.removeEventListener("pointerup", onUp);
+            scroller.removeEventListener("pointercancel", onUp);
+            scroller.removeEventListener("click", onClick, true);
             win.removeEventListener("resize", measure);
         };
     }, [updateRange, settings.enabled]);
-    SP_REACT.useEffect(updateRange, [rows.length, recent.length, updateRange]);
+    SP_REACT.useEffect(updateRange, [rows.length, recent.length, rowH, updateRange]);
     // Arriving on Home: the top bar starts just out of sight, and focus goes back to the game you
     // were on (or the most recent one).
     SP_REACT.useLayoutEffect(() => {
@@ -1511,17 +1598,17 @@ function HomeShelf({ stock }) {
         const inLibrary = spot?.section === "grid" ? library.findIndex((e) => e.key === spot.key) : -1;
         if (inRecent < 0 && inLibrary < 0)
             spot = recent[0] ? { section: "recent", key: recent[0].key } : library[0] ? { section: "grid", key: library[0].key } : null;
-        scroller.scrollTop = pageTop();
         if (spot?.section === "grid" && inLibrary >= 0) {
             const row = Math.floor(inLibrary / cols);
-            scroller.scrollTop = Math.max(pageTop(), gridRowsTop() + row * rowH - scroller.clientHeight / 3);
+            focusedRow.current = row;
+            moveY(Math.max(pageTop(), gridRowsTop() + row * rowH - Math.max(40, (scroller.clientHeight - (rowH - GRID_GAP)) / 2)), false);
         }
-        if (spot?.section === "recent" && inRecent > 0 && recentRowRef.current) {
-            recentRowRef.current.scrollLeft = Math.max(0, RECENT_PAD + inRecent * RECENT_STEP - recentRowRef.current.clientWidth / 3);
+        else
+            moveY(pageTop(), false);
+        if (spot?.section === "recent" && inRecent > 0) {
+            focusedRecent.current = inRecent;
+            moveX(inRecent * RECENT_STEP - visibleRowWidth() / 3, false);
         }
-        settled.set(scroller, { top: scroller.scrollTop, left: scroller.scrollLeft });
-        if (recentRowRef.current)
-            settled.set(recentRowRef.current, { top: 0, left: recentRowRef.current.scrollLeft });
         updateRange();
         if (spot)
             pendingFocus.current = tileKey(spot.section, spot.key);
@@ -1544,7 +1631,7 @@ function HomeShelf({ stock }) {
     SP_REACT.useEffect(() => {
         if (!settings.enabled || !settings.autoHideBars || !rootRef.current)
             return undefined;
-        const b = new Bars(rootRef.current, () => scrollerRef.current && glide(scrollerRef.current, { top: 0 }));
+        const b = new Bars(rootRef.current, () => moveY(0));
         bars.current = b;
         const t = setTimeout(() => {
             if (!rootRef.current?.ownerDocument.activeElement?.closest(".hs-topbar"))
@@ -1590,21 +1677,18 @@ function HomeShelf({ stock }) {
         if (!scroller)
             return;
         const row = Math.floor(index / cols);
-        const cardH = rowH - GRID_GAP;
-        const anchor = Math.max(40, (scroller.clientHeight - cardH) / 2);
-        glide(scroller, { top: Math.max(pageTop(), gridRowsTop() + row * rowH - anchor) });
+        const anchor = Math.max(40, (scroller.clientHeight - (rowH - GRID_GAP)) / 2);
+        moveY(Math.max(pageTop(), gridRowsTop() + row * rowH - anchor));
     };
     const keepInRow = (el) => {
-        const row = recentRowRef.current;
-        if (!row)
-            return;
         const margin = el.offsetWidth * 1.5;
         const left = el.offsetLeft;
         const right = left + el.offsetWidth;
-        if (left - margin < row.scrollLeft)
-            glide(row, { left: Math.max(0, left - margin) }, 280);
-        else if (right + margin > row.scrollLeft + row.clientWidth)
-            glide(row, { left: right + margin - row.clientWidth }, 280);
+        const span = visibleRowWidth();
+        if (left - margin < offsetX.current)
+            moveX(left - margin);
+        else if (right + margin > offsetX.current + span)
+            moveX(right + margin - span);
     };
     const onFocusTile = SP_REACT.useCallback((entry, section, index) => {
         setSelectedKey(entry.key);
@@ -1619,8 +1703,7 @@ function HomeShelf({ stock }) {
             return;
         if (section === "recent") {
             keepInRow(el);
-            if (scrollerRef.current)
-                glide(scrollerRef.current, { top: pageTop() });
+            moveY(pageTop());
         }
         else {
             centreRow(index);
@@ -1640,8 +1723,7 @@ function HomeShelf({ stock }) {
     }, []);
     const onFocusTop = SP_REACT.useCallback(() => {
         bars.current?.show(false, true); // Steam's button hints; Home's own bar replaces Steam's top bar
-        if (scrollerRef.current)
-            glide(scrollerRef.current, { top: 0 });
+        moveY(0);
     }, []);
     const focusKey = (key) => (key ? focusEl(tiles.current.get(key)) : undefined);
     // Holding a direction can outrun the covers built around the screen: build the one you're
@@ -1758,10 +1840,10 @@ function HomeShelf({ stock }) {
     const rFirst = Math.min(hrange.first, Math.max(0, recent.length - 1));
     const rLast = Math.min(hrange.last, recent.length - 1);
     const preferredKey = lastSpot ? tileKey(lastSpot.section, lastSpot.key) : recent[0] ? tileKey("recent", recent[0].key) : library[0] ? tileKey("grid", library[0].key) : "";
-    return (SP_JSX.jsxs("div", { className: `hs-root${idle ? " hs-idle" : ""}`, ref: rootRef, children: [SP_JSX.jsx("style", { children: CSS }), settings.backdrop && SP_JSX.jsx(Backdrop, { game: background, blur: settings.blur, dim: settings.dim }), SP_JSX.jsx("div", { className: "hs-scroller", ref: scrollerRef, children: SP_JSX.jsxs("div", { className: "hs-page", style: { transform: `translate(${shift.x}px, ${shift.y}px)` }, children: [SP_JSX.jsxs(DFL.Focusable, { className: "hs-topbar", "flow-children": "row", children: [TOP_ITEMS.map((item, i) => (SP_JSX.jsx(TopButton, { item: item, index: i, setRef: setRef, onFocusTop: onFocusTop, onTopMove: onTopMove }, item.id))), SP_JSX.jsx(Status, {})] }), recent.length > 0 && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs(DFL.Focusable, { className: "hs-recent", "flow-children": "row", ref: recentRowRef, children: [rFirst > 0 && SP_JSX.jsx("div", { style: { flex: `0 0 ${rFirst * RECENT_STEP - 18}px` } }), recent.slice(rFirst, rLast + 1).map((e, k) => (SP_JSX.jsx(Tile, { entry: e, section: "recent", index: rFirst + k, preferred: tileKey("recent", e.key) === preferredKey, setRef: setRef, onFocusTile: onFocusTile, onHide: hide, onMove: onMove, onOpenSeries: openSeries }, e.key))), rLast < recent.length - 1 && SP_JSX.jsx("div", { style: { flex: `0 0 ${(recent.length - 1 - rLast) * RECENT_STEP - 18}px` } }), SP_JSX.jsx("div", { className: "hs-recent-end" })] }), SP_JSX.jsx("div", { className: "hs-divider" })] })), SP_JSX.jsxs("div", { className: "hs-grid", ref: gridRef, style: { ["--hs-cols"]: cols }, children: [first > 0 && SP_JSX.jsx("div", { style: { height: first * rowH } }), rows.slice(first, last + 1).map((line, k) => {
-                                    const r = first + k;
-                                    return (SP_JSX.jsx(DFL.Focusable, { className: "hs-grid-row", "flow-children": "row", navEntryPreferPosition: DFL.NavEntryPositionPreferences.MAINTAIN_X, children: line.map((e, c) => (SP_JSX.jsx(Tile, { entry: e, section: "grid", index: r * cols + c, preferred: tileKey("grid", e.key) === preferredKey, setRef: setRef, onFocusTile: onFocusTile, onHide: hide, onMove: onMove, onOpenSeries: openSeries }, e.key))) }, r));
-                                }), last < rows.length - 1 && SP_JSX.jsx("div", { style: { height: (rows.length - 1 - last) * rowH } })] })] }) }), sheet && SP_JSX.jsx(SeriesSheet, { entry: sheet.entry, onClose: closeSeries, onFocusGame: setSheetGame }, sheet.entry.key)] }));
+    return (SP_JSX.jsxs("div", { className: `hs-root${idle ? " hs-idle" : ""}`, ref: rootRef, children: [SP_JSX.jsx("style", { children: CSS }), settings.backdrop && SP_JSX.jsx(Backdrop, { game: background, blur: settings.blur, dim: settings.dim }), SP_JSX.jsx("div", { className: "hs-scroller", ref: scrollerRef, children: SP_JSX.jsx("div", { className: "hs-shift", style: { transform: `translate(${shift.x}px, ${shift.y}px)` }, children: SP_JSX.jsxs("div", { className: "hs-page", ref: pageRef, children: [SP_JSX.jsxs(DFL.Focusable, { className: "hs-topbar", "flow-children": "row", children: [TOP_ITEMS.map((item, i) => (SP_JSX.jsx(TopButton, { item: item, index: i, setRef: setRef, onFocusTop: onFocusTop, onTopMove: onTopMove }, item.id))), SP_JSX.jsx(Status, {})] }), recent.length > 0 && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(DFL.Focusable, { className: "hs-recent", "flow-children": "row", ref: recentRowRef, children: SP_JSX.jsxs("div", { className: "hs-recent-track", ref: trackRef, children: [rFirst > 0 && SP_JSX.jsx("div", { style: { flex: `0 0 ${rFirst * RECENT_STEP - 18}px` } }), recent.slice(rFirst, rLast + 1).map((e, k) => (SP_JSX.jsx(Tile, { entry: e, section: "recent", index: rFirst + k, preferred: tileKey("recent", e.key) === preferredKey, setRef: setRef, onFocusTile: onFocusTile, onHide: hide, onMove: onMove, onOpenSeries: openSeries }, e.key))), rLast < recent.length - 1 && SP_JSX.jsx("div", { style: { flex: `0 0 ${(recent.length - 1 - rLast) * RECENT_STEP - 18}px` } }), SP_JSX.jsx("div", { className: "hs-recent-end" })] }) }), SP_JSX.jsx("div", { className: "hs-divider" })] })), SP_JSX.jsxs("div", { className: "hs-grid", ref: gridRef, style: { ["--hs-cols"]: cols }, children: [first > 0 && SP_JSX.jsx("div", { style: { height: first * rowH } }), rows.slice(first, last + 1).map((line, k) => {
+                                        const r = first + k;
+                                        return (SP_JSX.jsx(DFL.Focusable, { className: "hs-grid-row", "flow-children": "row", navEntryPreferPosition: DFL.NavEntryPositionPreferences.MAINTAIN_X, children: line.map((e, c) => (SP_JSX.jsx(Tile, { entry: e, section: "grid", index: r * cols + c, preferred: tileKey("grid", e.key) === preferredKey, setRef: setRef, onFocusTile: onFocusTile, onHide: hide, onMove: onMove, onOpenSeries: openSeries }, e.key))) }, r));
+                                    }), last < rows.length - 1 && SP_JSX.jsx("div", { style: { height: (rows.length - 1 - last) * rowH } })] })] }) }) }), sheet && SP_JSX.jsx(SeriesSheet, { entry: sheet.entry, onClose: closeSeries, onFocusGame: setSheetGame }, sheet.entry.key)] }));
 }
 
 const note = { fontSize: 12, lineHeight: 1.4, color: "#b9a7d1", padding: "2px 0 6px" };

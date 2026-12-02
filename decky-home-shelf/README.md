@@ -8,8 +8,11 @@ themes Steam's whole Game Mode UI black with purple highlights:
 - **Below it, your whole library as box art, most recently bought first** (non-Steam games, which
   have no purchase date, come last, A to Z). No headings, titles or buttons: just covers. Select a
   game (A, or tap it) and you go straight to its page in your Library, where you launch it. Come back
-  and you're on the same game again. Moving between rows flows: each press glides the page by exactly one row (easing in and out,
-  about a third of a second), keeping the row you're on at the same height on screen. Big libraries stay quick: only the covers near the screen are
+  and you're on the same game again. Moving between rows is a smooth scroll: each press glides the page by exactly one row (easing in
+  and out, about half a second), keeping the row you're on at the same height on screen. The page
+  moves as one GPU layer, so the motion stays smooth even while Steam is busy loading covers, and
+  nothing can snap it into place. The background art changes once you've settled, with a slow fade.
+  Touchscreen and mouse wheel scroll it too. Big libraries stay quick: only the covers near the screen are
   built.
 - **Game series as one cover, automatically.** Halo, Halo 2 and Halo 3, or Final Fantasy I–IV,
   show as a single cover (their box art two by two) where the series' most recently played game

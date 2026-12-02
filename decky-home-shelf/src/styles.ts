@@ -12,13 +12,13 @@ export const CSS = `
 
 /* ---------- background: the selected game's own art, kept dark ---------- */
 .hs-backdrop { position: absolute; inset: 0; pointer-events: none; transition: opacity 2s ease; }
-.hs-layer { position: absolute; inset: 0; animation: hs-fade .6s ease both; }
+.hs-layer { position: absolute; inset: 0; animation: hs-fade 1s ease both; }
 .hs-hero {
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; object-position: center 30%;
   filter: blur(var(--hs-blur, 0px));
   transform: scale(1.04);
-  opacity: 0; transition: opacity .5s ease;
+  opacity: 0; transition: opacity .9s ease;
 }
 .hs-hero.hs-img-loaded { opacity: 1; }
 .hs-hero-from-cover { filter: blur(calc(var(--hs-blur, 0px) + 40px)) saturate(1.2); transform: scale(1.3); }
@@ -33,11 +33,17 @@ export const CSS = `
 /* ---------- the grid ---------- */
 .hs-scroller {
   position: absolute; inset: 0;
-  overflow-y: auto; overflow-x: hidden;
-  scrollbar-width: none;
+  overflow: hidden;            /* the page moves as a layer (below), never by native scrolling */
+  touch-action: none;
 }
 .hs-scroller::-webkit-scrollbar { display: none; }
-.hs-page { transition: transform 1.5s ease; }
+.hs-shift { transition: transform 1.5s ease; }
+/* Moving between rows: the whole page glides as one GPU layer, easing in and out. */
+.hs-page {
+  position: relative;
+  will-change: transform;
+  transition: transform .52s cubic-bezier(.45, .05, .25, 1);
+}
 
 /* Slim one-line top bar: Library, Store, Media, Downloads, Friends, Settings, search ...
    profile, notifications, clock, battery. Icons in a dim purple, not white (OLED). */
@@ -76,10 +82,15 @@ export const CSS = `
 /* small row of every game you've played, newest first */
 .hs-recent {
   position: relative;
-  display: flex; gap: 18px;
-  overflow-x: auto; overflow-y: hidden;
+  overflow: hidden;
   padding: 14px 48px 16px;
-  scrollbar-width: none;
+}
+.hs-recent-track {
+  position: relative;
+  display: flex; gap: 18px;
+  width: max-content;
+  will-change: transform;
+  transition: transform .4s cubic-bezier(.45, .05, .25, 1);
 }
 .hs-recent::-webkit-scrollbar { display: none; }
 .hs-recent .hs-tile { flex: 0 0 auto; width: 124px; }
