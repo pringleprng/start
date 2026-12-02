@@ -1,11 +1,11 @@
 import { Focusable, Menu, MenuItem, NavEntryPositionPreferences, showContextMenu } from "@decky/ui";
 import { toaster } from "@decky/api";
 import { ComponentType, ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { MdDownload, MdPeople, MdPhotoLibrary, MdSearch, MdSettings, MdStorefront, MdVideoLibrary } from "react-icons/md";
+import { MdAccountCircle, MdDownload, MdNotifications, MdPeople, MdPhotoLibrary, MdSearch, MdSettings, MdStorefront, MdVideoLibrary } from "react-icons/md";
 import { Art } from "./Art";
 import { Bars } from "./bars";
 import { Game, artUrls, getLibrary, getRecent, openGame } from "./games";
-import { openDownloads, openFriends, openLibrary, openMedia, openSearch, openSettings, openStore } from "./nav";
+import { myAvatarUrl, openDownloads, openFriends, openLibrary, openMedia, openNotifications, openProfile, openSearch, openSettings, openStore } from "./nav";
 import { hideFromHome, useSettings } from "./settings";
 import { CSS } from "./styles";
 
@@ -167,6 +167,7 @@ function nearestByX(from: HTMLElement | undefined, els: HTMLElement[]): HTMLElem
 }
 
 type TopItem = { id: string; Icon: ComponentType<{ size?: number }>; label: string; run: (doc: Document) => unknown };
+// In order, left to right. The status area (clock, battery) sits after them and isn't focusable.
 const TOP_ITEMS: TopItem[] = [
   { id: "library", Icon: MdVideoLibrary, label: "Library", run: () => openLibrary() },
   { id: "store", Icon: MdStorefront, label: "Store", run: () => openStore() },
@@ -175,6 +176,8 @@ const TOP_ITEMS: TopItem[] = [
   { id: "friends", Icon: MdPeople, label: "Friends", run: () => openFriends() },
   { id: "settings", Icon: MdSettings, label: "Settings", run: () => openSettings() },
   { id: "search", Icon: MdSearch, label: "Search", run: (doc) => openSearch(doc) },
+  { id: "profile", Icon: MdAccountCircle, label: "My profile", run: () => openProfile() },
+  { id: "notifications", Icon: MdNotifications, label: "Notifications", run: () => openNotifications() },
 ];
 
 function TopButton({
@@ -203,10 +206,11 @@ function TopButton({
     item.run(el.current?.ownerDocument ?? document);
   };
   const search = item.id === "search";
+  const avatar = item.id === "profile" ? myAvatarUrl() : null;
   return (
     <Focusable
       ref={ref}
-      className={search ? "hs-search" : "hs-topbtn"}
+      className={search ? "hs-search" : `hs-topbtn${avatar ? " hs-avatar" : ""}`}
       focusClassName="hs-focused"
       noFocusRing
       onActivate={fire}
@@ -219,15 +223,53 @@ function TopButton({
         if (dir === DIR_UP || dir === DIR_DOWN || dir === DIR_LEFT || dir === DIR_RIGHT) onTopMove(index, dir, e);
       }}
     >
-      <item.Icon size={search ? 24 : 26} />
+      {avatar ? <img src={avatar} alt="" draggable={false} /> : <item.Icon size={search ? 18 : 20} />}
     </Focusable>
   );
 }
 
+/** Clock and battery for the top bar (Steam's own bar stays tucked away on Home). */
+function Status() {
+  const [now, setNow] = useState(() => new Date());
+  const [battery, setBattery] = useState<{ level: number; charging: boolean } | null>(null);
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 10000);
+    let unregister: { unregister?: () => void } | undefined;
+    try {
+      unregister = (window as any).SteamClient?.System?.RegisterForBatteryStateChanges?.((b: any) =>
+        setBattery(b?.bHasBattery ? { level: Math.max(0, Math.min(1, b.flLevel ?? 0)), charging: (b.eACState ?? 0) >= 2 } : null),
+      );
+    } catch {
+      /* no battery info (desktop PC) */
+    }
+    return () => {
+      clearInterval(id);
+      try {
+        unregister?.unregister?.();
+      } catch {
+        /* ignore */
+      }
+    };
+  }, []);
+  return (
+    <div className="hs-status">
+      <span>{now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
+      {battery && (
+        <svg width="26" height="14" viewBox="0 0 26 14" aria-hidden="true">
+          <rect x="1" y="1" width="21" height="12" rx="3" fill="none" stroke="currentColor" strokeWidth="1.6" />
+          <rect x="23" y="4.5" width="2" height="5" rx="1" fill="currentColor" />
+          <rect x="3.5" y="3.5" width={Math.max(1, 16 * battery.level)} height="7" rx="1.5" fill="currentColor" />
+          {battery.charging && <path d="M12 2.5 8.5 7.5h3l-1 4 4-5.5h-3z" fill="#000" stroke="currentColor" strokeWidth=".6" />}
+        </svg>
+      )}
+    </div>
+  );
+}
+
 /**
- * Replaces Steam's Home page. No text: going up reaches a bar with icons for the Library, Store,
- * Media, Downloads, Friends, Settings and a search bar (with Steam's own clock, battery and
- * notifications above it); then a small row with every game you've played, newest first, that
+ * Replaces Steam's Home page. No text: going up reaches a slim one-line bar with icons for the
+ * Library, Store, Media, Downloads, Friends, Settings, a search bar, your profile, notifications,
+ * and the clock and battery; then a small row with every game you've played, newest first, that
  * scrolls on to the right; then every game in the library as box art, most recently bought first.
  */
 export function HomeShelf({ stock }: { stock?: ReactNode }) {
@@ -281,7 +323,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     const scroller = scrollerRef.current;
     const anchor = recentRowRef.current ?? gridRef.current;
     if (!scroller || !anchor) return 0;
-    return Math.max(0, anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 8);
+    return Math.max(0, anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop);
   };
   const updateRange = useCallback(() => {
     const scroller = scrollerRef.current;
@@ -362,7 +404,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
   // Top and bottom bars: out of the way until you go up to them.
   useEffect(() => {
     if (!settings.enabled || !settings.autoHideBars || !rootRef.current) return undefined;
-    const b = new Bars(rootRef.current);
+    const b = new Bars(rootRef.current, () => scrollerRef.current?.scrollTo({ top: 0, behavior: "smooth" }));
     bars.current = b;
     const t = setTimeout(() => {
       if (!rootRef.current?.ownerDocument.activeElement?.closest(".hs-topbar")) b.hide();
@@ -441,7 +483,8 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
   }, []);
 
   const onFocusTop = useCallback(() => {
-    bars.current?.show();
+    bars.current?.show(false, true); // Steam's button hints; Home's own bar replaces Steam's top bar
+
     scrollerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
 
@@ -554,6 +597,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
             {TOP_ITEMS.map((item, i) => (
               <TopButton key={item.id} item={item} index={i} setRef={setRef} onFocusTop={onFocusTop} onTopMove={onTopMove} />
             ))}
+            <Status />
           </Focusable>
           {recent.length > 0 && (
             <>

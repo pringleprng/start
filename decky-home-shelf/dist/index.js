@@ -84,6 +84,8 @@ function MdStorefront (props) {
   return GenIcon({"attr":{"viewBox":"0 0 24 24"},"child":[{"tag":"path","attr":{"fill":"none","d":"M0 0h24v24H0z"},"child":[]},{"tag":"path","attr":{"d":"m21.9 8.89-1.05-4.37c-.22-.9-1-1.52-1.91-1.52H5.05c-.9 0-1.69.63-1.9 1.52L2.1 8.89c-.24 1.02-.02 2.06.62 2.88.08.11.19.19.28.29V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-6.94c.09-.09.2-.18.28-.28.64-.82.87-1.87.62-2.89m-2.99-3.9 1.05 4.37c.1.42.01.84-.25 1.17-.14.18-.44.47-.94.47-.61 0-1.14-.49-1.21-1.14L16.98 5zM13 5h1.96l.54 4.52c.05.39-.07.78-.33 1.07-.22.26-.54.41-.95.41-.67 0-1.22-.59-1.22-1.31zM8.49 9.52 9.04 5H11v4.69c0 .72-.55 1.31-1.29 1.31-.34 0-.65-.15-.89-.41a1.42 1.42 0 0 1-.33-1.07m-4.45-.16L5.05 5h1.97l-.58 4.86c-.08.65-.6 1.14-1.21 1.14-.49 0-.8-.29-.93-.47-.27-.32-.36-.75-.26-1.17M5 19v-6.03c.08.01.15.03.23.03.87 0 1.66-.36 2.24-.95.6.6 1.4.95 2.31.95.87 0 1.65-.36 2.23-.93.59.57 1.39.93 2.29.93.84 0 1.64-.35 2.24-.95.58.59 1.37.95 2.24.95.08 0 .15-.02.23-.03V19z"},"child":[]}]})(props);
 }function MdPeople (props) {
   return GenIcon({"attr":{"viewBox":"0 0 24 24"},"child":[{"tag":"path","attr":{"fill":"none","d":"M0 0h24v24H0z"},"child":[]},{"tag":"path","attr":{"d":"M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3m-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3m0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5m8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5"},"child":[]}]})(props);
+}function MdNotifications (props) {
+  return GenIcon({"attr":{"viewBox":"0 0 24 24"},"child":[{"tag":"path","attr":{"d":"M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2m6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1z"},"child":[]}]})(props);
 }function MdPhotoLibrary (props) {
   return GenIcon({"attr":{"viewBox":"0 0 24 24"},"child":[{"tag":"path","attr":{"fill":"none","d":"M0 0h24v24H0z"},"child":[]},{"tag":"path","attr":{"d":"M22 16V4c0-1.1-.9-2-2-2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2m-11-4 2.03 2.71L16 11l4 5H8zM2 6v14c0 1.1.9 2 2 2h14v-2H4V6z"},"child":[]}]})(props);
 }function MdDownload (props) {
@@ -96,6 +98,8 @@ function MdStorefront (props) {
   return GenIcon({"attr":{"viewBox":"0 0 24 24"},"child":[{"tag":"path","attr":{"fill":"none","d":"M0 0h24v24H0z"},"child":[]},{"tag":"path","attr":{"d":"M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6"},"child":[]}]})(props);
 }function MdSearch (props) {
   return GenIcon({"attr":{"viewBox":"0 0 24 24"},"child":[{"tag":"path","attr":{"fill":"none","d":"M0 0h24v24H0z"},"child":[]},{"tag":"path","attr":{"d":"M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14"},"child":[]}]})(props);
+}function MdAccountCircle (props) {
+  return GenIcon({"attr":{"viewBox":"0 0 24 24"},"child":[{"tag":"path","attr":{"fill":"none","d":"M0 0h24v24H0z"},"child":[]},{"tag":"path","attr":{"d":"M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2m0 4c1.93 0 3.5 1.57 3.5 3.5S13.93 13 12 13s-3.5-1.57-3.5-3.5S10.07 6 12 6m0 14c-2.03 0-4.43-.82-6.14-2.88a9.95 9.95 0 0 1 12.28 0C16.43 19.18 14.03 20 12 20"},"child":[]}]})(props);
 }
 
 /**
@@ -154,10 +158,13 @@ const S = (strings, ...parts) => parts.some((p) => !p) ? undefined : strings.red
  * is simply left alone.
  */
 class Bars {
-    constructor(root) {
+    /** `onTopEdge`: a finger or mouse at the top edge (Home shows its own top bar instead of Steam's). */
+    constructor(root, onTopEdge) {
         this.root = root;
+        this.onTopEdge = onTopEdge;
         this.tagged = new Set();
-        this.hidden = false;
+        this.topHidden = false;
+        this.bottomHidden = false;
         // Focus anywhere outside the grid (the bars themselves, Quick Access, the main menu, a
         // context menu) brings the bars back, so their button hints are there when you need them.
         // The grid hides them again when a box gets focus.
@@ -166,14 +173,18 @@ class Bars {
             if (t && !this.root.contains(t))
                 this.show();
         };
-        // Mouse or finger at the top or bottom edge brings the bars back.
+        // Mouse or finger at the bottom edge brings back the button hints; at the top edge, Home's
+        // own top bar (or Steam's, if Home doesn't have one).
         this.onPointer = (e) => {
             const h = this.win.innerHeight;
             if (e.clientY <= 44 || e.clientY >= h - 44) {
                 clearTimeout(this.edgeTimer);
-                this.show();
+                const atTop = e.clientY <= 44;
+                if (atTop && this.onTopEdge)
+                    this.onTopEdge();
+                this.show(atTop && !this.onTopEdge, true);
             }
-            else if (!this.hidden) {
+            else if (!this.topHidden || !this.bottomHidden) {
                 clearTimeout(this.edgeTimer);
                 this.edgeTimer = setTimeout(() => this.hide(), 1200);
             }
@@ -184,8 +195,8 @@ class Bars {
         this.style = this.doc.createElement("style");
         this.style.textContent = `
       [data-hs-bar] { transition: transform .28s ease, opacity .28s ease !important; }
-      html.hs-bars-hidden [data-hs-bar="top"] { transform: translateY(-110%) !important; opacity: 0 !important; pointer-events: none !important; }
-      html.hs-bars-hidden [data-hs-bar="bottom"] { transform: translateY(110%) !important; opacity: 0 !important; pointer-events: none !important; }
+      html.hs-top-hidden [data-hs-bar="top"] { transform: translateY(-110%) !important; opacity: 0 !important; pointer-events: none !important; }
+      html.hs-bottom-hidden [data-hs-bar="bottom"] { transform: translateY(110%) !important; opacity: 0 !important; pointer-events: none !important; }
     `;
         this.doc.head.appendChild(this.style);
         this.tag();
@@ -224,11 +235,11 @@ class Bars {
         this.tagged.add(el);
     }
     tag() {
-        // Only look while the bars are showing; hidden ones can't be hit-tested.
-        if (!this.hidden) {
+        // Only look while a bar is showing; hidden ones can't be hit-tested.
+        if (!this.topHidden)
             this.mark(this.strip("top"), "top");
+        if (!this.bottomHidden)
             this.mark(this.strip("bottom"), "bottom");
-        }
         const footer = cls(DFL.footerClasses, "BasicFooter");
         if (footer)
             this.doc.querySelectorAll(footer).forEach((el) => this.mark(el, "bottom"));
@@ -239,14 +250,24 @@ class Bars {
         if (top && inQam)
             this.doc.querySelectorAll(`${top}:not(${inQam})`).forEach((el) => this.mark(el, "top"));
     }
-    show() {
-        this.hidden = false;
-        this.doc.documentElement.classList.remove("hs-bars-hidden");
+    apply() {
+        const html = this.doc.documentElement.classList;
+        html.toggle("hs-top-hidden", this.topHidden);
+        html.toggle("hs-bottom-hidden", this.bottomHidden);
+    }
+    /** Bring back Steam's bars: both by default, or just the bottom one (button hints). */
+    show(top = true, bottom = true) {
+        if (top)
+            this.topHidden = false;
+        if (bottom)
+            this.bottomHidden = false;
+        this.apply();
     }
     hide() {
         this.tag();
-        this.hidden = true;
-        this.doc.documentElement.classList.add("hs-bars-hidden");
+        this.topHidden = true;
+        this.bottomHidden = true;
+        this.apply();
     }
     dispose() {
         clearInterval(this.rescan);
@@ -254,7 +275,7 @@ class Bars {
         this.doc.removeEventListener("focusin", this.onFocusIn, true);
         this.doc.removeEventListener("pointermove", this.onPointer, true);
         this.doc.removeEventListener("pointerdown", this.onPointer, true);
-        this.doc.documentElement.classList.remove("hs-bars-hidden");
+        this.doc.documentElement.classList.remove("hs-top-hidden", "hs-bottom-hidden");
         this.tagged.forEach((el) => el.removeAttribute("data-hs-bar"));
         this.tagged.clear();
         this.style.remove();
@@ -264,6 +285,52 @@ class Bars {
 const APP_TYPE_GAME = 1;
 const APP_TYPE_SHORTCUT = 1073741824; // non-Steam games added to Steam
 const store = () => window.appStore;
+const STEAMID64_BASE = 76561197960265728n;
+/** Your own Steam account ID (the short form), or null if Steam hasn't said yet. */
+function myAccountId() {
+    try {
+        const sid = window.App?.m_CurrentUser?.strSteamID;
+        return sid ? Number(BigInt(sid) - STEAMID64_BASE) : null;
+    }
+    catch {
+        return null;
+    }
+}
+/** The family member a game is borrowed from (Steam Families / Family Sharing), or null if it's yours. */
+function lenderOf(a) {
+    const owner = a.owner_account_id;
+    if (!owner)
+        return null;
+    const me = myAccountId();
+    if (me != null)
+        return owner !== me ? owner : null;
+    try {
+        return a.BIsBorrowed?.() ? owner : null;
+    }
+    catch {
+        return null;
+    }
+}
+/** A Steam account's display name, from the friends list. */
+function accountName(accountId) {
+    const fs = window.friendStore;
+    const name = (p) => p?.display_name || p?.persona?.m_strPlayerName || p?.m_persona?.m_strPlayerName || null;
+    for (const get of [
+        () => fs?.m_FriendsUIFriendStore?.GetPlayer?.(accountId),
+        () => fs?.GetFriendState?.(accountId),
+        () => fs?.m_mapPlayerCache?.get?.(accountId),
+    ]) {
+        try {
+            const n = name(get());
+            if (n)
+                return n;
+        }
+        catch {
+            /* try the next */
+        }
+    }
+    return null;
+}
 function allApps() {
     const s = store();
     try {
@@ -291,6 +358,7 @@ function toGame(a) {
         name: a.display_name || `App ${a.appid}`,
         lastPlayed: lastPlayedOf(a),
         purchased: a.rt_purchased_time ?? 0,
+        lender: lenderOf(a),
         minutes: a.minutes_playtime_forever ?? 0,
         isShortcut,
         installed: isShortcut || a.local_per_client_data?.installed !== false,
@@ -299,13 +367,49 @@ function toGame(a) {
 }
 const sortName = (a) => (a.sort_as || a.display_name || "").toLowerCase();
 const byName = (a, b) => sortName(a).localeCompare(sortName(b));
-/** Games (and non-Steam games, if wanted) in the library, minus Steam-hidden and Home-hidden ones. */
+const isGame = (a, settings) => a && (a.app_type === APP_TYPE_GAME || (settings.includeNonSteam && a.app_type === APP_TYPE_SHORTCUT)) && a.visible_in_game_list !== false; // respects Steam's own "Hide this game"
+/**
+ * Games (and non-Steam games, if wanted) in the library, minus Steam-hidden ones, ones hidden
+ * from Home, and ones borrowed from family accounts you've hidden.
+ */
 function libraryGames(settings, includeHidden = false) {
     const hidden = new Set(settings.hidden);
-    return allApps().filter((a) => a &&
-        (a.app_type === APP_TYPE_GAME || (settings.includeNonSteam && a.app_type === APP_TYPE_SHORTCUT)) &&
-        a.visible_in_game_list !== false && // respects Steam's own "Hide this game"
-        (includeHidden || !hidden.has(a.appid)));
+    const lenders = new Set(settings.hiddenLenders);
+    return allApps().filter((a) => {
+        if (!isGame(a, settings))
+            return false;
+        if (includeHidden)
+            return true;
+        if (hidden.has(a.appid))
+            return false;
+        const lender = lenders.size ? lenderOf(a) : null;
+        return !(lender != null && lenders.has(lender));
+    });
+}
+/** Family members who share their library with you, with how many of their games you can see. */
+function getFamilyAccounts(settings) {
+    const me = myAccountId();
+    const counts = new Map();
+    try {
+        for (const id of store()?.sharedLibraryAccountIds ?? [])
+            if (typeof id === "number" && id !== me)
+                counts.set(id, 0);
+    }
+    catch {
+        /* older Steam */
+    }
+    for (const a of allApps()) {
+        if (!isGame(a, settings))
+            continue;
+        const lender = lenderOf(a);
+        if (lender != null)
+            counts.set(lender, (counts.get(lender) ?? 0) + 1);
+    }
+    return Array.from(counts, ([accountId, games]) => ({
+        accountId,
+        games,
+        name: accountName(accountId) ?? `Family member ${accountId}`,
+    })).sort((x, y) => x.name.localeCompare(y.name));
 }
 /** Every game you've played, newest first (or just the first `limit`). */
 function getRecent(settings, opts = {}) {
@@ -482,10 +586,43 @@ const openSearch = (doc) => first(() => call(steamNavigator(), "Search"), () => 
     el.click();
     return true;
 }, () => DFL.Navigation.Navigate("/search"));
+/** Your own Steam ID (64-bit, as text), if Steam has it. */
+const mySteamId = () => {
+    try {
+        return window.App?.m_CurrentUser?.strSteamID ?? null;
+    }
+    catch {
+        return null;
+    }
+};
+/** Your Steam Community profile, in Steam's own browser. */
+const openProfile = () => {
+    const id = mySteamId();
+    const url = id ? `https://steamcommunity.com/profiles/${id}/` : "https://steamcommunity.com/my/";
+    return first(() => call(steamNavigator(), "SteamWeb", url), () => DFL.Navigation.NavigateToSteamWeb(url));
+};
+/** Quick Access, open on the notifications tab. */
+const openNotifications = () => first(() => DFL.Navigation.OpenQuickAccessMenu(0 /* QuickAccessTab.Notifications */));
+/** Your avatar picture, if the friends list has it. */
+function myAvatarUrl() {
+    try {
+        const id = mySteamId();
+        if (!id)
+            return null;
+        const accountId = Number(BigInt(id) - 76561197960265728n);
+        const fs = window.friendStore;
+        const p = fs?.m_FriendsUIFriendStore?.GetPlayer?.(accountId) ?? fs?.GetFriendState?.(accountId);
+        return p?.avatar_url_medium || p?.persona?.avatar_url_medium || p?.m_persona?.avatar_url_medium || null;
+    }
+    catch {
+        return null;
+    }
+}
 
 const DEFAULTS = {
     enabled: true,
     hidden: [],
+    hiddenLenders: [],
     perRow: 5,
     showRecent: true,
     includeNonSteam: true,
@@ -506,9 +643,13 @@ function normalize(raw) {
     const hidden = Array.isArray(s.hidden)
         ? Array.from(new Set(s.hidden.filter((id) => typeof id === "number" && Number.isFinite(id))))
         : [];
+    const hiddenLenders = Array.isArray(s.hiddenLenders)
+        ? Array.from(new Set(s.hiddenLenders.filter((id) => typeof id === "number" && Number.isFinite(id))))
+        : [];
     return {
         enabled: bool(s.enabled, DEFAULTS.enabled),
         hidden,
+        hiddenLenders,
         perRow: clamp(s.perRow, 3, 8, DEFAULTS.perRow),
         showRecent: bool(s.showRecent, DEFAULTS.showRecent),
         includeNonSteam: bool(s.includeNonSteam, DEFAULTS.includeNonSteam),
@@ -623,28 +764,38 @@ const CSS = `
 .hs-scroller::-webkit-scrollbar { display: none; }
 .hs-page { transition: transform 1.5s ease; }
 
-/* top bar: Library, Store, Media, Downloads, Friends, Settings ... search. Sits under Steam's own
-   top bar (clock, battery, notifications), which comes back while you're up here. */
+/* Slim one-line top bar: Library, Store, Media, Downloads, Friends, Settings, search ...
+   profile, notifications, clock, battery. Icons in a dim purple, not white (OLED). */
 .hs-topbar {
-  display: flex; align-items: center; gap: 12px;
-  padding: 52px 48px 10px;
+  display: flex; align-items: center; gap: 4px;
+  height: 46px; padding: 4px 28px 0; box-sizing: border-box;
+  --hs-icon: #9783c4;
 }
 .hs-topbtn, .hs-search {
-  display: flex; align-items: center; justify-content: center;
-  height: 48px; border-radius: 24px; flex: none;
-  color: #cbb8ea; background: #000;
-  box-shadow: 0 0 0 1px var(--hs-line, #24163a);
-  transition: background .15s, color .15s, box-shadow .15s, transform .15s;
+  display: flex; align-items: center; justify-content: center; flex: none;
+  height: 34px; border-radius: 17px;
+  color: var(--hs-icon); background: transparent;
+  transition: background .15s, color .15s, box-shadow .15s;
   cursor: pointer;
 }
-.hs-topbtn { width: 48px; }
-.hs-search { margin-left: auto; width: 360px; justify-content: flex-start; padding-left: 18px; box-sizing: border-box; }
-.hs-topbtn.hs-focused, .hs-topbtn.gpfocus, .hs-topbtn:hover {
-  background: #9333ea; color: #fff; transform: scale(1.08);
-  box-shadow: 0 0 0 2px #a855f7, 0 0 18px rgba(168,85,247,.55);
+.hs-topbtn { width: 34px; }
+.hs-search {
+  width: 250px; height: 30px; margin-left: 10px; padding-left: 12px; box-sizing: border-box; justify-content: flex-start;
+  box-shadow: 0 0 0 1px #261843;
 }
+.hs-avatar { margin-left: auto; }
+.hs-avatar img { width: 26px; height: 26px; border-radius: 50%; opacity: .8; filter: saturate(.75); }
+.hs-search + .hs-topbtn { margin-left: auto; }
+.hs-topbtn.hs-focused, .hs-topbtn.gpfocus, .hs-topbtn:hover,
 .hs-search.hs-focused, .hs-search.gpfocus, .hs-search:hover {
-  color: #fff; box-shadow: 0 0 0 2px #a855f7, 0 0 18px rgba(168,85,247,.45);
+  background: #1e0b3a; color: #e4d4ff;
+  box-shadow: 0 0 0 1.5px #a855f7, 0 0 12px rgba(168,85,247,.35);
+}
+.hs-avatar.hs-focused img, .hs-avatar.gpfocus img { opacity: 1; }
+.hs-status {
+  display: flex; align-items: center; gap: 12px; margin-left: 14px;
+  color: var(--hs-icon); font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums;
+  font-family: "Motiva Sans", "Noto Sans", Arial, sans-serif;
 }
 
 /* small row of every game you've played, newest first */
@@ -652,7 +803,7 @@ const CSS = `
   position: relative;
   display: flex; gap: 18px;
   overflow-x: auto; overflow-y: hidden;
-  padding: 18px 48px 16px;
+  padding: 14px 48px 16px;
   scrollbar-width: none;
 }
 .hs-recent::-webkit-scrollbar { display: none; }
@@ -777,6 +928,7 @@ function nearestByX(from, els) {
     }
     return best;
 }
+// In order, left to right. The status area (clock, battery) sits after them and isn't focusable.
 const TOP_ITEMS = [
     { id: "library", Icon: MdVideoLibrary, label: "Library", run: () => openLibrary() },
     { id: "store", Icon: MdStorefront, label: "Store", run: () => openStore() },
@@ -785,6 +937,8 @@ const TOP_ITEMS = [
     { id: "friends", Icon: MdPeople, label: "Friends", run: () => openFriends() },
     { id: "settings", Icon: MdSettings, label: "Settings", run: () => openSettings() },
     { id: "search", Icon: MdSearch, label: "Search", run: (doc) => openSearch(doc) },
+    { id: "profile", Icon: MdAccountCircle, label: "My profile", run: () => openProfile() },
+    { id: "notifications", Icon: MdNotifications, label: "Notifications", run: () => openNotifications() },
 ];
 function TopButton({ item, index, setRef, onFocusTop, onTopMove, }) {
     const el = SP_REACT.useRef(null);
@@ -801,16 +955,42 @@ function TopButton({ item, index, setRef, onFocusTop, onTopMove, }) {
         item.run(el.current?.ownerDocument ?? document);
     };
     const search = item.id === "search";
-    return (SP_JSX.jsx(DFL.Focusable, { ref: ref, className: search ? "hs-search" : "hs-topbtn", focusClassName: "hs-focused", noFocusRing: true, onActivate: fire, onClick: fire, onOKActionDescription: item.label, onFocus: onFocusTop, onGamepadFocus: onFocusTop, onGamepadDirection: (e) => {
+    const avatar = item.id === "profile" ? myAvatarUrl() : null;
+    return (SP_JSX.jsx(DFL.Focusable, { ref: ref, className: search ? "hs-search" : `hs-topbtn${avatar ? " hs-avatar" : ""}`, focusClassName: "hs-focused", noFocusRing: true, onActivate: fire, onClick: fire, onOKActionDescription: item.label, onFocus: onFocusTop, onGamepadFocus: onFocusTop, onGamepadDirection: (e) => {
             const dir = e.detail?.button;
             if (dir === DIR_UP || dir === DIR_DOWN || dir === DIR_LEFT || dir === DIR_RIGHT)
                 onTopMove(index, dir, e);
-        }, children: SP_JSX.jsx(item.Icon, { size: search ? 24 : 26 }) }));
+        }, children: avatar ? SP_JSX.jsx("img", { src: avatar, alt: "", draggable: false }) : SP_JSX.jsx(item.Icon, { size: search ? 18 : 20 }) }));
+}
+/** Clock and battery for the top bar (Steam's own bar stays tucked away on Home). */
+function Status() {
+    const [now, setNow] = SP_REACT.useState(() => new Date());
+    const [battery, setBattery] = SP_REACT.useState(null);
+    SP_REACT.useEffect(() => {
+        const id = setInterval(() => setNow(new Date()), 10000);
+        let unregister;
+        try {
+            unregister = window.SteamClient?.System?.RegisterForBatteryStateChanges?.((b) => setBattery(b?.bHasBattery ? { level: Math.max(0, Math.min(1, b.flLevel ?? 0)), charging: (b.eACState ?? 0) >= 2 } : null));
+        }
+        catch {
+            /* no battery info (desktop PC) */
+        }
+        return () => {
+            clearInterval(id);
+            try {
+                unregister?.unregister?.();
+            }
+            catch {
+                /* ignore */
+            }
+        };
+    }, []);
+    return (SP_JSX.jsxs("div", { className: "hs-status", children: [SP_JSX.jsx("span", { children: now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) }), battery && (SP_JSX.jsxs("svg", { width: "26", height: "14", viewBox: "0 0 26 14", "aria-hidden": "true", children: [SP_JSX.jsx("rect", { x: "1", y: "1", width: "21", height: "12", rx: "3", fill: "none", stroke: "currentColor", strokeWidth: "1.6" }), SP_JSX.jsx("rect", { x: "23", y: "4.5", width: "2", height: "5", rx: "1", fill: "currentColor" }), SP_JSX.jsx("rect", { x: "3.5", y: "3.5", width: Math.max(1, 16 * battery.level), height: "7", rx: "1.5", fill: "currentColor" }), battery.charging && SP_JSX.jsx("path", { d: "M12 2.5 8.5 7.5h3l-1 4 4-5.5h-3z", fill: "#000", stroke: "currentColor", strokeWidth: ".6" })] }))] }));
 }
 /**
- * Replaces Steam's Home page. No text: going up reaches a bar with icons for the Library, Store,
- * Media, Downloads, Friends, Settings and a search bar (with Steam's own clock, battery and
- * notifications above it); then a small row with every game you've played, newest first, that
+ * Replaces Steam's Home page. No text: going up reaches a slim one-line bar with icons for the
+ * Library, Store, Media, Downloads, Friends, Settings, a search bar, your profile, notifications,
+ * and the clock and battery; then a small row with every game you've played, newest first, that
  * scrolls on to the right; then every game in the library as box art, most recently bought first.
  */
 function HomeShelf({ stock }) {
@@ -860,7 +1040,7 @@ function HomeShelf({ stock }) {
         const anchor = recentRowRef.current ?? gridRef.current;
         if (!scroller || !anchor)
             return 0;
-        return Math.max(0, anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 8);
+        return Math.max(0, anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop);
     };
     const updateRange = SP_REACT.useCallback(() => {
         const scroller = scrollerRef.current;
@@ -943,7 +1123,7 @@ function HomeShelf({ stock }) {
     SP_REACT.useEffect(() => {
         if (!settings.enabled || !settings.autoHideBars || !rootRef.current)
             return undefined;
-        const b = new Bars(rootRef.current);
+        const b = new Bars(rootRef.current, () => scrollerRef.current?.scrollTo({ top: 0, behavior: "smooth" }));
         bars.current = b;
         const t = setTimeout(() => {
             if (!rootRef.current?.ownerDocument.activeElement?.closest(".hs-topbar"))
@@ -1025,7 +1205,7 @@ function HomeShelf({ stock }) {
         }
     }, []);
     const onFocusTop = SP_REACT.useCallback(() => {
-        bars.current?.show();
+        bars.current?.show(false, true); // Steam's button hints; Home's own bar replaces Steam's top bar
         scrollerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
     }, []);
     const focusKey = (key) => (key ? tiles.current.get(key)?.focus() : undefined);
@@ -1125,7 +1305,7 @@ function HomeShelf({ stock }) {
     const rFirst = Math.min(hrange.first, Math.max(0, recent.length - 1));
     const rLast = Math.min(hrange.last, recent.length - 1);
     const preferredKey = lastSpot ? tileKey(lastSpot.section, lastSpot.appid) : recent[0] ? tileKey("recent", recent[0].appid) : library[0] ? tileKey("grid", library[0].appid) : "";
-    return (SP_JSX.jsxs("div", { className: `hs-root${idle ? " hs-idle" : ""}`, ref: rootRef, children: [SP_JSX.jsx("style", { children: CSS }), settings.backdrop && SP_JSX.jsx(Backdrop, { game: background, blur: settings.blur, dim: settings.dim }), SP_JSX.jsx("div", { className: "hs-scroller", ref: scrollerRef, children: SP_JSX.jsxs("div", { className: "hs-page", style: { transform: `translate(${shift.x}px, ${shift.y}px)` }, children: [SP_JSX.jsx(DFL.Focusable, { className: "hs-topbar", "flow-children": "row", children: TOP_ITEMS.map((item, i) => (SP_JSX.jsx(TopButton, { item: item, index: i, setRef: setRef, onFocusTop: onFocusTop, onTopMove: onTopMove }, item.id))) }), recent.length > 0 && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs(DFL.Focusable, { className: "hs-recent", "flow-children": "row", ref: recentRowRef, children: [rFirst > 0 && SP_JSX.jsx("div", { style: { flex: `0 0 ${rFirst * RECENT_STEP - 18}px` } }), recent.slice(rFirst, rLast + 1).map((g, k) => (SP_JSX.jsx(Tile, { game: g, section: "recent", index: rFirst + k, preferred: tileKey("recent", g.appid) === preferredKey, setRef: setRef, onFocusTile: onFocusTile, onHide: hide, onMove: onMove }, g.appid))), rLast < recent.length - 1 && SP_JSX.jsx("div", { style: { flex: `0 0 ${(recent.length - 1 - rLast) * RECENT_STEP - 18}px` } }), SP_JSX.jsx("div", { className: "hs-recent-end" })] }), SP_JSX.jsx("div", { className: "hs-divider" })] })), SP_JSX.jsxs("div", { className: "hs-grid", ref: gridRef, style: { ["--hs-cols"]: cols }, children: [first > 0 && SP_JSX.jsx("div", { style: { height: first * rowH } }), rows.slice(first, last + 1).map((line, k) => {
+    return (SP_JSX.jsxs("div", { className: `hs-root${idle ? " hs-idle" : ""}`, ref: rootRef, children: [SP_JSX.jsx("style", { children: CSS }), settings.backdrop && SP_JSX.jsx(Backdrop, { game: background, blur: settings.blur, dim: settings.dim }), SP_JSX.jsx("div", { className: "hs-scroller", ref: scrollerRef, children: SP_JSX.jsxs("div", { className: "hs-page", style: { transform: `translate(${shift.x}px, ${shift.y}px)` }, children: [SP_JSX.jsxs(DFL.Focusable, { className: "hs-topbar", "flow-children": "row", children: [TOP_ITEMS.map((item, i) => (SP_JSX.jsx(TopButton, { item: item, index: i, setRef: setRef, onFocusTop: onFocusTop, onTopMove: onTopMove }, item.id))), SP_JSX.jsx(Status, {})] }), recent.length > 0 && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs(DFL.Focusable, { className: "hs-recent", "flow-children": "row", ref: recentRowRef, children: [rFirst > 0 && SP_JSX.jsx("div", { style: { flex: `0 0 ${rFirst * RECENT_STEP - 18}px` } }), recent.slice(rFirst, rLast + 1).map((g, k) => (SP_JSX.jsx(Tile, { game: g, section: "recent", index: rFirst + k, preferred: tileKey("recent", g.appid) === preferredKey, setRef: setRef, onFocusTile: onFocusTile, onHide: hide, onMove: onMove }, g.appid))), rLast < recent.length - 1 && SP_JSX.jsx("div", { style: { flex: `0 0 ${(recent.length - 1 - rLast) * RECENT_STEP - 18}px` } }), SP_JSX.jsx("div", { className: "hs-recent-end" })] }), SP_JSX.jsx("div", { className: "hs-divider" })] })), SP_JSX.jsxs("div", { className: "hs-grid", ref: gridRef, style: { ["--hs-cols"]: cols }, children: [first > 0 && SP_JSX.jsx("div", { style: { height: first * rowH } }), rows.slice(first, last + 1).map((line, k) => {
                                     const r = first + k;
                                     return (SP_JSX.jsx(DFL.Focusable, { className: "hs-grid-row", "flow-children": "row", navEntryPreferPosition: DFL.NavEntryPositionPreferences.MAINTAIN_X, children: line.map((g, c) => (SP_JSX.jsx(Tile, { game: g, section: "grid", index: r * cols + c, preferred: tileKey("grid", g.appid) === preferredKey, setRef: setRef, onFocusTile: onFocusTile, onHide: hide, onMove: onMove }, g.appid))) }, r));
                                 }), last < rows.length - 1 && SP_JSX.jsx("div", { style: { height: (rows.length - 1 - last) * rowH } })] })] }) })] }));
@@ -1141,8 +1321,12 @@ function Panel() {
         .map((appid) => ({ appid, game: getGame(appid) }))
         .sort((a, b) => (a.game?.name ?? "").localeCompare(b.game?.name ?? "")), [s.hidden]);
     const recent = SP_REACT.useMemo(() => getRecent(s, { limit: 12 }), [s]);
+    const family = SP_REACT.useMemo(() => getFamilyAccounts(s), [s]);
+    const setLenderShown = (accountId, shown) => updateSettings({
+        hiddenLenders: shown ? s.hiddenLenders.filter((id) => id !== accountId) : [...s.hiddenLenders, accountId],
+    });
     const idleIndex = Math.max(0, IDLE_STEPS.indexOf(s.idleSeconds));
-    return (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs(DFL.PanelSection, { title: "Home", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Home Shelf", description: "Your played games in a small row, then your whole library, newest bought first. Select a game to go to its page in your Library.", checked: s.enabled, onChange: (enabled) => updateSettings({ enabled }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "Library box art per row", value: s.perRow, min: 3, max: 8, step: 1, showValue: true, onChange: (perRow) => updateSettings({ perRow }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Recently played row", description: "The small row at the top: every game you've played, newest first.", checked: s.showRecent, onChange: (showRecent) => updateSettings({ showRecent }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Include non-Steam games", checked: s.includeNonSteam, onChange: (includeNonSteam) => updateSettings({ includeNonSteam }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Auto-hide top and bottom bars", description: "On Home they slide away. Press up from the top row, or touch the top or bottom edge, to bring them back.", checked: s.autoHideBars, onChange: (autoHideBars) => updateSettings({ autoHideBars }) }) })] }), SP_JSX.jsxs(DFL.PanelSection, { title: "Background and OLED", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "OLED black theme for all of Steam", description: "Black backgrounds and purple highlights in menus, Quick Access, the Library and game pages. Off: Steam's normal colours.", checked: s.oledTheme, onChange: (oledTheme) => updateSettings({ oledTheme }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Game art background", description: "Off: pure black.", checked: s.backdrop, onChange: (backdrop) => updateSettings({ backdrop }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Follow the selected game", description: "Off: always the game you played last.", checked: s.followFocus, onChange: (followFocus) => updateSettings({ followFocus }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "Darken", value: s.dim, min: 0, max: 95, step: 5, showValue: true, valueSuffix: "%", onChange: (dim) => updateSettings({ dim }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "Blur", value: s.blur, min: 0, max: 30, step: 1, showValue: true, valueSuffix: "px", onChange: (blur) => updateSettings({ blur }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "Dim Home when idle", description: "Fades the background to black and darkens the box art until you press something.", value: idleIndex, min: 0, max: IDLE_STEPS.length - 1, step: 1, notchCount: IDLE_STEPS.length, notchLabels: IDLE_STEPS.map((v, i) => ({ notchIndex: i, label: idleLabel(v), value: i })), notchTicksVisible: true, onChange: (i) => updateSettings({ idleSeconds: IDLE_STEPS[i] ?? 60 }) }) })] }), SP_JSX.jsx(DFL.PanelSection, { title: `Hidden from Home (${hidden.length})`, children: hidden.length === 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: note, children: "Nothing hidden. On Home, press X on a game you've finished (or \u2630 \u203A Hide from Home). It stays in your Library." }) })) : (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: note, children: "Hidden only from Home. They're still in your Library and collections." }) }), hidden.map(({ appid, game }) => (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", label: game?.name ?? `App ${appid}`, description: game ? timeAgo(game.lastPlayed) : "No longer in your library", onClick: () => showOnHome(appid), children: "Show on Home again" }) }, appid))), hidden.length > 1 && (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => updateSettings({ hidden: [] }), children: "Show all on Home again" }) }))] })) }), SP_JSX.jsx(DFL.PanelSection, { title: "Last played", children: recent.length === 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: note, children: "No games to show." }) })) : (recent.map((g) => (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", label: g.name, description: timeAgo(g.lastPlayed), onClick: () => hideFromHome(g.appid), children: "Hide from Home" }) }, g.appid)))) })] }));
+    return (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs(DFL.PanelSection, { title: "Home", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Home Shelf", description: "Your played games in a small row, then your whole library, newest bought first. Select a game to go to its page in your Library.", checked: s.enabled, onChange: (enabled) => updateSettings({ enabled }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "Library box art per row", value: s.perRow, min: 3, max: 8, step: 1, showValue: true, onChange: (perRow) => updateSettings({ perRow }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Recently played row", description: "The small row at the top: every game you've played, newest first.", checked: s.showRecent, onChange: (showRecent) => updateSettings({ showRecent }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Include non-Steam games", checked: s.includeNonSteam, onChange: (includeNonSteam) => updateSettings({ includeNonSteam }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Auto-hide top and bottom bars", description: "On Home they slide away. Press up from the top row, or touch the top or bottom edge, to bring them back.", checked: s.autoHideBars, onChange: (autoHideBars) => updateSettings({ autoHideBars }) }) })] }), SP_JSX.jsxs(DFL.PanelSection, { title: "Background and OLED", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "OLED black theme for all of Steam", description: "Black backgrounds and purple highlights in menus, Quick Access, the Library and game pages. Off: Steam's normal colours.", checked: s.oledTheme, onChange: (oledTheme) => updateSettings({ oledTheme }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Game art background", description: "Off: pure black.", checked: s.backdrop, onChange: (backdrop) => updateSettings({ backdrop }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Follow the selected game", description: "Off: always the game you played last.", checked: s.followFocus, onChange: (followFocus) => updateSettings({ followFocus }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "Darken", value: s.dim, min: 0, max: 95, step: 5, showValue: true, valueSuffix: "%", onChange: (dim) => updateSettings({ dim }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "Blur", value: s.blur, min: 0, max: 30, step: 1, showValue: true, valueSuffix: "px", onChange: (blur) => updateSettings({ blur }) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.SliderField, { label: "Dim Home when idle", description: "Fades the background to black and darkens the box art until you press something.", value: idleIndex, min: 0, max: IDLE_STEPS.length - 1, step: 1, notchCount: IDLE_STEPS.length, notchLabels: IDLE_STEPS.map((v, i) => ({ notchIndex: i, label: idleLabel(v), value: i })), notchTicksVisible: true, onChange: (i) => updateSettings({ idleSeconds: IDLE_STEPS[i] ?? 60 }) }) })] }), SP_JSX.jsx(DFL.PanelSection, { title: "Family libraries", children: family.length === 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: note, children: "No family members are sharing games with you." }) })) : (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: note, children: "Switch someone off to keep the games you borrow from them off Home. They stay in your Library." }) }), family.map((f) => (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: f.name, description: `${f.games} game${f.games === 1 ? "" : "s"} you can borrow`, checked: !s.hiddenLenders.includes(f.accountId), onChange: (shown) => setLenderShown(f.accountId, shown) }) }, f.accountId)))] })) }), SP_JSX.jsx(DFL.PanelSection, { title: `Hidden from Home (${hidden.length})`, children: hidden.length === 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: note, children: "Nothing hidden. On Home, press X on a game you've finished (or \u2630 \u203A Hide from Home). It stays in your Library." }) })) : (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: note, children: "Hidden only from Home. They're still in your Library and collections." }) }), hidden.map(({ appid, game }) => (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", label: game?.name ?? `App ${appid}`, description: game ? timeAgo(game.lastPlayed) : "No longer in your library", onClick: () => showOnHome(appid), children: "Show on Home again" }) }, appid))), hidden.length > 1 && (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => updateSettings({ hidden: [] }), children: "Show all on Home again" }) }))] })) }), SP_JSX.jsx(DFL.PanelSection, { title: "Last played", children: recent.length === 0 ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: note, children: "No games to show." }) })) : (recent.map((g) => (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", label: g.name, description: timeAgo(g.lastPlayed), onClick: () => hideFromHome(g.appid), children: "Hide from Home" }) }, g.appid)))) })] }));
 }
 
 /**
@@ -1261,6 +1445,19 @@ function buildThemeCss() {
     css += rule([S `${cls(ctx, "contextMenuItem")}${cls(ctx, "Focused")}`, S `${cls(basicCtx, "contextMenuItem")}${cls(basicCtx, "Focused")}`], "background: var(--hs-accent-strong) !important; color: #fff !important");
     // The Play button on a game's page.
     css += rule([S `${cls(play, "Green")} ${cls(play, "ButtonChild")}`, S `.BasicUI ${cls(play, "Green")} ${cls(play, "ButtonChild")}`], "background: linear-gradient(to right, var(--hs-accent), var(--hs-accent-strong)) !important; color: #fff !important");
+    // OLED: Steam's bright white icons become a dim purple (white -> about #9782be, still ~5.7:1
+    // against black), and the text next to them a soft lavender instead of near-white.
+    const ICON = "filter: brightness(0.45) sepia(1) hue-rotate(220deg) saturate(1.5) !important";
+    css += rule([
+        S `${cls(header, "Header")} svg`,
+        S `${cls(header, "Header")} img`,
+        S `${cls(footer, "FooterLegend")} svg`,
+        S `${cls(footer, "FooterLegend")} img`,
+        S `${cls(qam, "Tab")} svg`,
+        S `${cls(menu, "ItemIcon")} svg`,
+        S `${cls(menu, "ItemIcon")} img`,
+    ], ICON);
+    css += rule([cls(header, "Header"), cls(footer, "FooterLegend")], "color: #b3a2d3 !important");
     // Steam's focus pulse animations: grey -> purple.
     for (const mod of [ui, tabs, ctx, qam]) {
         if (!mod)

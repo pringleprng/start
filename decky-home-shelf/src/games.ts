@@ -13,6 +13,7 @@ export interface AppOverview {
   rt_last_time_played?: number;
   rt_last_time_locally_played?: number;
   rt_purchased_time?: number;
+  owner_account_id?: number;
   minutes_playtime_forever?: number;
   local_per_client_data?: { installed?: boolean };
   GetGameID?: () => string;
@@ -25,6 +26,8 @@ export interface Game {
   lastPlayed: number;
   /** Unix seconds; 0 for non-Steam games and anything without a purchase date. */
   purchased: number;
+  /** Account ID of the family member this game is borrowed from; null if it's yours. */
+  lender: number | null;
   minutes: number;
   isShortcut: boolean;
   installed: boolean;
@@ -32,6 +35,50 @@ export interface Game {
 }
 
 const store = (): any => (window as any).appStore;
+
+const STEAMID64_BASE = 76561197960265728n;
+
+/** Your own Steam account ID (the short form), or null if Steam hasn't said yet. */
+export function myAccountId(): number | null {
+  try {
+    const sid = (window as any).App?.m_CurrentUser?.strSteamID;
+    return sid ? Number(BigInt(sid) - STEAMID64_BASE) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The family member a game is borrowed from (Steam Families / Family Sharing), or null if it's yours. */
+export function lenderOf(a: AppOverview): number | null {
+  const owner = a.owner_account_id;
+  if (!owner) return null;
+  const me = myAccountId();
+  if (me != null) return owner !== me ? owner : null;
+  try {
+    return (a as any).BIsBorrowed?.() ? owner : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A Steam account's display name, from the friends list. */
+export function accountName(accountId: number): string | null {
+  const fs = (window as any).friendStore;
+  const name = (p: any) => p?.display_name || p?.persona?.m_strPlayerName || p?.m_persona?.m_strPlayerName || null;
+  for (const get of [
+    () => fs?.m_FriendsUIFriendStore?.GetPlayer?.(accountId),
+    () => fs?.GetFriendState?.(accountId),
+    () => fs?.m_mapPlayerCache?.get?.(accountId),
+  ]) {
+    try {
+      const n = name(get());
+      if (n) return n;
+    } catch {
+      /* try the next */
+    }
+  }
+  return null;
+}
 
 function allApps(): AppOverview[] {
   const s = store();
@@ -58,6 +105,7 @@ function toGame(a: AppOverview): Game {
     name: a.display_name || `App ${a.appid}`,
     lastPlayed: lastPlayedOf(a),
     purchased: a.rt_purchased_time ?? 0,
+    lender: lenderOf(a),
     minutes: a.minutes_playtime_forever ?? 0,
     isShortcut,
     installed: isShortcut || a.local_per_client_data?.installed !== false,
@@ -68,16 +116,51 @@ function toGame(a: AppOverview): Game {
 const sortName = (a: AppOverview) => ((a as any).sort_as || a.display_name || "").toLowerCase();
 const byName = (a: AppOverview, b: AppOverview) => sortName(a).localeCompare(sortName(b));
 
-/** Games (and non-Steam games, if wanted) in the library, minus Steam-hidden and Home-hidden ones. */
+const isGame = (a: AppOverview, settings: Settings) =>
+  a && (a.app_type === APP_TYPE_GAME || (settings.includeNonSteam && a.app_type === APP_TYPE_SHORTCUT)) && a.visible_in_game_list !== false; // respects Steam's own "Hide this game"
+
+/**
+ * Games (and non-Steam games, if wanted) in the library, minus Steam-hidden ones, ones hidden
+ * from Home, and ones borrowed from family accounts you've hidden.
+ */
 function libraryGames(settings: Settings, includeHidden = false): AppOverview[] {
   const hidden = new Set(settings.hidden);
-  return allApps().filter(
-    (a) =>
-      a &&
-      (a.app_type === APP_TYPE_GAME || (settings.includeNonSteam && a.app_type === APP_TYPE_SHORTCUT)) &&
-      a.visible_in_game_list !== false && // respects Steam's own "Hide this game"
-      (includeHidden || !hidden.has(a.appid)),
-  );
+  const lenders = new Set(settings.hiddenLenders);
+  return allApps().filter((a) => {
+    if (!isGame(a, settings)) return false;
+    if (includeHidden) return true;
+    if (hidden.has(a.appid)) return false;
+    const lender = lenders.size ? lenderOf(a) : null;
+    return !(lender != null && lenders.has(lender));
+  });
+}
+
+export interface FamilyAccount {
+  accountId: number;
+  name: string;
+  /** Games of theirs you can borrow (that would show on Home). */
+  games: number;
+}
+
+/** Family members who share their library with you, with how many of their games you can see. */
+export function getFamilyAccounts(settings: Settings): FamilyAccount[] {
+  const me = myAccountId();
+  const counts = new Map<number, number>();
+  try {
+    for (const id of store()?.sharedLibraryAccountIds ?? []) if (typeof id === "number" && id !== me) counts.set(id, 0);
+  } catch {
+    /* older Steam */
+  }
+  for (const a of allApps()) {
+    if (!isGame(a, settings)) continue;
+    const lender = lenderOf(a);
+    if (lender != null) counts.set(lender, (counts.get(lender) ?? 0) + 1);
+  }
+  return Array.from(counts, ([accountId, games]) => ({
+    accountId,
+    games,
+    name: accountName(accountId) ?? `Family member ${accountId}`,
+  })).sort((x, y) => x.name.localeCompare(y.name));
 }
 
 /** Every game you've played, newest first (or just the first `limit`). */

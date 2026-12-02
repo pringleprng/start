@@ -10,12 +10,12 @@ import { createRoot, Root } from "react-dom/client";
 const mod = (name: string, keys: string[]) => Object.fromEntries(keys.map((k) => [k, `${name}_${k}_x1`]));
 
 export const staticClasses = { Title: "mock-title" };
-export const footerClasses = mod("footer", ["BasicFooter"]);
+export const footerClasses = mod("footer", ["BasicFooter", "FooterLegend"]);
 export const gamepadUIClasses = mod("gamepadui", ["BasicUiRoot", "BasicHome", "OpaqueBackground", "GamepadDialogOverlay", "ItemFocusAnim-darkerGrey"]);
 export const gamepadTabbedPageClasses = mod("gamepadtabbedpage", ["GamepadTabbedPage", "Tab", "Selected", "TabContents", "TabContentsScroll", "TabHeaderRowWrapper"]);
 export const gamepadContextMenuClasses = mod("gamepadcontextmenu", ["BasicContextMenuModal", "contextMenu", "contextMenuContents", "contextMenuItem", "Focused"]);
 export const quickAccessMenuClasses = mod("quickaccessmenu", ["QuickAccessMenu", "Tab", "Selected", "Title", "Menu"]);
-export const mainMenuAppRunningClasses = mod("mainmenu", ["Menu", "Item", "ActiveDot"]);
+export const mainMenuAppRunningClasses = mod("mainmenu", ["Menu", "Item", "ActiveDot", "ItemIcon"]);
 export const gamepadDialogClasses = mod("gamepaddialog", ["Field", "HighlightOnFocus", "WithBottomSeparatorStandard", "ToggleRail", "Toggle", "ModalPosition", "GamepadDialogContent"]);
 export const gamepadSliderClasses = mod("gamepadslider", ["SliderNotchTick", "TickActive", "SliderHandle"]);
 export const gamepadLibraryClasses = mod("gamepadlibrary", ["GamepadLibrary"]);
@@ -45,8 +45,13 @@ export enum NavEntryPositionPreferences {
   MAINTAIN_Y,
   PREFERRED_CHILD,
 }
+const mockNavigate = (path: string) => window.dispatchEvent(new CustomEvent("mock-navigate", { detail: path }));
 export const Navigation = {
-  Navigate: (path: string) => window.dispatchEvent(new CustomEvent("mock-navigate", { detail: path })),
+  Navigate: mockNavigate,
+  NavigateToSteamWeb: (url: string) => mockNavigate(url),
+  NavigateToChat: () => mockNavigate("(friends & chat)"),
+  NavigateToLibraryTab: () => mockNavigate("(library)"),
+  OpenQuickAccessMenu: (tab?: number) => mockNavigate(`(quick access, tab ${tab})`),
 };
 export function afterPatch() {
   return { unpatch() {} };

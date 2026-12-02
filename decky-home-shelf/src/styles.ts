@@ -39,28 +39,38 @@ export const CSS = `
 .hs-scroller::-webkit-scrollbar { display: none; }
 .hs-page { transition: transform 1.5s ease; }
 
-/* top bar: Library, Store, Media, Downloads, Friends, Settings ... search. Sits under Steam's own
-   top bar (clock, battery, notifications), which comes back while you're up here. */
+/* Slim one-line top bar: Library, Store, Media, Downloads, Friends, Settings, search ...
+   profile, notifications, clock, battery. Icons in a dim purple, not white (OLED). */
 .hs-topbar {
-  display: flex; align-items: center; gap: 12px;
-  padding: 52px 48px 10px;
+  display: flex; align-items: center; gap: 4px;
+  height: 46px; padding: 4px 28px 0; box-sizing: border-box;
+  --hs-icon: #9783c4;
 }
 .hs-topbtn, .hs-search {
-  display: flex; align-items: center; justify-content: center;
-  height: 48px; border-radius: 24px; flex: none;
-  color: #cbb8ea; background: #000;
-  box-shadow: 0 0 0 1px var(--hs-line, #24163a);
-  transition: background .15s, color .15s, box-shadow .15s, transform .15s;
+  display: flex; align-items: center; justify-content: center; flex: none;
+  height: 34px; border-radius: 17px;
+  color: var(--hs-icon); background: transparent;
+  transition: background .15s, color .15s, box-shadow .15s;
   cursor: pointer;
 }
-.hs-topbtn { width: 48px; }
-.hs-search { margin-left: auto; width: 360px; justify-content: flex-start; padding-left: 18px; box-sizing: border-box; }
-.hs-topbtn.hs-focused, .hs-topbtn.gpfocus, .hs-topbtn:hover {
-  background: #9333ea; color: #fff; transform: scale(1.08);
-  box-shadow: 0 0 0 2px #a855f7, 0 0 18px rgba(168,85,247,.55);
+.hs-topbtn { width: 34px; }
+.hs-search {
+  width: 250px; height: 30px; margin-left: 10px; padding-left: 12px; box-sizing: border-box; justify-content: flex-start;
+  box-shadow: 0 0 0 1px #261843;
 }
+.hs-avatar { margin-left: auto; }
+.hs-avatar img { width: 26px; height: 26px; border-radius: 50%; opacity: .8; filter: saturate(.75); }
+.hs-search + .hs-topbtn { margin-left: auto; }
+.hs-topbtn.hs-focused, .hs-topbtn.gpfocus, .hs-topbtn:hover,
 .hs-search.hs-focused, .hs-search.gpfocus, .hs-search:hover {
-  color: #fff; box-shadow: 0 0 0 2px #a855f7, 0 0 18px rgba(168,85,247,.45);
+  background: #1e0b3a; color: #e4d4ff;
+  box-shadow: 0 0 0 1.5px #a855f7, 0 0 12px rgba(168,85,247,.35);
+}
+.hs-avatar.hs-focused img, .hs-avatar.gpfocus img { opacity: 1; }
+.hs-status {
+  display: flex; align-items: center; gap: 12px; margin-left: 14px;
+  color: var(--hs-icon); font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums;
+  font-family: "Motiva Sans", "Noto Sans", Arial, sans-serif;
 }
 
 /* small row of every game you've played, newest first */
@@ -68,7 +78,7 @@ export const CSS = `
   position: relative;
   display: flex; gap: 18px;
   overflow-x: auto; overflow-y: hidden;
-  padding: 18px 48px 16px;
+  padding: 14px 48px 16px;
   scrollbar-width: none;
 }
 .hs-recent::-webkit-scrollbar { display: none; }

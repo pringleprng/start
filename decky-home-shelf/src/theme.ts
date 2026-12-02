@@ -154,6 +154,23 @@ export function buildThemeCss(): string {
     "background: linear-gradient(to right, var(--hs-accent), var(--hs-accent-strong)) !important; color: #fff !important",
   );
 
+  // OLED: Steam's bright white icons become a dim purple (white -> about #9782be, still ~5.7:1
+  // against black), and the text next to them a soft lavender instead of near-white.
+  const ICON = "filter: brightness(0.45) sepia(1) hue-rotate(220deg) saturate(1.5) !important";
+  css += rule(
+    [
+      S`${cls(header, "Header")} svg`,
+      S`${cls(header, "Header")} img`,
+      S`${cls(footer, "FooterLegend")} svg`,
+      S`${cls(footer, "FooterLegend")} img`,
+      S`${cls(qam, "Tab")} svg`,
+      S`${cls(menu, "ItemIcon")} svg`,
+      S`${cls(menu, "ItemIcon")} img`,
+    ],
+    ICON,
+  );
+  css += rule([cls(header, "Header"), cls(footer, "FooterLegend")], "color: #b3a2d3 !important");
+
   // Steam's focus pulse animations: grey -> purple.
   for (const mod of [ui, tabs, ctx, qam]) {
     if (!mod) continue;

@@ -51,8 +51,7 @@ html, body { margin: 0; background: #000; }
 .steam-footer { position: absolute; left: 0; right: 0; bottom: 0; height: 40px; z-index: 9; display: flex; justify-content: flex-end; align-items: center; gap: 22px; padding: 0 24px;
   background: linear-gradient(to top, rgba(14,20,27,.96), rgba(14,20,27,.82)); border-top: 1px solid rgba(255,255,255,.06); font-size: 14px; color: #dcdedf; }
 .steam-footer span { display: inline-flex; align-items: center; gap: 7px; }
-.glyph { display: inline-flex; align-items: center; justify-content: center; width: 21px; height: 21px; border-radius: 50%; background: #dcdedf; color: #0e141b; font-size: 11px; font-weight: 800; }
-.glyph-menu { border-radius: 5px; width: 24px; font-size: 12px; }
+.glyph { flex: none; }
 .steam-toast { position: absolute; right: 18px; bottom: 54px; z-index: 7; width: 340px; display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 6px;
   background: linear-gradient(135deg, #2b3646, #1c232e); box-shadow: 0 10px 30px rgba(0,0,0,.6); animation: hs-fade .25s ease both; }
 .steam-toast-icon { width: 38px; height: 38px; border-radius: 6px; background: #1a9fff; display: flex; align-items: center; justify-content: center; font-size: 20px; }
@@ -73,9 +72,7 @@ html, body { margin: 0; background: #000; }
 .qam-title { font-size: 20px; font-weight: 700; padding: 0 16px 8px; margin-top: 26px; }
 .qam-tabs { width: 56px; background: rgba(0,0,0,.25); display: flex; flex-direction: column; align-items: center; gap: 6px; padding-top: 60px; }
 .qam-tab { width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; border-radius: 6px; font-size: 18px; }
-.qam-tab-icon { filter: grayscale(1) brightness(1.6); opacity: .6; }
 .qam-tab.active { background: #2f3540; }
-.qam-tab.active .qam-tab-icon { opacity: 1; filter: grayscale(1) brightness(2); }
 .mock-section { padding: 8px 16px 6px; }
 .mock-section-title { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #8b929a; padding: 8px 0 6px; }
 .mock-field { padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,.06); }

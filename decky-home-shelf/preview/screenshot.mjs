@@ -106,7 +106,7 @@ await settle(page, 600);
 await shot(page, "quick-access.jpg");
 await page.evaluate(() => {
   const c = document.querySelector(".qam-content");
-  const hidden = [...document.querySelectorAll(".mock-section-title")].find((e) => e.textContent.startsWith("Hidden"));
+  const hidden = [...document.querySelectorAll(".mock-section-title")].find((e) => e.textContent.startsWith("Family"));
   hidden?.parentElement?.querySelector("button")?.focus();
   if (hidden) c.scrollTop = hidden.offsetTop - c.offsetTop - 10;
 });

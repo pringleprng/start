@@ -10,15 +10,22 @@ themes Steam's whole Game Mode UI black with purple highlights:
   game (A, or tap it) and you go straight to its page in your Library, where you launch it. Come back
   and you're on the same game again. Big libraries stay quick: only the covers near the screen are
   built.
-- **Go all the way up for a top bar**: icons for the Library, Store, Media, Downloads, Friends and
-  Settings, and a search bar on the right, with Steam's own top bar (clock, battery,
-  notifications) above it. It's out of sight until you go up to it.
+- **Go all the way up for a slim one-line top bar**: icons for the Library, Store, Media, Downloads,
+  Friends and Settings, a search bar, then your profile (your avatar), notifications, the clock and
+  the battery on the right. It replaces Steam's own top bar on Home and is out of sight until you
+  go up to it.
+- **Hide family members' games.** If family members share their library with you, Quick Access ›
+  Home Shelf › **Family libraries** lists them; switch someone off and the games you borrow from
+  them stay off Home (they're still in your Library).
 - **OLED black theme for all of Steam** (on by default): true black backgrounds and purple
   highlights in Quick Access, the main menu, context menus, the Library, game pages (the Play button
-  turns purple), settings, the top and bottom bars and notifications. Switch it off in Quick Access
+  turns purple), settings, the top and bottom bars and notifications. Steam's bright white icons
+  (top bar, button hints, Quick Access tabs, main menu) become a dim purple that still reads clearly
+  on black (about 5.7:1), and the text beside them a soft lavender. Switch it off in Quick Access
   to get Steam's normal colours back.
-- **Steam's top and bottom bars slide away** on Home and come back when you go up to the top bar,
-  touch the top or bottom edge of the screen, open Quick Access or a menu, or leave Home.
+- **Steam's top and bottom bars slide away** on Home. Home's own slim top bar stands in for Steam's;
+  the bottom bar (button hints) comes back while you're on it, when you touch the bottom edge, open
+  Quick Access or a menu, or leave Home.
 - **OLED safe Home.** True black (#000, pixels off) everywhere there isn't game art, purple focus
   outline. Nothing bright stays put: no text, no clock or battery bar. After a minute without input
   the background fades to black and the covers dim. The grid also shifts by a pixel or two every
@@ -37,12 +44,12 @@ right too. A game with no box art shows its wide header art instead.
 | Select a game: straight to its Library page | Quick Access, themed |
 |---|---|
 | ![](screenshots/game-page.jpg) | ![](screenshots/quick-access.jpg) |
-| **Down into the library: the background follows** | **All the way up: the top bar, with Steam's bar above** |
+| **Down into the library: the background follows** | **All the way up: the slim top bar** |
 | ![](screenshots/home-selected.jpg) | ![](screenshots/top-bar.jpg) |
 | **Idle: art fades to black, covers dim** | **☰ Options on a game** |
 | ![](screenshots/idle.jpg) | ![](screenshots/options-menu.jpg) |
 
-The hidden list, further down in Quick Access:
+Family libraries and the hidden list, further down in Quick Access:
 
 ![](screenshots/quick-access-hidden.jpg)
 
@@ -113,10 +120,11 @@ Without SSH: copy `home-shelf.zip` (prebuilt in this folder; `./install.sh --zip
 | **D-pad** | Box to box. The recent row goes right all the way back to the oldest game you've played. In the library, left/right carry on onto the row above/below and up/down keep the column. Up from the library goes to the recent row, up from there to the top bar |
 | **X** | Hides it from Home |
 | **☰** | Menu: Game page, Hide from Home |
-| **Up** on the recent row | The top bar: Library, Store, Media, Downloads, Friends, Settings, search (and Steam's own bars) |
+| **Up** on the recent row | The top bar: Library, Store, Media, Downloads, Friends, Settings, search, profile, notifications |
 
 **Quick Access (⋯) › Decky › Home Shelf** has:
 - Home Shelf on/off (off = Steam's normal Home)
+- **Family libraries**: one switch per family member sharing games with you
 - the recently played row on/off, library box art per row (3 to 8, 5 by default), non-Steam games
 - auto-hide the top and bottom bars
 - **OLED black theme for all of Steam** on/off

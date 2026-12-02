@@ -1,6 +1,6 @@
 import { ButtonItem, PanelSection, PanelSectionRow, SliderField, ToggleField } from "@decky/ui";
 import { useMemo } from "react";
-import { getGame, getRecent, timeAgo } from "./games";
+import { getFamilyAccounts, getGame, getRecent, timeAgo } from "./games";
 import { hideFromHome, showOnHome, updateSettings, useSettings } from "./settings";
 
 const note = { fontSize: 12, lineHeight: 1.4, color: "#b9a7d1", padding: "2px 0 6px" } as const;
@@ -20,6 +20,11 @@ export function Panel() {
     [s.hidden],
   );
   const recent = useMemo(() => getRecent(s, { limit: 12 }), [s]);
+  const family = useMemo(() => getFamilyAccounts(s), [s]);
+  const setLenderShown = (accountId: number, shown: boolean) =>
+    updateSettings({
+      hiddenLenders: shown ? s.hiddenLenders.filter((id) => id !== accountId) : [...s.hiddenLenders, accountId],
+    });
   const idleIndex = Math.max(0, IDLE_STEPS.indexOf(s.idleSeconds));
 
   return (
@@ -114,6 +119,30 @@ export function Panel() {
             onChange={(i) => updateSettings({ idleSeconds: IDLE_STEPS[i] ?? 60 })}
           />
         </PanelSectionRow>
+      </PanelSection>
+
+      <PanelSection title="Family libraries">
+        {family.length === 0 ? (
+          <PanelSectionRow>
+            <div style={note}>No family members are sharing games with you.</div>
+          </PanelSectionRow>
+        ) : (
+          <>
+            <PanelSectionRow>
+              <div style={note}>Switch someone off to keep the games you borrow from them off Home. They stay in your Library.</div>
+            </PanelSectionRow>
+            {family.map((f) => (
+              <PanelSectionRow key={f.accountId}>
+                <ToggleField
+                  label={f.name}
+                  description={`${f.games} game${f.games === 1 ? "" : "s"} you can borrow`}
+                  checked={!s.hiddenLenders.includes(f.accountId)}
+                  onChange={(shown) => setLenderShown(f.accountId, shown)}
+                />
+              </PanelSectionRow>
+            ))}
+          </>
+        )}
       </PanelSection>
 
       <PanelSection title={`Hidden from Home (${hidden.length})`}>

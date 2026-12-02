@@ -6,6 +6,8 @@ export interface Settings {
   enabled: boolean;
   /** App IDs hidden from Home (only from Home: Steam and the Library are untouched). */
   hidden: number[];
+  /** Family accounts (account IDs) whose shared games are kept off Home. */
+  hiddenLenders: number[];
   /** Box art per row. (Was "columns" with 7 by default; renamed so older installs get the new, larger default.) */
   perRow: number;
   /** The small row at the top with every game you've played, newest first. */
@@ -28,6 +30,7 @@ export interface Settings {
 export const DEFAULTS: Settings = {
   enabled: true,
   hidden: [],
+  hiddenLenders: [],
   perRow: 5,
   showRecent: true,
   includeNonSteam: true,
@@ -53,9 +56,13 @@ function normalize(raw: Partial<Settings> | null | undefined): Settings {
   const hidden = Array.isArray(s.hidden)
     ? Array.from(new Set(s.hidden.filter((id) => typeof id === "number" && Number.isFinite(id))))
     : [];
+  const hiddenLenders = Array.isArray(s.hiddenLenders)
+    ? Array.from(new Set(s.hiddenLenders.filter((id) => typeof id === "number" && Number.isFinite(id))))
+    : [];
   return {
     enabled: bool(s.enabled, DEFAULTS.enabled),
     hidden,
+    hiddenLenders,
     perRow: clamp(s.perRow, 3, 8, DEFAULTS.perRow),
     showRecent: bool(s.showRecent, DEFAULTS.showRecent),
     includeNonSteam: bool(s.includeNonSteam, DEFAULTS.includeNonSteam),

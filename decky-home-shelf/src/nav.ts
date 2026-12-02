@@ -82,3 +82,39 @@ export const openSearch = (doc: Document) =>
     },
     () => Navigation.Navigate("/search"),
   );
+
+/** Your own Steam ID (64-bit, as text), if Steam has it. */
+const mySteamId = (): string | null => {
+  try {
+    return (window as any).App?.m_CurrentUser?.strSteamID ?? null;
+  } catch {
+    return null;
+  }
+};
+
+/** Your Steam Community profile, in Steam's own browser. */
+export const openProfile = () => {
+  const id = mySteamId();
+  const url = id ? `https://steamcommunity.com/profiles/${id}/` : "https://steamcommunity.com/my/";
+  return first(
+    () => call(steamNavigator(), "SteamWeb", url),
+    () => Navigation.NavigateToSteamWeb(url),
+  );
+};
+
+/** Quick Access, open on the notifications tab. */
+export const openNotifications = () => first(() => Navigation.OpenQuickAccessMenu(0 /* QuickAccessTab.Notifications */));
+
+/** Your avatar picture, if the friends list has it. */
+export function myAvatarUrl(): string | null {
+  try {
+    const id = mySteamId();
+    if (!id) return null;
+    const accountId = Number(BigInt(id) - 76561197960265728n);
+    const fs = (window as any).friendStore;
+    const p = fs?.m_FriendsUIFriendStore?.GetPlayer?.(accountId) ?? fs?.GetFriendState?.(accountId);
+    return p?.avatar_url_medium || p?.persona?.avatar_url_medium || p?.m_persona?.avatar_url_medium || null;
+  } catch {
+    return null;
+  }
+}

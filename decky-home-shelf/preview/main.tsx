@@ -2,6 +2,7 @@
 // Steam's gamepad UI (header, footer button hints, Quick Access), with a made-up library.
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { MdBolt, MdExtension, MdNotifications, MdSettings, MdVolumeUp } from "react-icons/md";
 // @ts-ignore plain JS data file
 import { GAMES } from "./games.mjs";
 
@@ -42,7 +43,27 @@ if (new URLSearchParams(location.search).has("many")) {
 }
 const artId = (o: any) => byId.get(o.appid)?.artId ?? o.appid;
 
+// A battery, as on a handheld.
+(window as any).SteamClient = {
+  System: {
+    RegisterForBatteryStateChanges: (cb: (b: any) => void) => {
+      cb({ bHasBattery: true, flLevel: 0.76, eACState: 1 });
+      return { unregister() {} };
+    },
+  },
+};
+
+// Family Sharing in the preview: two family members lend you some of the games.
+const ME = 1000001;
+(window as any).App = { m_CurrentUser: { strSteamID: String(76561197960265728n + BigInt(ME)) } };
+const FAMILY: Record<number, string> = { 2000002: "Sam", 3000003: "Alex" };
+(window as any).friendStore = { GetFriendState: (id: number) => ({ display_name: FAMILY[id] ?? (id === ME ? "You" : "") }) };
+for (const o of overviews as any[]) {
+  o.owner_account_id = [1004, 1008, 1101, 1105].includes(o.appid) ? 2000002 : [1010, 1102, 1202].includes(o.appid) ? 3000003 : ME;
+}
+
 (window as any).appStore = {
+  sharedLibraryAccountIds: [2000002, 3000003],
   allApps: overviews,
   GetAppOverviewByAppID: (id: number) => overviews.find((o: any) => o.appid === id) ?? null,
   GetCustomVerticalCapsuleURLs: (o: any) => (byId.get(o.appid)?.noPortrait ? [] : [`art/${artId(o)}_p.svg`]),
@@ -67,7 +88,14 @@ watchSettings((s) => {
   themeOn = s.oledTheme;
 });
 
-const Glyph = ({ k }: { k: string }) => <span className={`glyph glyph-${k}`}>{k === "menu" ? "☰" : k.toUpperCase()}</span>;
+const Glyph = ({ k }: { k: string }) => (
+  <svg className="glyph" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
+    {k === "menu" ? <rect x="1" y="3" width="20" height="16" rx="4" fill="#dcdedf" /> : <circle cx="11" cy="11" r="10" fill="#dcdedf" />}
+    <text x="11" y="15.5" textAnchor="middle" fontSize="12" fontWeight="800" fontFamily="Inter, sans-serif" fill="#0e141b">
+      {k === "menu" ? "☰" : k.toUpperCase()}
+    </text>
+  </svg>
+);
 
 function Footer() {
   const [legend, setLegend] = useState<any>({});
@@ -83,19 +111,19 @@ function Footer() {
   return (
     <div className={`steam-footer ${ui.footerClasses.BasicFooter}`}>
       {legend.menu && (
-        <span>
+        <span className={ui.footerClasses.FooterLegend}>
           <Glyph k="menu" /> {legend.menu}
         </span>
       )}
       {legend.x && (
-        <span>
+        <span className={ui.footerClasses.FooterLegend}>
           <Glyph k="x" /> {legend.x}
         </span>
       )}
-      <span>
+      <span className={ui.footerClasses.FooterLegend}>
         <Glyph k="a" /> {legend.a ?? "Select"}
       </span>
-      <span>
+      <span className={ui.footerClasses.FooterLegend}>
         <Glyph k="b" /> Back
       </span>
     </div>
@@ -153,9 +181,9 @@ function QuickAccess() {
           <Panel />
         </div>
         <div className="qam-tabs">
-          {["🔔", "⚡", "⚙", "🔊", "🔌"].map((t, i) => (
+          {[MdNotifications, MdBolt, MdSettings, MdVolumeUp, MdExtension].map((Icon, i) => (
             <div key={i} className={`qam-tab ${ui.quickAccessMenuClasses.Tab}${i === 4 ? ` active ${ui.quickAccessMenuClasses.Selected}` : ""}`}>
-              <span className="qam-tab-icon">{t}</span>
+              <Icon size={24} color="#dcdedf" />
             </div>
           ))}
         </div>

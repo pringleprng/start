@@ -16,17 +16,22 @@ export class Bars {
   private tagged = new Set<HTMLElement>();
   private rescan: ReturnType<typeof setInterval>;
   private edgeTimer?: ReturnType<typeof setTimeout>;
-  private hidden = false;
+  private topHidden = false;
+  private bottomHidden = false;
 
-  constructor(private root: HTMLElement) {
+  /** `onTopEdge`: a finger or mouse at the top edge (Home shows its own top bar instead of Steam's). */
+  constructor(
+    private root: HTMLElement,
+    private onTopEdge?: () => void,
+  ) {
     // Decky runs plugin code in another window; Steam's UI is the one this element lives in.
     this.doc = root.ownerDocument;
     this.win = this.doc.defaultView ?? window;
     this.style = this.doc.createElement("style");
     this.style.textContent = `
       [data-hs-bar] { transition: transform .28s ease, opacity .28s ease !important; }
-      html.hs-bars-hidden [data-hs-bar="top"] { transform: translateY(-110%) !important; opacity: 0 !important; pointer-events: none !important; }
-      html.hs-bars-hidden [data-hs-bar="bottom"] { transform: translateY(110%) !important; opacity: 0 !important; pointer-events: none !important; }
+      html.hs-top-hidden [data-hs-bar="top"] { transform: translateY(-110%) !important; opacity: 0 !important; pointer-events: none !important; }
+      html.hs-bottom-hidden [data-hs-bar="bottom"] { transform: translateY(110%) !important; opacity: 0 !important; pointer-events: none !important; }
     `;
     this.doc.head.appendChild(this.style);
     this.tag();
@@ -65,11 +70,9 @@ export class Bars {
   }
 
   tag() {
-    // Only look while the bars are showing; hidden ones can't be hit-tested.
-    if (!this.hidden) {
-      this.mark(this.strip("top"), "top");
-      this.mark(this.strip("bottom"), "bottom");
-    }
+    // Only look while a bar is showing; hidden ones can't be hit-tested.
+    if (!this.topHidden) this.mark(this.strip("top"), "top");
+    if (!this.bottomHidden) this.mark(this.strip("bottom"), "bottom");
     const footer = cls(footerClasses as any, "BasicFooter");
     if (footer) this.doc.querySelectorAll<HTMLElement>(footer).forEach((el) => this.mark(el, "bottom"));
     // The top bar; the same component also heads Quick Access, which must be left alone.
@@ -79,15 +82,24 @@ export class Bars {
     if (top && inQam) this.doc.querySelectorAll<HTMLElement>(`${top}:not(${inQam})`).forEach((el) => this.mark(el, "top"));
   }
 
-  show() {
-    this.hidden = false;
-    this.doc.documentElement.classList.remove("hs-bars-hidden");
+  private apply() {
+    const html = this.doc.documentElement.classList;
+    html.toggle("hs-top-hidden", this.topHidden);
+    html.toggle("hs-bottom-hidden", this.bottomHidden);
+  }
+
+  /** Bring back Steam's bars: both by default, or just the bottom one (button hints). */
+  show(top = true, bottom = true) {
+    if (top) this.topHidden = false;
+    if (bottom) this.bottomHidden = false;
+    this.apply();
   }
 
   hide() {
     this.tag();
-    this.hidden = true;
-    this.doc.documentElement.classList.add("hs-bars-hidden");
+    this.topHidden = true;
+    this.bottomHidden = true;
+    this.apply();
   }
 
   // Focus anywhere outside the grid (the bars themselves, Quick Access, the main menu, a
@@ -98,13 +110,16 @@ export class Bars {
     if (t && !this.root.contains(t)) this.show();
   };
 
-  // Mouse or finger at the top or bottom edge brings the bars back.
+  // Mouse or finger at the bottom edge brings back the button hints; at the top edge, Home's
+  // own top bar (or Steam's, if Home doesn't have one).
   private onPointer = (e: PointerEvent) => {
     const h = this.win.innerHeight;
     if (e.clientY <= 44 || e.clientY >= h - 44) {
       clearTimeout(this.edgeTimer);
-      this.show();
-    } else if (!this.hidden) {
+      const atTop = e.clientY <= 44;
+      if (atTop && this.onTopEdge) this.onTopEdge();
+      this.show(atTop && !this.onTopEdge, true);
+    } else if (!this.topHidden || !this.bottomHidden) {
       clearTimeout(this.edgeTimer);
       this.edgeTimer = setTimeout(() => this.hide(), 1200);
     }
@@ -116,7 +131,7 @@ export class Bars {
     this.doc.removeEventListener("focusin", this.onFocusIn, true);
     this.doc.removeEventListener("pointermove", this.onPointer, true);
     this.doc.removeEventListener("pointerdown", this.onPointer, true);
-    this.doc.documentElement.classList.remove("hs-bars-hidden");
+    this.doc.documentElement.classList.remove("hs-top-hidden", "hs-bottom-hidden");
     this.tagged.forEach((el) => el.removeAttribute("data-hs-bar"));
     this.tagged.clear();
     this.style.remove();
