@@ -104,13 +104,14 @@ Without SSH: copy `home-shelf.zip` (prebuilt in this folder; `./install.sh --zip
 | On a game | Does |
 |---|---|
 | **A** / tap | Goes straight to the game's page in your Library (launch it from there) |
+| **D-pad** | Box to box. Left/right carry on onto the row above/below; up/down keep the column |
 | **X** | Hides it from Home |
 | **☰** | Menu: Game page, Hide from Home |
 | **Up** on the top row | Brings back Steam's top and bottom bars |
 
 **Quick Access (⋯) › Decky › Home Shelf** has:
 - Home Shelf on/off (off = Steam's normal Home)
-- box art per row (4 to 10), games you haven't played (added at the end, A to Z), non-Steam games
+- box art per row (3 to 8, 5 by default), games you haven't played (added at the end, A to Z), non-Steam games
 - auto-hide the top and bottom bars
 - **OLED black theme for all of Steam** on/off
 - background: game art or pure black, follow the selected game, darken, blur

@@ -36,12 +36,12 @@ export function Panel() {
         <PanelSectionRow>
           <SliderField
             label="Box art per row"
-            value={s.columns}
-            min={4}
-            max={10}
+            value={s.perRow}
+            min={3}
+            max={8}
             step={1}
             showValue
-            onChange={(columns) => updateSettings({ columns })}
+            onChange={(perRow) => updateSettings({ perRow })}
           />
         </PanelSectionRow>
         <PanelSectionRow>

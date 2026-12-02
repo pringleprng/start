@@ -119,18 +119,17 @@ export const Focusable = forwardRef<HTMLDivElement, any>(function Focusable(prop
       }}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
-        // Arrow keys stand in for the D-pad: left/right along a row, up/down via the component.
-        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-          const sibs = [...(e.currentTarget.parentElement?.children ?? [])] as HTMLElement[];
-          const i = sibs.indexOf(e.currentTarget);
-          sibs[e.key === "ArrowLeft" ? i - 1 : i + 1]?.focus();
+        // Arrow keys stand in for the D-pad. Like Steam, the component's onGamepadDirection gets
+        // first go; only if it doesn't prevent the default does the mock do its own (deliberately
+        // dumb) move, so the preview shows whether the plugin handles a direction itself.
+        const dirs: Record<string, number> = { ArrowUp: 9, ArrowDown: 10, ArrowLeft: 11, ArrowRight: 12 };
+        if (e.key in dirs) {
           e.preventDefault();
-        }
-        if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-          onGamepadDirection?.(
-            new CustomEvent("vgp_ondirection", { detail: { button: e.key === "ArrowUp" ? 9 : 10 }, cancelable: true }),
-          );
-          e.preventDefault();
+          const ev = new CustomEvent("vgp_ondirection", { detail: { button: dirs[e.key] }, cancelable: true });
+          onGamepadDirection?.(ev);
+          if (!ev.defaultPrevented && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+            (window as any).__mockDefaultMoves = ((window as any).__mockDefaultMoves ?? 0) + 1;
+          }
         }
         if (e.key === "Enter") onActivate?.(e);
         if (e.key === "x") onSecondaryButton?.(e);

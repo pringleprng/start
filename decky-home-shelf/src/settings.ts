@@ -6,8 +6,8 @@ export interface Settings {
   enabled: boolean;
   /** App IDs hidden from Home (only from Home: Steam and the Library are untouched). */
   hidden: number[];
-  /** Box art per row. */
-  columns: number;
+  /** Box art per row. (Was "columns" with 7 by default; renamed so older installs get the new, larger default.) */
+  perRow: number;
   /** Also show games you've never played, after the played ones (A-Z). */
   includeUnplayed: boolean;
   includeNonSteam: boolean;
@@ -28,7 +28,7 @@ export interface Settings {
 export const DEFAULTS: Settings = {
   enabled: true,
   hidden: [],
-  columns: 7,
+  perRow: 5,
   includeUnplayed: false,
   includeNonSteam: true,
   autoHideBars: true,
@@ -56,7 +56,7 @@ function normalize(raw: Partial<Settings> | null | undefined): Settings {
   return {
     enabled: bool(s.enabled, DEFAULTS.enabled),
     hidden,
-    columns: clamp(s.columns, 4, 10, DEFAULTS.columns),
+    perRow: clamp(s.perRow, 3, 8, DEFAULTS.perRow),
     includeUnplayed: bool(s.includeUnplayed, DEFAULTS.includeUnplayed),
     includeNonSteam: bool(s.includeNonSteam, DEFAULTS.includeNonSteam),
     autoHideBars: bool(s.autoHideBars, DEFAULTS.autoHideBars),

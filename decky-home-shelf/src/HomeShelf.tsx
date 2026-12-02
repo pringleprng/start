@@ -9,6 +9,8 @@ import { CSS } from "./styles";
 
 const DIR_UP = 9;
 const DIR_DOWN = 10;
+const DIR_LEFT = 11;
+const DIR_RIGHT = 12;
 
 function showGameMenu(game: Game, target: EventTarget | undefined, onHide: (g: Game) => void) {
   showContextMenu(
@@ -62,7 +64,7 @@ function Tile({
   setRef,
   onFocusTile,
   onHide,
-  onVertical,
+  onMove,
 }: {
   game: Game;
   row: number;
@@ -70,7 +72,7 @@ function Tile({
   setRef: (appid: number, el: HTMLDivElement | null) => void;
   onFocusTile: (g: Game) => void;
   onHide: (g: Game) => void;
-  onVertical: (row: number, col: number, dir: number, e: Event) => void;
+  onMove: (row: number, col: number, dir: number, e: Event) => void;
 }) {
   const el = useRef<HTMLDivElement | null>(null);
   const ref = useCallback(
@@ -99,7 +101,7 @@ function Tile({
       onMenuActionDescription="Options"
       onGamepadDirection={(e) => {
         const dir = e.detail?.button;
-        if (dir === DIR_UP || dir === DIR_DOWN) onVertical(row, col, dir, e);
+        if (dir === DIR_UP || dir === DIR_DOWN || dir === DIR_LEFT || dir === DIR_RIGHT) onMove(row, col, dir, e);
       }}
       onFocus={() => onFocusTile(game)}
       onGamepadFocus={() => onFocusTile(game)}
@@ -144,7 +146,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
   }, []);
 
   const games = useMemo(() => getGames(settings), [settings, tick]);
-  const cols = settings.columns;
+  const cols = settings.perRow;
   const rows = useMemo(() => chunk(games, cols), [games, cols]);
   const selected = games.find((g) => g.appid === selectedId) ?? games[0] ?? null;
   const background = settings.followFocus ? selected : games[0] ?? null;
@@ -201,7 +203,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     if (!scroller) return;
     const box = scroller.getBoundingClientRect();
     const r = el.getBoundingClientRect();
-    const margin = 28;
+    const margin = 44;
     if (r.top < box.top + margin) {
       scroller.scrollTo({ top: scroller.scrollTop + r.top - box.top - margin, behavior: "smooth" });
     } else if (r.bottom > box.bottom - margin) {
@@ -216,26 +218,30 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     if (el) keepInView(el);
   }, []);
 
-  // Up/Down: same column in the row above/below (the last box if that row is shorter).
-  // Up from the top row brings the top and bottom bars back.
-  const onVertical = useCallback(
+  // The D-pad moves around the grid here rather than leaving it to Steam's row navigation:
+  // left/right go to the previous/next box (wrapping onto the row above/below), up/down keep
+  // the column (the last box if that row is shorter). Up from the top row brings back the bars.
+  const onMove = useCallback(
     (row: number, col: number, dir: number, e: Event) => {
-      const target = dir === DIR_UP ? row - 1 : row + 1;
-      if (target < 0) {
-        bars.current?.show();
-        return;
+      const i = row * cols + col;
+      let target: number | null = null;
+      if (dir === DIR_LEFT) target = i - 1;
+      else if (dir === DIR_RIGHT) target = i + 1;
+      else if (dir === DIR_DOWN) target = row + 1 < rows.length ? Math.min(i + cols, games.length - 1) : null;
+      else if (dir === DIR_UP) {
+        if (row === 0) {
+          bars.current?.show(); // and let Steam move up into the top bar if it wants to
+          return;
+        }
+        target = i - cols;
       }
-      const line = rows[target];
-      if (!line) return;
-      const g = line[Math.min(col, line.length - 1)];
-      const el = g && tiles.current.get(g.appid);
-      if (el) {
-        e.preventDefault();
-        e.stopPropagation();
-        el.focus();
-      }
+      // Stay put at the edges instead of letting focus wander off the grid.
+      e.preventDefault();
+      e.stopPropagation();
+      const g = target != null && target >= 0 ? games[target] : undefined;
+      if (g) tiles.current.get(g.appid)?.focus();
     },
-    [rows],
+    [rows, games, cols],
   );
 
   const hide = useCallback(
@@ -277,7 +283,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
             <Focusable
               key={r}
               className="hs-grid-row"
-              flow-children="right"
+              flow-children="row"
               navEntryPreferPosition={NavEntryPositionPreferences.MAINTAIN_X}
             >
               {line.map((g, c) => (
@@ -289,7 +295,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
                   setRef={setRef}
                   onFocusTile={onFocusTile}
                   onHide={hide}
-                  onVertical={onVertical}
+                  onMove={onMove}
                 />
               ))}
             </Focusable>

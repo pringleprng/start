@@ -37,17 +37,17 @@ export const CSS = `
   scrollbar-width: none;
 }
 .hs-scroller::-webkit-scrollbar { display: none; }
-.hs-grid { padding: 28px 32px 48px; transition: transform 1.5s ease; }
+.hs-grid { padding: 36px 48px 64px; transition: transform 1.5s ease; }
 .hs-grid-row {
   display: grid;
-  grid-template-columns: repeat(var(--hs-cols, 7), minmax(0, 1fr));
-  gap: 16px;
-  margin-bottom: 16px;
+  grid-template-columns: repeat(var(--hs-cols, 5), minmax(0, 1fr));
+  gap: 34px;
+  margin-bottom: 34px;
 }
 .hs-tile {
   position: relative;
   aspect-ratio: 2 / 3;
-  border-radius: 6px;
+  border-radius: 8px;
   overflow: hidden;
   background: #000;
   box-shadow: 0 0 0 1px rgba(168,85,247,.10);
