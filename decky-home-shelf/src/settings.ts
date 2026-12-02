@@ -8,8 +8,8 @@ export interface Settings {
   hidden: number[];
   /** Box art per row. (Was "columns" with 7 by default; renamed so older installs get the new, larger default.) */
   perRow: number;
-  /** How many recently played games in the small row at the top (0 = no row). */
-  recentCount: number;
+  /** The small row at the top with every game you've played, newest first. */
+  showRecent: boolean;
   includeNonSteam: boolean;
   /** Slide Steam's top and bottom bars away on Home until you go up to them. */
   autoHideBars: boolean;
@@ -29,7 +29,7 @@ export const DEFAULTS: Settings = {
   enabled: true,
   hidden: [],
   perRow: 5,
-  recentCount: 12,
+  showRecent: true,
   includeNonSteam: true,
   autoHideBars: true,
   backdrop: true,
@@ -57,7 +57,7 @@ function normalize(raw: Partial<Settings> | null | undefined): Settings {
     enabled: bool(s.enabled, DEFAULTS.enabled),
     hidden,
     perRow: clamp(s.perRow, 3, 8, DEFAULTS.perRow),
-    recentCount: clamp(s.recentCount, 0, 30, DEFAULTS.recentCount),
+    showRecent: bool(s.showRecent, DEFAULTS.showRecent),
     includeNonSteam: bool(s.includeNonSteam, DEFAULTS.includeNonSteam),
     autoHideBars: bool(s.autoHideBars, DEFAULTS.autoHideBars),
     backdrop: bool(s.backdrop, DEFAULTS.backdrop),

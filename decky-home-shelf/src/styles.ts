@@ -39,12 +39,36 @@ export const CSS = `
 .hs-scroller::-webkit-scrollbar { display: none; }
 .hs-page { transition: transform 1.5s ease; }
 
-/* small row of recently played games */
+/* top bar: Library, Store, Media, Downloads, Friends, Settings ... search. Sits under Steam's own
+   top bar (clock, battery, notifications), which comes back while you're up here. */
+.hs-topbar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 52px 48px 10px;
+}
+.hs-topbtn, .hs-search {
+  display: flex; align-items: center; justify-content: center;
+  height: 48px; border-radius: 24px; flex: none;
+  color: #cbb8ea; background: #000;
+  box-shadow: 0 0 0 1px var(--hs-line, #24163a);
+  transition: background .15s, color .15s, box-shadow .15s, transform .15s;
+  cursor: pointer;
+}
+.hs-topbtn { width: 48px; }
+.hs-search { margin-left: auto; width: 360px; justify-content: flex-start; padding-left: 18px; box-sizing: border-box; }
+.hs-topbtn.hs-focused, .hs-topbtn.gpfocus, .hs-topbtn:hover {
+  background: #9333ea; color: #fff; transform: scale(1.08);
+  box-shadow: 0 0 0 2px #a855f7, 0 0 18px rgba(168,85,247,.55);
+}
+.hs-search.hs-focused, .hs-search.gpfocus, .hs-search:hover {
+  color: #fff; box-shadow: 0 0 0 2px #a855f7, 0 0 18px rgba(168,85,247,.45);
+}
+
+/* small row of every game you've played, newest first */
 .hs-recent {
   position: relative;
   display: flex; gap: 18px;
   overflow-x: auto; overflow-y: hidden;
-  padding: 30px 48px 16px;
+  padding: 18px 48px 16px;
   scrollbar-width: none;
 }
 .hs-recent::-webkit-scrollbar { display: none; }
@@ -89,7 +113,7 @@ export const CSS = `
 
 /* ---------- idle: fade the art away, dim the boxes ---------- */
 .hs-idle .hs-backdrop { opacity: 0; }
-.hs-idle .hs-tile { filter: brightness(.3); }
+.hs-idle .hs-tile, .hs-idle .hs-topbar { filter: brightness(.3); }
 .hs-idle .hs-tile.hs-focused, .hs-idle .hs-tile.gpfocus { box-shadow: 0 0 0 2px rgba(168,85,247,.35); }
 
 @keyframes hs-fade { from { opacity: 0; } to { opacity: 1; } }

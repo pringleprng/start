@@ -28,7 +28,7 @@ export function Panel() {
         <PanelSectionRow>
           <ToggleField
             label="Home Shelf"
-            description="Recently played games in a small row, then your whole library, newest bought first. Select a game to go to its page in your Library."
+            description="Your played games in a small row, then your whole library, newest bought first. Select a game to go to its page in your Library."
             checked={s.enabled}
             onChange={(enabled) => updateSettings({ enabled })}
           />
@@ -45,15 +45,11 @@ export function Panel() {
           />
         </PanelSectionRow>
         <PanelSectionRow>
-          <SliderField
+          <ToggleField
             label="Recently played row"
-            description="The small row at the top. 0 hides it."
-            value={s.recentCount}
-            min={0}
-            max={30}
-            step={1}
-            showValue
-            onChange={(recentCount) => updateSettings({ recentCount })}
+            description="The small row at the top: every game you've played, newest first."
+            checked={s.showRecent}
+            onChange={(showRecent) => updateSettings({ showRecent })}
           />
         </PanelSectionRow>
         <PanelSectionRow>

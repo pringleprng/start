@@ -3,18 +3,22 @@
 Replaces Steam's **Home** page (Game Mode) with a library-folder view, like a Jellyfin folder, and
 themes Steam's whole Game Mode UI black with purple highlights:
 
-- **A small row of your recently played games** at the top, newest first.
+- **A small row of every game you've played**, newest first. It keeps going to the right, all the
+  way back to the first game you ever played.
 - **Below it, your whole library as box art, most recently bought first** (non-Steam games, which
   have no purchase date, come last, A to Z). No headings, titles or buttons: just covers. Select a
-  game (A, or tap it) and you go straight to its page in your Library, where you launch it. Big
-  libraries stay quick: only the rows near the screen are built.
+  game (A, or tap it) and you go straight to its page in your Library, where you launch it. Come back
+  and you're on the same game again. Big libraries stay quick: only the covers near the screen are
+  built.
+- **Go all the way up for a top bar**: icons for the Library, Store, Media, Downloads, Friends and
+  Settings, and a search bar on the right, with Steam's own top bar (clock, battery,
+  notifications) above it. It's out of sight until you go up to it.
 - **OLED black theme for all of Steam** (on by default): true black backgrounds and purple
   highlights in Quick Access, the main menu, context menus, the Library, game pages (the Play button
   turns purple), settings, the top and bottom bars and notifications. Switch it off in Quick Access
   to get Steam's normal colours back.
-- **Steam's top and bottom bars slide away** on Home. Press **up** from the top row, or touch the
-  top or bottom edge of the screen, and they come back. They also come back while Quick Access or a
-  menu is open, and as soon as you leave Home.
+- **Steam's top and bottom bars slide away** on Home and come back when you go up to the top bar,
+  touch the top or bottom edge of the screen, open Quick Access or a menu, or leave Home.
 - **OLED safe Home.** True black (#000, pixels off) everywhere there isn't game art, purple focus
   outline. Nothing bright stays put: no text, no clock or battery bar. After a minute without input
   the background fades to black and the covers dim. The grid also shifts by a pixel or two every
@@ -106,14 +110,14 @@ Without SSH: copy `home-shelf.zip` (prebuilt in this folder; `./install.sh --zip
 | On a game | Does |
 |---|---|
 | **A** / tap | Goes straight to the game's page in your Library (launch it from there) |
-| **D-pad** | Box to box. In the library, left/right carry on onto the row above/below and up/down keep the column. Down from the recent row goes into the library; up from the library's top row goes back to it |
+| **D-pad** | Box to box. The recent row goes right all the way back to the oldest game you've played. In the library, left/right carry on onto the row above/below and up/down keep the column. Up from the library goes to the recent row, up from there to the top bar |
 | **X** | Hides it from Home |
 | **☰** | Menu: Game page, Hide from Home |
-| **Up** on the recent row | Brings back Steam's top and bottom bars |
+| **Up** on the recent row | The top bar: Library, Store, Media, Downloads, Friends, Settings, search (and Steam's own bars) |
 
 **Quick Access (⋯) › Decky › Home Shelf** has:
 - Home Shelf on/off (off = Steam's normal Home)
-- how many games in the recently played row (12 by default, 0 hides it), library box art per row (3 to 8, 5 by default), non-Steam games
+- the recently played row on/off, library box art per row (3 to 8, 5 by default), non-Steam games
 - auto-hide the top and bottom bars
 - **OLED black theme for all of Steam** on/off
 - background: game art or pure black, follow the selected game, darken, blur
@@ -139,8 +143,9 @@ npm run preview    # browser preview + screenshots/
 ```
 
 - `src/index.tsx`: patches Steam's `/library/home` route and adds the Quick Access panel
-- `src/HomeShelf.tsx`: the Home page (recent row, library grid, D-pad, background, idle dim, hiding)
+- `src/HomeShelf.tsx`: the Home page (top bar, recent row, library grid, D-pad, background, idle dim, hiding)
 - `src/bars.ts`: slides Steam's top and bottom bars away and back
+- `src/nav.ts`: what the top bar's icons open (Steam's own navigator, with fallbacks)
 - `src/theme.ts`: the black and purple theme for Steam's whole UI (built from Decky's class maps)
 - `src/games.ts`: recently played and recently bought lists from Steam's app store, artwork lookup with fallbacks
 - `src/settings.ts` + `main.py`: settings and the hidden list, saved by the Python backend

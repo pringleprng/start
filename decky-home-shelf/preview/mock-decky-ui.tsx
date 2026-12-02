@@ -36,6 +36,7 @@ const ALL_MODULES = [
 ];
 export const findClassModule = (filter: (m: any) => boolean) => ALL_MODULES.find(filter);
 export const findSP = () => window;
+export const Router: any = undefined; // Steam's window store; nav.ts falls back to Navigation.Navigate
 
 export enum NavEntryPositionPreferences {
   FIRST,

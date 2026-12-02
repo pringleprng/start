@@ -80,12 +80,12 @@ function libraryGames(settings: Settings, includeHidden = false): AppOverview[] 
   );
 }
 
-/** Games you've played, newest first. */
+/** Every game you've played, newest first (or just the first `limit`). */
 export function getRecent(settings: Settings, opts: { includeHidden?: boolean; limit?: number } = {}): Game[] {
   return libraryGames(settings, opts.includeHidden)
     .filter((a) => lastPlayedOf(a) > 0)
     .sort((a, b) => lastPlayedOf(b) - lastPlayedOf(a))
-    .slice(0, opts.limit ?? settings.recentCount)
+    .slice(0, opts.limit ?? Infinity)
     .map(toGame);
 }
 

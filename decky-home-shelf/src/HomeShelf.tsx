@@ -1,9 +1,11 @@
 import { Focusable, Menu, MenuItem, NavEntryPositionPreferences, showContextMenu } from "@decky/ui";
 import { toaster } from "@decky/api";
-import { ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ComponentType, ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { MdDownload, MdPeople, MdPhotoLibrary, MdSearch, MdSettings, MdStorefront, MdVideoLibrary } from "react-icons/md";
 import { Art } from "./Art";
 import { Bars } from "./bars";
 import { Game, artUrls, getLibrary, getRecent, openGame } from "./games";
+import { openDownloads, openFriends, openLibrary, openMedia, openSearch, openSettings, openStore } from "./nav";
 import { hideFromHome, useSettings } from "./settings";
 import { CSS } from "./styles";
 
@@ -68,7 +70,9 @@ function Tile({
   onFocusTile,
   onHide,
   onMove,
+  preferred,
 }: {
+  preferred?: boolean;
   game: Game;
   section: Section;
   index: number;
@@ -95,6 +99,7 @@ function Tile({
       className="hs-tile"
       focusClassName="hs-focused"
       noFocusRing
+      preferredFocus={preferred}
       onActivate={() => openGame(game)}
       onClick={() => openGame(game)}
       onOKActionDescription="Game page"
@@ -131,10 +136,17 @@ const chunk = <T,>(items: T[], size: number): T[][] => {
   return rows;
 };
 
-// Layout numbers shared with styles.ts (the grid's side padding and gaps).
-const GRID_PAD = 48;
-const GRID_GAP = 34;
-const BUFFER_ROWS = 3; // rows built above and below the screen
+// Layout numbers shared with styles.ts.
+const GRID_PAD = 48; // library side padding
+const GRID_GAP = 34; // library gaps
+const RECENT_PAD = 48; // recent row side padding
+const RECENT_STEP = 124 + 18; // recent cover width + gap
+const BUFFER_ROWS = 3; // library rows built above and below the screen
+const BUFFER_COVERS = 6; // recent covers built left and right of the screen
+
+type Spot = { section: Section; appid: number };
+/** Where you were, so coming back to Home (e.g. B from a game page) lands on the same game. */
+let lastSpot: Spot | null = null;
 
 /** The element in `els` whose horizontal centre is nearest to `from`'s. */
 function nearestByX(from: HTMLElement | undefined, els: HTMLElement[]): HTMLElement | undefined {
@@ -154,17 +166,78 @@ function nearestByX(from: HTMLElement | undefined, els: HTMLElement[]): HTMLElem
   return best;
 }
 
+type TopItem = { id: string; Icon: ComponentType<{ size?: number }>; label: string; run: (doc: Document) => unknown };
+const TOP_ITEMS: TopItem[] = [
+  { id: "library", Icon: MdVideoLibrary, label: "Library", run: () => openLibrary() },
+  { id: "store", Icon: MdStorefront, label: "Store", run: () => openStore() },
+  { id: "media", Icon: MdPhotoLibrary, label: "Media", run: () => openMedia() },
+  { id: "downloads", Icon: MdDownload, label: "Downloads", run: () => openDownloads() },
+  { id: "friends", Icon: MdPeople, label: "Friends", run: () => openFriends() },
+  { id: "settings", Icon: MdSettings, label: "Settings", run: () => openSettings() },
+  { id: "search", Icon: MdSearch, label: "Search", run: (doc) => openSearch(doc) },
+];
+
+function TopButton({
+  item,
+  index,
+  setRef,
+  onFocusTop,
+  onTopMove,
+}: {
+  item: TopItem;
+  index: number;
+  setRef: (key: string, el: HTMLDivElement | null) => void;
+  onFocusTop: () => void;
+  onTopMove: (index: number, dir: number, e: Event) => void;
+}) {
+  const el = useRef<HTMLDivElement | null>(null);
+  const last = useRef(0);
+  const ref = useCallback((node: HTMLDivElement | null) => {
+    el.current = node;
+    setRef(`top:${item.id}`, node);
+  }, []);
+  const fire = () => {
+    const now = Date.now();
+    if (now - last.current < 600) return; // A press and tap can both report
+    last.current = now;
+    item.run(el.current?.ownerDocument ?? document);
+  };
+  const search = item.id === "search";
+  return (
+    <Focusable
+      ref={ref}
+      className={search ? "hs-search" : "hs-topbtn"}
+      focusClassName="hs-focused"
+      noFocusRing
+      onActivate={fire}
+      onClick={fire}
+      onOKActionDescription={item.label}
+      onFocus={onFocusTop}
+      onGamepadFocus={onFocusTop}
+      onGamepadDirection={(e) => {
+        const dir = e.detail?.button;
+        if (dir === DIR_UP || dir === DIR_DOWN || dir === DIR_LEFT || dir === DIR_RIGHT) onTopMove(index, dir, e);
+      }}
+    >
+      <item.Icon size={search ? 24 : 26} />
+    </Focusable>
+  );
+}
+
 /**
- * Replaces Steam's Home page. No text: a small row of recently played games, then every game in
- * the library as box art, most recently bought first.
+ * Replaces Steam's Home page. No text: going up reaches a bar with icons for the Library, Store,
+ * Media, Downloads, Friends, Settings and a search bar (with Steam's own clock, battery and
+ * notifications above it); then a small row with every game you've played, newest first, that
+ * scrolls on to the right; then every game in the library as box art, most recently bought first.
  */
 export function HomeShelf({ stock }: { stock?: ReactNode }) {
   const settings = useSettings();
   const [tick, setTick] = useState(0);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(lastSpot?.appid ?? null);
   const [idle, setIdle] = useState(false);
   const [shift, setShift] = useState({ x: 0, y: 0 });
   const [range, setRange] = useState({ first: 0, last: 6 });
+  const [hrange, setHrange] = useState({ first: 0, last: 14 });
   const [width, setWidth] = useState(1280);
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -180,7 +253,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     return () => clearInterval(id);
   }, []);
 
-  const recent = useMemo(() => getRecent(settings), [settings, tick]);
+  const recent = useMemo(() => (settings.showRecent ? getRecent(settings) : []), [settings, tick]);
   const library = useMemo(() => getLibrary(settings), [settings, tick]);
   const cols = settings.perRow;
   const rows = useMemo(() => chunk(library, cols), [library, cols]);
@@ -188,22 +261,42 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     recent.find((g) => g.appid === selectedId) ?? library.find((g) => g.appid === selectedId) ?? recent[0] ?? library[0] ?? null;
   const background = settings.followFocus ? selected : recent[0] ?? library[0] ?? null;
 
-  // Every library row is the same height, so only the rows near the screen need to exist.
+  // Library rows are all the same height and recent covers all the same width, so only the
+  // ones near the screen need to exist.
   const cardW = Math.max(40, (width - GRID_PAD * 2 - GRID_GAP * (cols - 1)) / cols);
   const rowH = cardW * 1.5 + GRID_GAP;
-  const updateRange = useCallback(() => {
+  const gridRowsTop = () => {
     const scroller = scrollerRef.current;
     const grid = gridRef.current;
-    if (!scroller || !grid) return;
-    // Where the first library row starts, in the scroller's own coordinates.
-    const top =
+    if (!scroller || !grid) return 0;
+    return (
       grid.getBoundingClientRect().top -
       scroller.getBoundingClientRect().top +
       scroller.scrollTop +
-      parseFloat(getComputedStyle(grid).paddingTop || "0");
-    const first = Math.max(0, Math.floor((scroller.scrollTop - top) / rowH) - BUFFER_ROWS);
-    const last = Math.max(first, Math.ceil((scroller.scrollTop + scroller.clientHeight - top) / rowH) + BUFFER_ROWS);
-    setRange((r) => (r.first === first && r.last === last ? r : { first, last }));
+      parseFloat(getComputedStyle(grid).paddingTop || "0")
+    );
+  };
+  /** Scroll position that puts the recent row (the top of the page proper) at the top. */
+  const pageTop = () => {
+    const scroller = scrollerRef.current;
+    const anchor = recentRowRef.current ?? gridRef.current;
+    if (!scroller || !anchor) return 0;
+    return Math.max(0, anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 8);
+  };
+  const updateRange = useCallback(() => {
+    const scroller = scrollerRef.current;
+    if (scroller && gridRef.current) {
+      const top = gridRowsTop();
+      const first = Math.max(0, Math.floor((scroller.scrollTop - top) / rowH) - BUFFER_ROWS);
+      const last = Math.max(first, Math.ceil((scroller.scrollTop + scroller.clientHeight - top) / rowH) + BUFFER_ROWS);
+      setRange((r) => (r.first === first && r.last === last ? r : { first, last }));
+    }
+    const row = recentRowRef.current;
+    if (row) {
+      const first = Math.max(0, Math.floor((row.scrollLeft - RECENT_PAD) / RECENT_STEP) - BUFFER_COVERS);
+      const last = Math.max(first, Math.ceil((row.scrollLeft + row.clientWidth - RECENT_PAD) / RECENT_STEP) + BUFFER_COVERS);
+      setHrange((r) => (r.first === first && r.last === last ? r : { first, last }));
+    }
   }, [rowH]);
 
   useLayoutEffect(() => {
@@ -219,17 +312,47 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(updateRange);
     };
-    scroller.addEventListener("scroll", onScroll, { passive: true });
+    // Capture: the recent row scrolls sideways inside the page.
+    scroller.addEventListener("scroll", onScroll, { passive: true, capture: true });
     const win = scroller.ownerDocument.defaultView ?? window;
     win.addEventListener("resize", measure);
     return () => {
       cancelAnimationFrame(frame);
-      scroller.removeEventListener("scroll", onScroll);
+      scroller.removeEventListener("scroll", onScroll, { capture: true } as any);
       win.removeEventListener("resize", measure);
     };
   }, [updateRange, settings.enabled]);
 
   useEffect(updateRange, [rows.length, recent.length, updateRange]);
+
+  // Arriving on Home: the top bar starts just out of sight, and focus goes back to the game you
+  // were on (or the most recent one).
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller || !settings.enabled) return;
+    let spot = lastSpot;
+    const inRecent = spot?.section === "recent" ? recent.findIndex((g) => g.appid === spot!.appid) : -1;
+    const inLibrary = spot?.section === "grid" ? library.findIndex((g) => g.appid === spot!.appid) : -1;
+    if (inRecent < 0 && inLibrary < 0) spot = recent[0] ? { section: "recent", appid: recent[0].appid } : library[0] ? { section: "grid", appid: library[0].appid } : null;
+    scroller.scrollTop = pageTop();
+    if (spot?.section === "grid" && inLibrary >= 0) {
+      const row = Math.floor(inLibrary / cols);
+      scroller.scrollTop = Math.max(pageTop(), gridRowsTop() + row * rowH - scroller.clientHeight / 3);
+    }
+    if (spot?.section === "recent" && inRecent > 0 && recentRowRef.current) {
+      recentRowRef.current.scrollLeft = Math.max(0, RECENT_PAD + inRecent * RECENT_STEP - recentRowRef.current.clientWidth / 3);
+    }
+    updateRange();
+    if (spot) pendingFocus.current = tileKey(spot.section, spot.appid);
+    // Steam may hand focus to the first thing on the page (the top bar) as the page opens.
+    const again = setTimeout(() => {
+      const active = rootRef.current?.ownerDocument.activeElement;
+      if (spot && (!active || !rootRef.current?.contains(active) || active.closest(".hs-topbar"))) {
+        tiles.current.get(tileKey(spot.section, spot.appid))?.focus();
+      }
+    }, 350);
+    return () => clearTimeout(again);
+  }, [settings.enabled]);
 
   const setRef = useCallback((key: string, el: HTMLDivElement | null) => {
     if (el) tiles.current.set(key, el);
@@ -241,7 +364,9 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     if (!settings.enabled || !settings.autoHideBars || !rootRef.current) return undefined;
     const b = new Bars(rootRef.current);
     bars.current = b;
-    const t = setTimeout(() => b.hide(), 1500);
+    const t = setTimeout(() => {
+      if (!rootRef.current?.ownerDocument.activeElement?.closest(".hs-topbar")) b.hide();
+    }, 1500);
     return () => {
       clearTimeout(t);
       b.dispose();
@@ -285,7 +410,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     const r = el.getBoundingClientRect();
     const margin = 44;
     if (r.top < box.top + margin) {
-      scroller.scrollTo({ top: Math.max(0, scroller.scrollTop + r.top - box.top - margin), behavior: "smooth" });
+      scroller.scrollTo({ top: Math.max(pageTop(), scroller.scrollTop + r.top - box.top - margin), behavior: "smooth" });
     } else if (r.bottom > box.bottom - margin) {
       scroller.scrollTo({ top: scroller.scrollTop + r.bottom - box.bottom + margin, behavior: "smooth" });
     }
@@ -294,7 +419,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
   const keepInRow = (el: HTMLElement) => {
     const row = recentRowRef.current;
     if (!row) return;
-    const margin = el.offsetWidth;
+    const margin = el.offsetWidth * 1.5;
     const left = el.offsetLeft;
     const right = left + el.offsetWidth;
     if (left - margin < row.scrollLeft) row.scrollTo({ left: Math.max(0, left - margin), behavior: "smooth" });
@@ -303,55 +428,66 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
 
   const onFocusTile = useCallback((g: Game, section: Section) => {
     setSelectedId(g.appid);
+    lastSpot = { section, appid: g.appid };
     bars.current?.hide();
     const el = tiles.current.get(tileKey(section, g.appid));
     if (!el) return;
     if (section === "recent") {
       keepInRow(el);
-      scrollerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+      scrollerRef.current?.scrollTo({ top: pageTop(), behavior: "smooth" });
     } else {
       keepInView(el);
     }
   }, []);
 
+  const onFocusTop = useCallback(() => {
+    bars.current?.show();
+    scrollerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
   const focusKey = (key: string | undefined) => (key ? tiles.current.get(key)?.focus() : undefined);
+  const els = (keys: string[]) => keys.map((k) => tiles.current.get(k)).filter((x): x is HTMLDivElement => !!x);
+  const topEls = () => els(TOP_ITEMS.map((t) => `top:${t.id}`));
+  const visibleRecentEls = () => {
+    const box = recentRowRef.current?.getBoundingClientRect();
+    const all = els(recent.map((g) => tileKey("recent", g.appid)));
+    const shown = box ? all.filter((el) => {
+      const b = el.getBoundingClientRect();
+      return b.right > box.left && b.left < box.right;
+    }) : all;
+    return shown.length ? shown : all;
+  };
+  const firstLibraryRowEls = () => els((rows[0] ?? []).map((g) => tileKey("grid", g.appid)));
 
   // The D-pad is handled here rather than left to Steam's row navigation.
-  //  Recent row: left/right along the row; down into the library below.
-  //  Library: left/right box to box (wrapping onto the row above/below); up/down keep the column.
-  //  Up from the top brings back the top and bottom bars.
-  const onMove = useCallback(
-    (section: Section, i: number, dir: number, e: Event) => {
-      const from = tiles.current.get(tileKey(section, (section === "recent" ? recent : library)[i]?.appid ?? -1));
-      const recentEls = () =>
-        recent.map((g) => tiles.current.get(tileKey("recent", g.appid))).filter((x): x is HTMLDivElement => !!x);
-      const visibleRecentEls = () => {
-        const row = recentRowRef.current?.getBoundingClientRect();
-        const els = recentEls();
-        const shown = row ? els.filter((el) => {
-          const b = el.getBoundingClientRect();
-          return b.right > row.left && b.left < row.right;
-        }) : els;
-        return shown.length ? shown : els;
-      };
-
-      if (dir === DIR_UP && ((section === "recent") || (section === "grid" && i < cols && !recent.length))) {
-        bars.current?.show(); // and let Steam move up into the top bar if it wants to
-        return;
-      }
-      // From here on we always decide; stay put at the edges instead of wandering off.
+  //  Top bar: left/right along it; down to the recent row (or the library).
+  //  Recent row: left/right along it (it keeps going to the right); up to the top bar; down to the library.
+  //  Library: left/right box to box (wrapping onto the row above/below); up/down keep the column;
+  //  up from its top row goes back to the recent row.
+  const onTopMove = useCallback(
+    (i: number, dir: number, e: Event) => {
+      if (dir === DIR_UP) return; // let Steam take you up into its own top bar
       e.preventDefault();
       e.stopPropagation();
+      const from = tiles.current.get(`top:${TOP_ITEMS[i].id}`);
+      if (dir === DIR_LEFT && i > 0) focusKey(`top:${TOP_ITEMS[i - 1].id}`);
+      else if (dir === DIR_RIGHT && i + 1 < TOP_ITEMS.length) focusKey(`top:${TOP_ITEMS[i + 1].id}`);
+      else if (dir === DIR_DOWN) nearestByX(from, recent.length ? visibleRecentEls() : firstLibraryRowEls())?.focus();
+    },
+    [recent, rows],
+  );
+
+  const onMove = useCallback(
+    (section: Section, i: number, dir: number, e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const from = tiles.current.get(tileKey(section, (section === "recent" ? recent : library)[i]?.appid ?? -1));
 
       if (section === "recent") {
         if (dir === DIR_LEFT && i > 0) focusKey(tileKey("recent", recent[i - 1].appid));
         else if (dir === DIR_RIGHT && i + 1 < recent.length) focusKey(tileKey("recent", recent[i + 1].appid));
-        else if (dir === DIR_DOWN && library.length) {
-          const firstRow = (rows[0] ?? [])
-            .map((g) => tiles.current.get(tileKey("grid", g.appid)))
-            .filter((x): x is HTMLDivElement => !!x);
-          nearestByX(from, firstRow)?.focus();
-        }
+        else if (dir === DIR_DOWN && library.length) nearestByX(from, firstLibraryRowEls())?.focus();
+        else if (dir === DIR_UP) nearestByX(from, topEls())?.focus();
         return;
       }
 
@@ -362,7 +498,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
       else if (dir === DIR_DOWN) target = row + 1 < rows.length ? Math.min(i + cols, library.length - 1) : null;
       else if (dir === DIR_UP) {
         if (row === 0) {
-          nearestByX(from, visibleRecentEls())?.focus();
+          nearestByX(from, recent.length ? visibleRecentEls() : topEls())?.focus();
           return;
         }
         target = i - cols;
@@ -390,18 +526,23 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     [recent, library],
   );
 
-  // After hiding, put focus on the box that took its place instead of losing it.
+  // Put focus where it was asked for (after hiding a game, or when arriving) once that box exists.
   useEffect(() => {
-    if (pendingFocus.current == null) return;
     const key = pendingFocus.current;
+    if (key == null) return;
+    const el = tiles.current.get(key);
+    if (!el) return;
     pendingFocus.current = null;
-    focusKey(key);
-  }, [recent, library]);
+    el.focus();
+  }, [recent, library, range, hrange]);
 
   if (!settings.enabled) return <>{stock ?? null}</>;
 
   const first = Math.min(range.first, Math.max(0, rows.length - 1));
   const last = Math.min(range.last, rows.length - 1);
+  const rFirst = Math.min(hrange.first, Math.max(0, recent.length - 1));
+  const rLast = Math.min(hrange.last, recent.length - 1);
+  const preferredKey = lastSpot ? tileKey(lastSpot.section, lastSpot.appid) : recent[0] ? tileKey("recent", recent[0].appid) : library[0] ? tileKey("grid", library[0].appid) : "";
 
   return (
     <div className={`hs-root${idle ? " hs-idle" : ""}`} ref={rootRef}>
@@ -409,21 +550,29 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
       {settings.backdrop && <Backdrop game={background} blur={settings.blur} dim={settings.dim} />}
       <div className="hs-scroller" ref={scrollerRef}>
         <div className="hs-page" style={{ transform: `translate(${shift.x}px, ${shift.y}px)` }}>
+          <Focusable className="hs-topbar" flow-children="row">
+            {TOP_ITEMS.map((item, i) => (
+              <TopButton key={item.id} item={item} index={i} setRef={setRef} onFocusTop={onFocusTop} onTopMove={onTopMove} />
+            ))}
+          </Focusable>
           {recent.length > 0 && (
             <>
               <Focusable className="hs-recent" flow-children="row" ref={recentRowRef}>
-                {recent.map((g, i) => (
+                {rFirst > 0 && <div style={{ flex: `0 0 ${rFirst * RECENT_STEP - 18}px` }} />}
+                {recent.slice(rFirst, rLast + 1).map((g, k) => (
                   <Tile
                     key={g.appid}
                     game={g}
                     section="recent"
-                    index={i}
+                    index={rFirst + k}
+                    preferred={tileKey("recent", g.appid) === preferredKey}
                     setRef={setRef}
                     onFocusTile={onFocusTile}
                     onHide={hide}
                     onMove={onMove}
                   />
                 ))}
+                {rLast < recent.length - 1 && <div style={{ flex: `0 0 ${(recent.length - 1 - rLast) * RECENT_STEP - 18}px` }} />}
                 <div className="hs-recent-end" />
               </Focusable>
               <div className="hs-divider" />
@@ -446,6 +595,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
                       game={g}
                       section="grid"
                       index={r * cols + c}
+                      preferred={tileKey("grid", g.appid) === preferredKey}
                       setRef={setRef}
                       onFocusTile={onFocusTile}
                       onHide={hide}

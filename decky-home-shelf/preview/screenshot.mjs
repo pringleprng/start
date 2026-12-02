@@ -65,14 +65,16 @@ await page.keyboard.press("ArrowRight");
 await settle(page, 1200);
 await shot(page, "home-selected.jpg");
 
-// 3. Back on the top row, press up once more: the top and bottom bars come back.
+// 3. Up to the recent row, up again: the top bar (icons + search) with Steam's own bar above it.
 await page.keyboard.press("ArrowUp");
 await settle(page, 400);
 await page.keyboard.press("ArrowUp");
-await settle(page, 700);
-await shot(page, "bars-shown.jpg");
+await settle(page, 900);
+await shot(page, "top-bar.jpg");
 
-// 4. ☰ (Options) on a game: Game page, Hide from Home (black menu, purple focus).
+// 4. Back down to the recent row, ☰ (Options) on a game: Game page, Hide from Home.
+await page.keyboard.press("ArrowDown");
+await settle(page, 500);
 await page.keyboard.press("ArrowRight");
 await settle(page, 700);
 await page.keyboard.press("m");

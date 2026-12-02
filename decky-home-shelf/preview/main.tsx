@@ -32,7 +32,7 @@ if (new URLSearchParams(location.search).has("many")) {
       display_name: `${art.name} ${i}`,
       app_type: 1,
       visible_in_game_list: true,
-      rt_last_time_played: 0,
+      rt_last_time_played: i % 2 === 0 ? nowSec - (3000 + i) * 3600 : 0, // half of them played
       rt_purchased_time: nowSec - 86400 * (1000 + i),
       minutes_playtime_forever: 0,
       local_per_client_data: { installed: false },
