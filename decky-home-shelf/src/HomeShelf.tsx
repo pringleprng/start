@@ -6,6 +6,7 @@ import { Art } from "./Art";
 import { Bars } from "./bars";
 import { Entry, Game, artUrls, combine, getLibrary, getRecent, openGame } from "./games";
 import { myAvatarUrl, openCollection, openDownloads, openFriends, openLibrary, openMedia, openNotifications, openProfile, openQuickAccess, openSearch, openSettings, openStore } from "./nav";
+import { useSeriesVersion, wantSeries } from "./series";
 import { getSettings, hideFromHome, updateSettings, useSettings } from "./settings";
 import { CSS } from "./styles";
 
@@ -14,10 +15,17 @@ const DIR_DOWN = 10;
 const DIR_LEFT = 11;
 const DIR_RIGHT = 12;
 
-function showEntryMenu(entry: Entry, target: EventTarget | undefined, onHide: (g: Game) => void) {
+function showEntryMenu(entry: Entry, target: EventTarget | undefined, onHide: (g: Game) => void, onOpenSeries: () => void) {
   const group = entry.group;
   showContextMenu(
-    group ? (
+    group?.kind === "series" ? (
+      <Menu label={group.name} cancelText="Cancel">
+        <MenuItem onSelected={onOpenSeries}>Open series</MenuItem>
+        <MenuItem onSelected={() => updateSettings({ splitSeries: [...getSettings().splitSeries, group.id] })}>
+          Show these games separately
+        </MenuItem>
+      </Menu>
+    ) : group ? (
       <Menu label={group.name} cancelText="Cancel">
         <MenuItem onSelected={() => openCollection(group.id)}>Open collection</MenuItem>
         <MenuItem onSelected={() => updateSettings({ combined: getSettings().combined.filter((id) => id !== group.id) })}>
@@ -83,6 +91,80 @@ function Backdrop({ game, blur, dim }: { game: Game | null; blur: number; dim: n
   );
 }
 
+/**
+ * A series, opened: its games' box art, oldest first (Halo, Halo 2, Halo 3 ...). A goes to a
+ * game's page, B (or a tap outside) closes it.
+ */
+function SeriesSheet({ entry, onClose, onFocusGame }: { entry: Entry; onClose: () => void; onFocusGame: (g: Game) => void }) {
+  const games = useMemo(
+    () => [...(entry.group?.games ?? [])].sort((a, b) => (a.released || 9e12) - (b.released || 9e12) || a.name.localeCompare(b.name)),
+    [entry],
+  );
+  const refs = useRef<(HTMLDivElement | null)[]>([]);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const cols = Math.min(5, Math.max(1, games.length));
+  useEffect(() => {
+    const t = setTimeout(() => focusEl(refs.current[0]), 30);
+    return () => clearTimeout(t);
+  }, []);
+  const move = (i: number, dir: number, e: Event) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const row = Math.floor(i / cols);
+    const rows = Math.ceil(games.length / cols);
+    let t = i;
+    if (dir === DIR_LEFT) t = i - 1;
+    else if (dir === DIR_RIGHT) t = i + 1;
+    else if (dir === DIR_UP) t = i - cols;
+    else if (dir === DIR_DOWN) t = row + 1 < rows ? Math.min(i + cols, games.length - 1) : i;
+    const el = t >= 0 && t < games.length ? refs.current[t] : null;
+    if (!el) return;
+    focusEl(el);
+    const sheet = sheetRef.current;
+    if (sheet) {
+      const box = sheet.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      if (r.top < box.top + 30) glide(sheet, { top: sheet.scrollTop + r.top - box.top - 30 });
+      else if (r.bottom > box.bottom - 30) glide(sheet, { top: sheet.scrollTop + r.bottom - box.bottom + 30 });
+    }
+  };
+  return (
+    <div className="hs-sheet" ref={sheetRef} onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <Focusable className="hs-sheet-grid" flow-children="row" style={{ ["--hs-sheet-cols" as any]: cols }}>
+        {games.map((g, i) => (
+          <Focusable
+            key={g.appid}
+            ref={(el: HTMLDivElement | null) => {
+              refs.current[i] = el;
+            }}
+            className="hs-tile hs-sheet-tile"
+            style={{ animationDelay: `${Math.min(i, 10) * 30}ms` }}
+            focusClassName="hs-focused"
+            noFocusRing
+            onActivate={() => openGame(g)}
+            onClick={() => openGame(g)}
+            onOKActionDescription="Game page"
+            onCancelButton={(e: any) => {
+              e?.preventDefault?.();
+              e?.stopPropagation?.();
+              onClose();
+            }}
+            onCancelActionDescription="Close"
+            onFocus={() => onFocusGame(g)}
+            onGamepadFocus={() => onFocusGame(g)}
+            onGamepadDirection={(e) => {
+              const dir = e.detail?.button;
+              if (dir === DIR_UP || dir === DIR_DOWN || dir === DIR_LEFT || dir === DIR_RIGHT) move(i, dir, e);
+            }}
+          >
+            <Art urls={artUrls(g, "portrait")} className="hs-tile-art" fallback={<Art urls={artUrls(g, "landscape")} className="hs-tile-art hs-tile-art-wide" />} />
+          </Focusable>
+        ))}
+      </Focusable>
+    </div>
+  );
+}
+
 type Section = "recent" | "grid";
 const tileKey = (section: Section, key: string) => `${section}:${key}`;
 
@@ -94,8 +176,10 @@ function Tile({
   onFocusTile,
   onHide,
   onMove,
+  onOpenSeries,
   preferred,
 }: {
+  onOpenSeries: (e: Entry, section: Section) => void;
   preferred?: boolean;
   entry: Entry;
   section: Section;
@@ -116,8 +200,9 @@ function Tile({
     [key],
   );
   const hide = (g: Game) => onHide(g, section);
-  const menu = () => showEntryMenu(entry, el.current ?? undefined, hide);
-  const open = () => (group ? openCollection(group.id) : openGame(game));
+  const menu = () => showEntryMenu(entry, el.current ?? undefined, hide, () => onOpenSeries(entry, section));
+  const open = () =>
+    group?.kind === "series" ? onOpenSeries(entry, section) : group ? openCollection(group.id) : openGame(game);
 
   return (
     <Focusable
@@ -128,7 +213,7 @@ function Tile({
       preferredFocus={preferred}
       onActivate={open}
       onClick={open}
-      onOKActionDescription={group ? "Open collection" : "Game page"}
+      onOKActionDescription={group?.kind === "series" ? "Open series" : group ? "Open collection" : "Game page"}
       onSecondaryButton={group ? undefined : () => hide(game)}
       onSecondaryActionDescription={group ? undefined : "Hide from Home"}
       onOptionsButton={menu}
@@ -369,17 +454,25 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     return () => clearInterval(id);
   }, []);
 
-  // Entries: games, or combined collections shown as one cover.
-  const recent = useMemo(() => (settings.showRecent ? combine(getRecent(settings), settings) : []), [settings, tick]);
-  const library = useMemo(() => {
-    const games = getLibrary(settings);
-    return settings.combineInLibrary ? combine(games, settings) : games.map((g): Entry => ({ key: String(g.appid), game: g }));
-  }, [settings, tick]);
+  // Entries: games, or collections / series shown as one cover.
+  const seriesVersion = useSeriesVersion();
+  const [sheet, setSheet] = useState<{ entry: Entry; from: string } | null>(null);
+  const [sheetGame, setSheetGame] = useState<Game | null>(null);
+  const recent = useMemo(() => (settings.showRecent ? combine(getRecent(settings), settings) : []), [settings, tick, seriesVersion]);
+  const libraryGames = useMemo(() => getLibrary(settings), [settings, tick]);
+  const library = useMemo(
+    () => (settings.combineInLibrary ? combine(libraryGames, settings) : libraryGames.map((g): Entry => ({ key: String(g.appid), game: g }))),
+    [libraryGames, settings, seriesVersion],
+  );
+  // Find out which series your games belong to (asked once per game, then remembered).
+  useEffect(() => {
+    if (settings.enabled && settings.groupSeries) wantSeries(libraryGames.filter((g) => !g.isShortcut).map((g) => g.appid));
+  }, [libraryGames, settings.enabled, settings.groupSeries]);
   const cols = settings.perRow;
   const rows = useMemo(() => chunk(library, cols), [library, cols]);
   const selected =
     recent.find((e) => e.key === selectedKey) ?? library.find((e) => e.key === selectedKey) ?? recent[0] ?? library[0] ?? null;
-  const background = (settings.followFocus ? selected : recent[0] ?? library[0])?.game ?? null;
+  const background = (sheet && sheetGame) || ((settings.followFocus ? selected : recent[0] ?? library[0])?.game ?? null);
 
   // Library rows are all the same height and recent covers all the same width, so only the
   // ones near the screen need to exist.
@@ -587,6 +680,18 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     [cols, rowH],
   );
 
+  const openSeries = useCallback((entry: Entry, section: Section) => {
+    setSheetGame(null);
+    setSheet({ entry, from: tileKey(section, entry.key) });
+  }, []);
+  const closeSeries = useCallback(() => {
+    setSheet((s) => {
+      if (s) pendingFocus.current = s.from;
+      return null;
+    });
+    setSheetGame(null);
+  }, []);
+
   const onFocusTop = useCallback(() => {
     bars.current?.show(false, true); // Steam's button hints; Home's own bar replaces Steam's top bar
 
@@ -698,7 +803,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     if (!el) return;
     pendingFocus.current = null;
     focusEl(el);
-  }, [recent, library, range, hrange]);
+  }, [recent, library, range, hrange, sheet]);
 
   if (!settings.enabled) return <>{stock ?? null}</>;
 
@@ -735,6 +840,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
                     onFocusTile={onFocusTile}
                     onHide={hide}
                     onMove={onMove}
+                    onOpenSeries={openSeries}
                   />
                 ))}
                 {rLast < recent.length - 1 && <div style={{ flex: `0 0 ${(recent.length - 1 - rLast) * RECENT_STEP - 18}px` }} />}
@@ -765,6 +871,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
                       onFocusTile={onFocusTile}
                       onHide={hide}
                       onMove={onMove}
+                      onOpenSeries={openSeries}
                     />
                   ))}
                 </Focusable>
@@ -774,6 +881,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
           </div>
         </div>
       </div>
+      {sheet && <SeriesSheet key={sheet.entry.key} entry={sheet.entry} onClose={closeSeries} onFocusGame={setSheetGame} />}
     </div>
   );
 }

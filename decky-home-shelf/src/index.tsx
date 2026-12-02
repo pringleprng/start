@@ -6,6 +6,7 @@ import { HomeShelf } from "./HomeShelf";
 import { Panel } from "./Panel";
 import { flushSettings, initSettings, watchSettings } from "./settings";
 import { OledTheme } from "./theme";
+import { initSeries } from "./series";
 
 const HOME_ROUTE = "/library/home";
 
@@ -34,6 +35,7 @@ export default definePlugin(() => {
   const theme = new OledTheme();
   let themeOn = false;
   let stopWatching: (() => void) | undefined;
+  initSeries();
   initSettings().then(() => {
     stopWatching = watchSettings((s) => {
       if (s.oledTheme && !themeOn) theme.start();

@@ -1,7 +1,7 @@
 {
   "name": "home-shelf",
   "version": "1.0.0",
-  "description": "Decky Loader plugin: Steam's Home as a row of every game you've played above your whole library as box art (newest bought first), no text, with a slim top bar. Combine Steam collections into one cover, hide family members' shared games and finished games from Home. OLED black theme with purple highlights and dimmed icons for all of Steam.",
+  "description": "Decky Loader plugin: Steam's Home as a row of every game you've played above your whole library as box art (newest bought first), no text, with a slim top bar. Game series (Halo, Final Fantasy...) and chosen collections show as one cover; hide family members' shared games and finished games. OLED black theme with purple highlights for all of Steam.",
   "type": "module",
   "private": true,
   "scripts": {

@@ -11,11 +11,23 @@ themes Steam's whole Game Mode UI black with purple highlights:
   and you're on the same game again. Moving between rows flows: each press glides the page by exactly one row (easing in and out,
   about a third of a second), keeping the row you're on at the same height on screen. Big libraries stay quick: only the covers near the screen are
   built.
+- **Game series as one cover, automatically.** Halo, Halo 2 and Halo 3, or Final Fantasy I–IV,
+  show as a single cover (their box art two by two) where the series' most recently played game
+  would be. Selecting it opens the series: its games oldest first; A goes to a game's page, B
+  closes. Series come from three places, best first:
+  1. **Wikidata**, the free, open database behind Wikipedia ("part of the series" by Steam app
+     ID). Looked up once per game from your machine, no account or key; only Steam app IDs are
+     sent. Answers are kept in `~/homebrew/settings/home-shelf/series.json` and refreshed after
+     30 days.
+  2. **Steam's own franchise data**, when the Steam client already has it for a game.
+  3. **Matching titles**: "FINAL FANTASY", "FINAL FANTASY II" … or "Portal" and "Portal 2".
+  Quick Access lists the series it found, each with a switch, and ☰ › "Show these games
+  separately" on a series cover splits it again.
 - **Combine collections into one cover.** Pick any of your Steam collections in Quick Access ›
-  Home Shelf › **Combine collections** and its games show on Home as a single cover (their box
-  art two by two, on a little stack) where its most recently played game would be. Selecting it
-  opens the collection in your Library. Off by default in the library grid; switch on "Combine in
-  the library too" to fold them there as well.
+  Home Shelf › **Combine games** and its games show on Home as a single cover where its most
+  recently played game would be. Selecting it opens the collection in your Library. Series and
+  collections are combined in the library grid too, unless you switch off "Combine in the library
+  too".
 - **Go all the way up for a slim one-line top bar**: icons for the Library, Store, Media, Downloads,
   Friends and Settings, a search bar, a Quick Access button (opens straight to Decky, where Home
   Shelf's settings are), then your profile (your avatar), notifications, the clock and the battery
@@ -56,7 +68,7 @@ right too. A game with no box art shows its wide header art instead.
 | **Idle: art fades to black, covers dim** | **☰ Options on a game** |
 | ![](screenshots/idle.jpg) | ![](screenshots/options-menu.jpg) |
 
-Combine collections, Family libraries and the hidden list, further down in Quick Access:
+Combine games, Family libraries and the hidden list, further down in Quick Access:
 
 ![](screenshots/quick-access-hidden.jpg)
 
@@ -126,12 +138,13 @@ Without SSH: copy `home-shelf.zip` (prebuilt in this folder; `./install.sh --zip
 | **A** / tap | Goes straight to the game's page in your Library (launch it from there) |
 | **D-pad** | Box to box. The recent row goes right all the way back to the oldest game you've played. In the library, left/right carry on onto the row above/below and up/down keep the column. Up from the library goes to the recent row, up from there to the top bar |
 | **X** | Hides it from Home |
-| **☰** | Menu: Game page, Hide from Home (on a combined collection: Open collection, Show these games separately) |
+| **☰** | Menu: Game page, Hide from Home (on a series or collection: Open, Show these games separately) |
 | **Up** on the recent row | The top bar: Library, Store, Media, Downloads, Friends, Settings, search, Quick Access, profile, notifications |
 
 **Quick Access (⋯) › Decky › Home Shelf** has:
 - Home Shelf on/off (off = Steam's normal Home)
-- **Combine collections**: one switch per Steam collection, plus "Combine in the library too"
+- **Combine games**: group game series on/off, one switch per series found, one switch per Steam
+  collection, and "Combine in the library too"
 - **Family libraries**: one switch per family member sharing games with you
 - the recently played row on/off, library box art per row (3 to 8, 5 by default), non-Steam games
 - auto-hide the top and bottom bars
@@ -165,6 +178,7 @@ npm run preview    # browser preview + screenshots/
 - `src/theme.ts`: the black and purple theme for Steam's whole UI (built from Decky's class maps)
 - `src/games.ts`: recently played and recently bought lists from Steam's app store, artwork lookup with fallbacks
 - `src/settings.ts` + `main.py`: settings and the hidden list, saved by the Python backend
+- `src/series.ts` + `main.py`: game series (Wikidata lookups through the backend, Steam franchises, titles)
 - `preview/`: the browser preview (mock Decky/Steam, made-up games, procedural art)
 
 If Home ever breaks after a Steam update, the plugin falls back to Steam's own Home. You can also

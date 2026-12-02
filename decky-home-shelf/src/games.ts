@@ -1,5 +1,6 @@
 import { Navigation } from "@decky/ui";
 import type { Settings } from "./settings";
+import { niceName, seriesKey, steamFranchises, titleBase, wikidataSeries } from "./series";
 
 const APP_TYPE_GAME = 1;
 const APP_TYPE_SHORTCUT = 1073741824; // non-Steam games added to Steam
@@ -14,6 +15,8 @@ export interface AppOverview {
   rt_last_time_locally_played?: number;
   rt_purchased_time?: number;
   owner_account_id?: number;
+  rt_original_release_date?: number;
+  rt_steam_release_date?: number;
   minutes_playtime_forever?: number;
   local_per_client_data?: { installed?: boolean };
   GetGameID?: () => string;
@@ -28,6 +31,8 @@ export interface Game {
   purchased: number;
   /** Account ID of the family member this game is borrowed from; null if it's yours. */
   lender: number | null;
+  /** Release date (unix seconds), 0 if unknown. */
+  released: number;
   minutes: number;
   isShortcut: boolean;
   installed: boolean;
@@ -106,6 +111,7 @@ function toGame(a: AppOverview): Game {
     lastPlayed: lastPlayedOf(a),
     purchased: a.rt_purchased_time ?? 0,
     lender: lenderOf(a),
+    released: a.rt_original_release_date || a.rt_steam_release_date || 0,
     minutes: a.minutes_playtime_forever ?? 0,
     isShortcut,
     installed: isShortcut || a.local_per_client_data?.installed !== false,
@@ -307,43 +313,112 @@ export function getCollections(): SteamCollectionInfo[] {
 }
 
 /**
- * One thing on Home: a game, or a collection shown as a single cover. For a collection, `game` is
- * its newest member (for the background) and `group.games` all its members, newest first.
+ * One thing on Home: a game, or a group (a Steam collection, or a game series) shown as a single
+ * cover. For a group, `game` is its first member in the list's order (for the background) and
+ * `group.games` all its members in that order.
  */
 export interface Entry {
   key: string;
   game: Game;
-  group?: { id: string; name: string; games: Game[] };
+  group?: { kind: "collection" | "series"; id: string; name: string; games: Game[] };
 }
 
 /**
- * Turns a sorted list of games into entries, folding the games of each combined collection into
- * one entry where its newest member would have been. A game in several combined collections goes
- * into the first one (in the order you combined them). A collection with only one game showing is
- * just that game.
+ * Which series each game belongs to, among `games`: every game gets the candidate series it shares
+ * with the most other games (Wikidata and Steam's names win ties over the title), and only series
+ * with at least two games count. Non-Steam games go by their title only.
+ */
+export function seriesOf(games: Game[], skip: Set<string> = new Set()): { of: Map<number, string>; names: Map<string, string> } {
+  const cands = new Map<number, string[]>();
+  const names = new Map<string, string>();
+  const members = new Map<string, Set<number>>();
+  for (const g of games) {
+    const named = g.isShortcut ? [] : [...wikidataSeries(g.appid), ...steamFranchises(g.appid)];
+    const keys: string[] = [];
+    for (const n of named) {
+      const k = seriesKey(n);
+      if (!k || keys.includes(k)) continue;
+      keys.push(k);
+      if (!names.has(k) || names.get(k) === names.get(k)!.toUpperCase()) names.set(k, niceName(n));
+    }
+    const base = titleBase(g.name);
+    const bk = seriesKey(base);
+    if (bk.length >= 3 && !keys.includes(bk)) {
+      keys.push(bk);
+      if (!names.has(bk)) names.set(bk, niceName(base));
+    }
+    cands.set(g.appid, keys);
+    for (const k of keys) {
+      if (!members.has(k)) members.set(k, new Set());
+      members.get(k)!.add(g.appid);
+    }
+  }
+  const of = new Map<number, string>();
+  for (const g of games) {
+    let best: string | undefined;
+    let bestN = 1;
+    for (const k of cands.get(g.appid) ?? []) {
+      const n = members.get(k)!.size;
+      if (n > bestN && !skip.has(k)) {
+        best = k;
+        bestN = n;
+      }
+    }
+    if (best) of.set(g.appid, best);
+  }
+  // A series only counts if at least two games actually ended up in it.
+  const sizes = new Map<string, number>();
+  for (const k of of.values()) sizes.set(k, (sizes.get(k) ?? 0) + 1);
+  for (const [id, k] of of) if ((sizes.get(k) ?? 0) < 2) of.delete(id);
+  return { of, names };
+}
+
+/** Series found in the whole library (for Quick Access), biggest first. */
+export function detectSeries(settings: Settings): { key: string; name: string; games: number }[] {
+  const { of, names } = seriesOf(getLibrary(settings));
+  const counts = new Map<string, number>();
+  for (const k of of.values()) counts.set(k, (counts.get(k) ?? 0) + 1);
+  return Array.from(counts, ([key, games]) => ({ key, games, name: names.get(key) ?? key })).sort(
+    (a, b) => b.games - a.games || a.name.localeCompare(b.name),
+  );
+}
+
+/**
+ * Turns a sorted list of games into entries, folding each combined collection, then each game
+ * series, into one entry where its first member (newest played / bought) would have been.
+ * A game in several combined collections goes into the first one you combined; collections win
+ * over series. A group with only one game showing is just that game.
  */
 export function combine(games: Game[], settings: Settings): Entry[] {
-  if (!settings.combined.length) return games.map((g) => ({ key: String(g.appid), game: g }));
-  const collections = new Map(getCollections().map((c) => [c.id, c]));
-  const home = new Map<number, string>();
-  for (const id of settings.combined) {
-    const c = collections.get(id);
-    if (!c) continue;
-    for (const appid of c.appids) if (!home.has(appid)) home.set(appid, id);
+  const home = new Map<number, { kind: "collection" | "series"; id: string; name: string }>();
+  if (settings.combined.length) {
+    const collections = new Map(getCollections().map((c) => [c.id, c]));
+    for (const id of settings.combined) {
+      const c = collections.get(id);
+      if (!c) continue;
+      for (const appid of c.appids) if (!home.has(appid)) home.set(appid, { kind: "collection", id, name: c.name });
+    }
   }
+  if (settings.groupSeries) {
+    const rest = games.filter((g) => !home.has(g.appid));
+    const { of, names } = seriesOf(rest, new Set(settings.splitSeries));
+    for (const [appid, k] of of) home.set(appid, { kind: "series", id: k, name: names.get(k) ?? k });
+  }
+  if (!home.size) return games.map((g) => ({ key: String(g.appid), game: g }));
   const out: Entry[] = [];
   const groups = new Map<string, Entry>();
   for (const g of games) {
-    const id = home.get(g.appid);
-    if (!id) {
+    const h = home.get(g.appid);
+    if (!h) {
       out.push({ key: String(g.appid), game: g });
       continue;
     }
-    const existing = groups.get(id);
+    const key = `${h.kind === "collection" ? "c" : "s"}:${h.id}`;
+    const existing = groups.get(key);
     if (existing) existing.group!.games.push(g);
     else {
-      const e: Entry = { key: `c:${id}`, game: g, group: { id, name: collections.get(id)!.name, games: [g] } };
-      groups.set(id, e);
+      const e: Entry = { key, game: g, group: { kind: h.kind, id: h.id, name: h.name, games: [g] } };
+      groups.set(key, e);
       out.push(e);
     }
   }

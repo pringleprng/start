@@ -1,6 +1,7 @@
 import { ButtonItem, PanelSection, PanelSectionRow, SliderField, ToggleField } from "@decky/ui";
 import { useMemo } from "react";
-import { getCollections, getFamilyAccounts, getGame, getRecent, timeAgo } from "./games";
+import { detectSeries, getCollections, getFamilyAccounts, getGame, getRecent, timeAgo } from "./games";
+import { useSeriesVersion } from "./series";
 import { hideFromHome, showOnHome, updateSettings, useSettings } from "./settings";
 
 const note = { fontSize: 12, lineHeight: 1.4, color: "#b9a7d1", padding: "2px 0 6px" } as const;
@@ -22,6 +23,10 @@ export function Panel() {
   const recent = useMemo(() => getRecent(s, { limit: 12 }), [s]);
   const family = useMemo(() => getFamilyAccounts(s), [s]);
   const collections = useMemo(() => getCollections(), [s]);
+  const seriesVersion = useSeriesVersion();
+  const series = useMemo(() => (s.groupSeries ? detectSeries(s) : []), [s, seriesVersion]);
+  const setSeriesCombined = (key: string, on: boolean) =>
+    updateSettings({ splitSeries: on ? s.splitSeries.filter((k) => k !== key) : [...s.splitSeries, key] });
   const setCombined = (id: string, on: boolean) =>
     updateSettings({ combined: on ? [...s.combined.filter((x) => x !== id), id] : s.combined.filter((x) => x !== id) });
   const setLenderShown = (accountId: number, shown: boolean) =>
@@ -124,15 +129,36 @@ export function Panel() {
         </PanelSectionRow>
       </PanelSection>
 
-      <PanelSection title="Combine collections">
-        {collections.length === 0 ? (
-          <PanelSectionRow>
-            <div style={note}>No collections yet. Make one in your Library and it shows up here.</div>
-          </PanelSectionRow>
-        ) : (
+      <PanelSection title="Combine games">
+        <PanelSectionRow>
+          <ToggleField
+            label="Group game series"
+            description="Halo, Final Fantasy and other series each show as one cover. Series come from Wikidata, Steam and matching titles."
+            checked={s.groupSeries}
+            onChange={(groupSeries) => updateSettings({ groupSeries })}
+          />
+        </PanelSectionRow>
+        {s.groupSeries && series.length > 0 && (
           <>
             <PanelSectionRow>
-              <div style={note}>Switch a collection on to show its games as one cover on Home. Selecting it opens the collection.</div>
+              <div style={note}>Series found in your library. Switch one off to show its games separately.</div>
+            </PanelSectionRow>
+            {series.map((x) => (
+              <PanelSectionRow key={x.key}>
+                <ToggleField
+                  label={x.name}
+                  description={`${x.games} games`}
+                  checked={!s.splitSeries.includes(x.key)}
+                  onChange={(on) => setSeriesCombined(x.key, on)}
+                />
+              </PanelSectionRow>
+            ))}
+          </>
+        )}
+        {collections.length > 0 && (
+          <>
+            <PanelSectionRow>
+              <div style={note}>Your Steam collections: switch one on to show it as one cover too. Selecting it opens the collection.</div>
             </PanelSectionRow>
             {collections.map((c) => (
               <PanelSectionRow key={c.id}>
@@ -144,16 +170,16 @@ export function Panel() {
                 />
               </PanelSectionRow>
             ))}
-            <PanelSectionRow>
-              <ToggleField
-                label="Combine in the library too"
-                description="Off: only in the recently played row."
-                checked={s.combineInLibrary}
-                onChange={(combineInLibrary) => updateSettings({ combineInLibrary })}
-              />
-            </PanelSectionRow>
           </>
         )}
+        <PanelSectionRow>
+          <ToggleField
+            label="Combine in the library too"
+            description="Off: only in the recently played row."
+            checked={s.combineInLibrary}
+            onChange={(combineInLibrary) => updateSettings({ combineInLibrary })}
+          />
+        </PanelSectionRow>
       </PanelSection>
 
       <PanelSection title="Family libraries">

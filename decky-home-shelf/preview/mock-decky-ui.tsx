@@ -81,7 +81,7 @@ export const Focusable = forwardRef<HTMLDivElement, any>(function Focusable(prop
     onOptionsButton,
     onMenuButton,
     onOKButton: _ok,
-    onCancelButton: _cb,
+    onCancelButton,
     onGamepadFocus,
     onGamepadBlur: _gb,
     actionDescriptionMap: _adm,
@@ -138,6 +138,7 @@ export const Focusable = forwardRef<HTMLDivElement, any>(function Focusable(prop
           }
         }
         if (e.key === "Enter") onActivate?.(e);
+        if (e.key === "Escape" || e.key === "Backspace") onCancelButton?.(e);
         if (e.key === "x") onSecondaryButton?.(e);
         if (e.key === "m") (onMenuButton ?? onOptionsButton)?.(e);
       }}

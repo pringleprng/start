@@ -137,6 +137,22 @@ export const CSS = `
   box-shadow: 0 0 0 3px #a855f7, 0 0 24px 2px rgba(168,85,247,.55), 6px -6px 0 0 #1a0d30, 11px -11px 0 -1px #0f071d;
 }
 
+/* a series, opened: its games oldest first, over black */
+.hs-sheet {
+  position: absolute; inset: 0; z-index: 6;
+  display: flex; align-items: center; justify-content: center;
+  overflow-y: auto; scrollbar-width: none;
+  background: rgba(0,0,0,.9);
+  animation: hs-fade .22s ease both;
+}
+.hs-sheet::-webkit-scrollbar { display: none; }
+.hs-sheet-grid {
+  display: grid; grid-template-columns: repeat(var(--hs-sheet-cols, 5), 196px);
+  gap: 34px; padding: 56px 48px; margin: auto;
+}
+.hs-sheet-tile { width: 196px; animation: hs-pop .32s cubic-bezier(.2, .8, .2, 1) backwards; }
+@keyframes hs-pop { from { opacity: 0; transform: translateY(14px) scale(.94); } to { opacity: 1; transform: none; } }
+
 /* ---------- idle: fade the art away, dim the boxes ---------- */
 .hs-idle .hs-backdrop { opacity: 0; }
 .hs-idle .hs-tile, .hs-idle .hs-topbar { filter: brightness(.3); }

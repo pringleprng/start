@@ -2,7 +2,19 @@
 const KEY = "home-shelf-preview-settings";
 const PREVIEW_DEFAULTS = { hidden: [1013, 1014] }; // two "finished" games already hidden
 
+// Stand-in for the Wikidata answers the Python backend would get (series by Steam app ID).
+const WIKIDATA: Record<number, string[]> = { 1001: ["Lantern Saga"], 1008: ["Lantern Saga"] };
+(window as any).__seriesLookups = [];
+const seriesAnswer = (ids?: number[]) => {
+  if (ids) (window as any).__seriesLookups.push(ids);
+  const out: Record<string, string[]> = {};
+  for (const id of ids ?? Object.keys(WIKIDATA).map(Number)) out[id] = WIKIDATA[id] ?? [];
+  return out;
+};
+
 const backend: Record<string, (...args: any[]) => any> = {
+  get_series: () => ({}),
+  lookup_series: (ids: number[]) => seriesAnswer(ids),
   get_settings: () => {
     try {
       return JSON.parse(localStorage.getItem(KEY) ?? "null") ?? PREVIEW_DEFAULTS;

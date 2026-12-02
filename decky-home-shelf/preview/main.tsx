@@ -16,6 +16,7 @@ const overviews = GAMES.map((g: any) => {
     visible_in_game_list: true,
     rt_last_time_played: g.hoursAgo == null ? 0 : nowSec - g.hoursAgo * 3600,
     // Bought: the never-played ones most recently, the rest in an order unrelated to play order.
+    rt_original_release_date: Math.floor(Date.UTC(g.released ?? 2010 + (g.appid % 12), 3, 1) / 1000),
     rt_purchased_time: g.shortcut ? 0 : nowSec - 86400 * (g.hoursAgo == null ? 2 + (g.appid % 7) : 10 + ((g.appid * 37) % 900)),
     minutes_playtime_forever: g.minutes,
     local_per_client_data: { installed: true },
@@ -61,6 +62,11 @@ const FAMILY: Record<number, string> = { 2000002: "Sam", 3000003: "Alex" };
 for (const o of overviews as any[]) {
   o.owner_account_id = [1004, 1008, 1101, 1105].includes(o.appid) ? 2000002 : [1010, 1102, 1202].includes(o.appid) ? 3000003 : ME;
 }
+
+// Steam's own franchise data for two games (Tidebound and Thunder Run: "STORM COAST").
+(window as any).appDetailsStore = {
+  GetAssociations: (id: number) => ([1003, 1012].includes(id) ? { rgFranchises: [{ strName: "STORM COAST", strURL: "" }] } : { rgFranchises: [] }),
+};
 
 // Steam collections in the preview.
 const coll = (id: string, name: string, appids: number[]) => ({ id, displayName: name, apps: new Set(appids) });
