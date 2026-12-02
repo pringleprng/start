@@ -37,8 +37,8 @@ right too. A game with no box art shows its wide header art instead.
 | Select a game: straight to its Library page | Quick Access, themed |
 |---|---|
 | ![](screenshots/game-page.jpg) | ![](screenshots/quick-access.jpg) |
-| **Down into the library: the background follows** | **Up from the recent row: the bars come back** |
-| ![](screenshots/home-selected.jpg) | ![](screenshots/bars-shown.jpg) |
+| **Down into the library: the background follows** | **All the way up: the top bar, with Steam's bar above** |
+| ![](screenshots/home-selected.jpg) | ![](screenshots/top-bar.jpg) |
 | **Idle: art fades to black, covers dim** | **☰ Options on a game** |
 | ![](screenshots/idle.jpg) | ![](screenshots/options-menu.jpg) |
 
