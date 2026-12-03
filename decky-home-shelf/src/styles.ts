@@ -152,7 +152,7 @@ export const CSS = `
 .hs-tile-art.hs-img-loaded { opacity: 1; }
 .hs-tile-art-wide { object-fit: contain; }
 
-/* a combined collection: its games' covers two by two, on a little stack */
+/* a combined cover: its games' box art two by two, edged like any other cover */
 .hs-group-art {
   position: absolute; inset: 0;
   display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 2px;
@@ -161,12 +161,6 @@ export const CSS = `
 .hs-group-n2 { grid-template-columns: 1fr; }
 .hs-group-n3 .hs-group-cell:first-child { grid-column: 1 / span 2; }
 .hs-group-cell { position: relative; overflow: hidden; }
-.hs-tile.hs-group {
-  box-shadow: 0 0 0 1px rgba(168,85,247,.35), 5px -5px 0 -1px #1a0d30, 10px -10px 0 -2px #0f071d;
-}
-.hs-tile.hs-group.hs-focused, .hs-tile.hs-group.gpfocus {
-  box-shadow: 0 0 0 3px #a855f7, 0 0 24px 2px rgba(168,85,247,.55), 6px -6px 0 0 #1a0d30, 11px -11px 0 -1px #0f071d;
-}
 
 /* a series, opened: its games oldest first, over black */
 .hs-sheet {
