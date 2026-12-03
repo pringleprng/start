@@ -79,6 +79,9 @@ html, body { margin: 0; background: #000; }
 .mock-field-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .mock-label { font-size: 15px; color: #dcdedf; }
 .mock-desc { font-size: 12px; color: #8b929a; margin-top: 3px; line-height: 1.35; }
+.mock-textfield .mock-input { width: 100%; box-sizing: border-box; height: 34px; margin-top: 6px; background: #1e2329; color: #dfe3e6; border: 1px solid #3a4250; border-radius: 3px; padding: 0 8px; font: inherit; outline: none; }
+.mock-textfield .mock-input.gpfocus { border-color: #9bc4ff; }
+.mock-disabled { opacity: .4; }
 .mock-value { font-size: 14px; color: #dcdedf; }
 .mock-toggle { width: 44px; height: 22px; border-radius: 11px; background: #3d4450; position: relative; flex: none; overflow: hidden; }
 .mock-toggle-rail { position: absolute; inset: 0; }

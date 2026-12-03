@@ -45,6 +45,15 @@ export const openStore = () =>
     () => Navigation.NavigateToSteamWeb("https://store.steampowered.com/"),
   );
 
+/** The Steam Store's search results for what you typed. */
+export const openStoreSearch = (query: string) => {
+  const url = `https://store.steampowered.com/search/?term=${encodeURIComponent(query.trim())}`;
+  return first(
+    () => call(steamNavigator(), "SteamWeb", url),
+    () => Navigation.NavigateToSteamWeb(url),
+  );
+};
+
 export const openMedia = () =>
   first(
     () => {

@@ -25,20 +25,33 @@ themes Steam's whole Game Mode UI black with purple highlights:
   closes. Series come from these places, most precise first (a game joins the most precise one it
   shares with another game):
   1. **Wikidata**, the free, open database behind Wikipedia ("part of the series", by Steam app ID).
-  2. **Steam's own "Franchise"**, set by each game's publisher, from Steam's store.
+  2. **Steam's own "Franchise"**, set by each game's publisher, from Steam's store. Only used when
+     the franchise name is in the game's own name and Wikidata doesn't place the game in a series,
+     so a publisher's catch-all label doesn't lump unrelated games together.
   3. **Numbered titles**: "FINAL FANTASY", "FINAL FANTASY II" … or "Portal" and "Portal 2". Games
      that only share a prefix ("Warhammer 40,000: …", "STAR WARS™: …") aren't grouped by title.
   1 and 2 are looked up once per game from your machine, no account or key, sending only Steam app
   IDs; answers are kept in `~/homebrew/settings/home-shelf/series.json` and refreshed after 30
-  days. You stay in charge: Quick Access lists every series found with a switch, ☰ › "Show these
+  days. You stay in charge: Quick Access lists every series found with a switch and where it came
+  from (from Wikidata, Steam franchise, numbered titles), ☰ › "Show these
   games separately" on a series cover splits it, and ☰ › "Take out of this series" on a game inside
   an opened series takes just that one out (Quick Access can put it back).
 - **Combine collections into one cover.** Pick any of your Steam collections in Quick Access ›
   Home Shelf › **Combine games** and its games show as a single cover in your library (the bottom
   part of Home). Selecting it opens the collection in your Library. The recently played row keeps
   every game separate.
+- **Group every game with a word in its name.** Quick Access › Home Shelf › **Keyword groups**: type
+  a word (for example "Futanari") and every game with that word in its name shows as one cover in
+  your library, opening like a series. Or press ☰ on a game › **Group by a word in this name...**
+  and pick one of its words (it shows how many games share each), no typing needed. Whole words
+  only, ignoring capitals and accents, plurals and joined-up names count ("Futanari's",
+  "FutanariQuest"); "Run" doesn't catch "Runner". End the word with `*` to match the start of words
+  instead ("Futa*"). The recently played row keeps every game separate. ☰ › "Remove this group" on
+  the cover undoes it, and ☰ › "Take out of this group" on a game inside takes just that one out.
 - **Go all the way up for a slim one-line top bar**: icons for the Library, Store, Media, Downloads,
-  Friends and Settings, a search bar, a Quick Access button (opens straight to Decky, where Home
+  Friends and Settings, a search bar (press A on it and Steam's on-screen keyboard comes up; your
+  games show under it as you type, best match first, with a "Search the Steam Store" button at the
+  end; down goes into the results, B clears), a Quick Access button (opens straight to Decky, where Home
   Shelf's settings are), then your profile (your avatar), notifications, the CPU and GPU
   temperatures, the clock and the battery on the right. It replaces Steam's own top bar on Home
   and is out of sight until you go up to it.
@@ -81,6 +94,8 @@ right too. A game with no box art shows its wide header art instead.
 | ![](screenshots/home-selected.jpg) | ![](screenshots/top-bar.jpg) |
 | **Idle: art fades to black, covers dim** | **☰ Options on a game** |
 | ![](screenshots/idle.jpg) | ![](screenshots/options-menu.jpg) |
+| **Search: your games as you type, then the Store** | |
+| ![](screenshots/search.jpg) | |
 
 Combine games, Family libraries and the hidden list, further down in Quick Access:
 
@@ -152,13 +167,15 @@ Without SSH: copy `home-shelf.zip` (prebuilt in this folder; `./install.sh --zip
 | **A** / tap | Goes straight to the game's page in your Library (launch it from there) |
 | **D-pad** | Box to box. The recent row goes right all the way back to the oldest game you've played. In the library, left/right carry on onto the row above/below and up/down keep the column. Up from the library goes to the recent row, up from there to the top bar |
 | **X** | Hides it from Home |
-| **☰** | Menu: Game page, Hide from Home (on a series or collection: Open, Show these games separately) |
+| **☰** | Menu: Game page, Group by a word in this name, Hide from Home (on a series, word group or collection: Open, Show these games separately / Remove this group) |
 | **Up** on the recent row | The top bar: Library, Store, Media, Downloads, Friends, Settings, search, Quick Access, profile, notifications |
 
 **Quick Access (⋯) › Decky › Home Shelf** has:
 - Home Shelf on/off (off = Steam's normal Home)
-- **Combine games** (library only): group game series on/off, one switch per series found, one
-  switch per Steam collection
+- **Keyword groups**: type a word to group every game with it in its name; each group listed with
+  its size and **Remove group**
+- **Combine games** (library only): group game series on/off, one switch per series found (with
+  where it came from), one switch per Steam collection
 - **Family libraries**: one switch per family member sharing games with you
 - the recently played row on/off, library box art per row (3 to 8, 5 by default), non-Steam games
 - auto-hide the top and bottom bars

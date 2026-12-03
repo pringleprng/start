@@ -64,10 +64,26 @@ export const CSS = `
   box-shadow: 0 0 0 1px #261843;
 }
 .hs-avatar img { width: 26px; height: 26px; border-radius: 50%; opacity: .8; filter: saturate(.75); }
+/* The search bar: Steam's own text field (so A brings up the on-screen keyboard), stripped down
+   to just the text, with our icon in front. */
+.hs-search { position: relative; padding-left: 0; cursor: text; }
+.hs-search-icon { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.hs-search > :not(.hs-search-icon), .hs-search > :not(.hs-search-icon) * {
+  margin: 0 !important; padding: 0 !important; min-height: 0 !important; min-width: 0 !important;
+  background: transparent !important; border: 0 !important; box-shadow: none !important;
+}
+.hs-search > :not(.hs-search-icon) { width: 100%; height: 100%; }
+.hs-search *::before, .hs-search *::after { display: none !important; }
+.hs-search:not(#hs-none) input {   /* :not(#..) so it wins over the reset above */
+  display: block; width: 100% !important; height: 30px !important; line-height: 30px !important; box-sizing: border-box;
+  padding: 0 12px 0 36px !important; color: #d9c9f5 !important; font-size: 14px !important;
+  font-family: "Motiva Sans", "Noto Sans", Arial, sans-serif !important; outline: none !important; caret-color: #a855f7;
+}
+.hs-search:not(#hs-none) input::placeholder { color: #6e5d93 !important; opacity: 1; }
 .hs-search + .hs-topbtn { margin-left: 6px; }
 .hs-push { margin-left: auto !important; }
 .hs-topbtn.hs-focused, .hs-topbtn.gpfocus, .hs-topbtn:hover,
-.hs-search.hs-focused, .hs-search.gpfocus, .hs-search:hover {
+.hs-search.hs-focused, .hs-search.gpfocus, .hs-search:hover, .hs-search:focus-within {
   background: #1e0b3a; color: #e4d4ff;
   box-shadow: 0 0 0 1.5px #a855f7, 0 0 12px rgba(168,85,247,.35);
 }
@@ -167,6 +183,23 @@ export const CSS = `
 }
 .hs-sheet-tile { width: 196px; animation: hs-pop .32s cubic-bezier(.2, .8, .2, 1) backwards; }
 @keyframes hs-pop { from { opacity: 0; transform: translateY(14px) scale(.94); } to { opacity: 1; transform: none; } }
+
+/* search results: under the top bar, over black */
+.hs-results {
+  position: absolute; left: 0; right: 0; top: 50px; bottom: 0; z-index: 5;
+  overflow-y: auto; scrollbar-width: none;
+  background: rgba(0,0,0,.96);
+  animation: hs-fade .15s ease both;
+}
+.hs-results::-webkit-scrollbar { display: none; }
+.hs-results-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 22px; padding: 22px 48px 48px; }
+.hs-result-store {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  padding: 0 12px; text-align: center; color: #9783c4; background: #07030d;
+  box-shadow: 0 0 0 1px rgba(168,85,247,.35);
+  font: 500 13px/1.3 "Motiva Sans", "Noto Sans", Arial, sans-serif;
+}
+.hs-result-store.hs-focused, .hs-result-store.gpfocus { color: #e4d4ff; background: #1e0b3a; }
 
 /* ---------- idle: fade the art away, dim the boxes ---------- */
 .hs-idle .hs-backdrop { opacity: 0; }

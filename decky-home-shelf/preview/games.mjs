@@ -30,6 +30,15 @@ GAMES.push(
   { appid: 1304, name: "Hollow Kings: Embers", released: 2021, hoursAgo: 1700, minutes: 420, motif: "mountains", palette: ["#150806", "#8a3b22", "#ffd0b0", "#4f2016", "#2c120c", "#120605"] },
 );
 
+// A Steam franchise that is in the names (grouped), and three games that share a word (for a keyword group).
+GAMES.push(
+  { appid: 1305, name: "Cinder Vale: Origins", released: 2017, hoursAgo: 1900, minutes: 900, motif: "mountains", palette: ["#1a0b05", "#a4461c", "#ffcf9a", "#5e2410", "#33140a", "#160803"] },
+  { appid: 1306, name: "Cinder Vale Tactics", released: 2020, hoursAgo: 2000, minutes: 700, motif: "forest", palette: ["#12060a", "#8a2c3f", "#ffb3c4", "#4d1624", "#2b0c14", "#110408"] },
+  { appid: 1307, name: "Dungeon Bakery", released: 2021, hoursAgo: 2050, minutes: 300, motif: "city", palette: ["#140c04", "#9a6a28", "#ffe2a8", "#5a3a14", "#33200a", "#140c03"] },
+  { appid: 1308, name: "Tiny Dungeon Run", released: 2022, hoursAgo: 2150, minutes: 200, motif: "planet", palette: ["#07101a", "#2a6a9a", "#bfe6ff", "#164060", "#0c2438", "#050b12"] },
+  { appid: 1309, name: "Dungeon Tides", released: 2023, hoursAgo: 2250, minutes: 410, motif: "sea", palette: ["#03121a", "#1d7d8f", "#c9fbff", "#0e4652", "#082a33", "#020c10"] },
+);
+
 // Bought recently but never played: they show up near the top of the library, not in the recent row.
 GAMES.push(
   { appid: 1201, name: "Moonlit Forge", hoursAgo: null, minutes: 0, motif: "mountains", serif: true, palette: ["#0d0a1f", "#4b3a8f", "#d9c8ff", "#2e2361", "#1b1440", "#0b0820"] },

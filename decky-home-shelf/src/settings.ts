@@ -10,6 +10,8 @@ export interface Settings {
   hiddenLenders: number[];
   /** Steam collections (IDs) shown as one cover on Home instead of each game. */
   combined: string[];
+  /** Your own groups: every game with this word in its name shows as one cover ("Futanari"). */
+  keywordGroups: string[];
   /** Show each game series (Halo, Final Fantasy, ...) as one cover. */
   groupSeries: boolean;
   /** Series (keys) you chose to show as separate games again. */
@@ -44,6 +46,7 @@ export const DEFAULTS: Settings = {
   hidden: [],
   hiddenLenders: [],
   combined: [],
+  keywordGroups: [],
   groupSeries: true,
   splitSeries: [],
   ungrouped: [],
@@ -69,6 +72,20 @@ const clamp = (v: unknown, min: number, max: number, fallback: number) =>
 
 const bool = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
 
+/** Keywords: trimmed, up to 40 characters, no repeats (ignoring case). */
+export function words(v: unknown): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const w of Array.isArray(v) ? v : []) {
+    if (typeof w !== "string") continue;
+    const t = w.replace(/\s+/g, " ").trim().slice(0, 40);
+    if (!t || seen.has(t.toLowerCase())) continue;
+    seen.add(t.toLowerCase());
+    out.push(t);
+  }
+  return out;
+}
+
 function normalize(raw: Partial<Settings> | null | undefined): Settings {
   const s = raw ?? {};
   const hidden = Array.isArray(s.hidden)
@@ -85,6 +102,7 @@ function normalize(raw: Partial<Settings> | null | undefined): Settings {
     hidden,
     hiddenLenders,
     combined,
+    keywordGroups: words(s.keywordGroups),
     groupSeries: bool(s.groupSeries, DEFAULTS.groupSeries),
     splitSeries: Array.isArray(s.splitSeries) ? Array.from(new Set(s.splitSeries.filter((k) => typeof k === "string" && k))) : [],
     ungrouped: Array.isArray(s.ungrouped) ? Array.from(new Set(s.ungrouped.filter((n) => typeof n === "number" && Number.isFinite(n)))) : [],

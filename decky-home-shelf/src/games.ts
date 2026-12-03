@@ -320,7 +320,31 @@ export function getCollections(): SteamCollectionInfo[] {
 export interface Entry {
   key: string;
   game: Game;
-  group?: { kind: "collection" | "series"; id: string; name: string; games: Game[] };
+  group?: { kind: GroupKind; id: string; name: string; games: Game[] };
+}
+/** A keyword group you made, a Steam collection you combined, or a game series found automatically. */
+export type GroupKind = "keyword" | "collection" | "series";
+/** Where a series was found. */
+export type SeriesSource = "wikidata" | "steam" | "title";
+
+/** A name made comparable: lower case, no accents or ™, punctuation as spaces. */
+export const plain = (s: string) =>
+  s
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[™®©]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+/**
+ * Whether a game's own name says it's part of a series: "Halo" in "Halo: Reach", "Final Fantasy"
+ * in "FINAL FANTASY VII". A publisher's franchise that isn't in the name ("Kagura Games") isn't.
+ */
+function nameCarries(gameName: string, series: string): boolean {
+  const s = seriesKey(series).replace(/^the /, "");
+  if (s.length < 2) return false;
+  return ` ${plain(gameName).replace(/^the /, "")} `.includes(` ${s} `);
 }
 
 /**
@@ -329,16 +353,23 @@ export interface Entry {
  * title is numbered or is the base game itself). A game joins the most precise one that it shares
  * with at least one other game. Games you took out of their series, and non-Steam games' store
  * data, are left out.
+ *
+ * To keep unrelated games apart: a Steam franchise only counts when the game's own name carries
+ * it (publishers often use "franchise" for everything they sell, "Kagura Games" and the like), and
+ * a game that Wikidata puts in a series never falls back to a broader Steam franchise (two
+ * different Tom Clancy's series don't become one "Tom Clancy's" cover).
  */
 export function seriesOf(
   games: Game[],
   skip: Set<string> = new Set(),
   ungrouped: Set<number> = new Set(),
-): { of: Map<number, string>; names: Map<string, string> } {
+): { of: Map<number, string>; names: Map<string, string>; sources: Map<string, SeriesSource> } {
   const pool = games.filter((g) => !ungrouped.has(g.appid));
   const names = new Map<string, string>();
-  const note = (k: string, n: string) => {
+  const sources = new Map<string, SeriesSource>();
+  const note = (k: string, n: string, source: SeriesSource) => {
     if (!names.has(k)) names.set(k, niceName(n));
+    if (!sources.has(k)) sources.set(k, source);
   };
   // Title groups: only real series (a numbered game or the base game itself among them).
   const titles = new Map<number, { key: string; name: string }>();
@@ -354,18 +385,19 @@ export function seriesOf(
   const members = new Map<string, Set<number>>();
   for (const g of pool) {
     const keys: string[] = [];
-    const add = (n: string) => {
+    const add = (n: string, source: SeriesSource) => {
       const k = seriesKey(n);
       if (!k || keys.includes(k)) return;
       keys.push(k);
-      note(k, n);
+      note(k, n, source);
     };
     if (!g.isShortcut) {
-      wikidataSeries(g.appid).forEach(add);
-      steamFranchises(g.appid).forEach(add);
+      const wd = wikidataSeries(g.appid);
+      wd.forEach((n) => add(n, "wikidata"));
+      if (!wd.length) steamFranchises(g.appid).filter((n) => nameCarries(g.name, n)).forEach((n) => add(n, "steam"));
     }
     const t = titles.get(g.appid);
-    if (t && titleStrong.get(t.key)) add(t.name);
+    if (t && titleStrong.get(t.key)) add(t.name, "title");
     cands.set(g.appid, keys);
     for (const k of keys) {
       if (!members.has(k)) members.set(k, new Set());
@@ -393,28 +425,128 @@ export function seriesOf(
   const sizes = new Map<string, number>();
   for (const k of of.values()) sizes.set(k, (sizes.get(k) ?? 0) + 1);
   for (const [id, k] of of) if ((sizes.get(k) ?? 0) < 2) of.delete(id);
-  return { of, names };
+  return { of, names, sources };
 }
 
-/** Series found in the whole library (for Quick Access), biggest first. */
-export function detectSeries(settings: Settings): { key: string; name: string; games: number }[] {
-  const { of, names } = seriesOf(getLibrary(settings), new Set(), new Set(settings.ungrouped));
+/** Series found in the library (for Quick Access), biggest first, with where each was found. */
+export function detectSeries(settings: Settings): { key: string; name: string; games: number; source: SeriesSource }[] {
+  // Games already in one of your keyword groups aren't part of a series cover.
+  const inKeyword = keywordHome(getLibrary(settings), settings);
+  const { of, names, sources } = seriesOf(
+    getLibrary(settings).filter((g) => !inKeyword.has(g.appid)),
+    new Set(),
+    new Set(settings.ungrouped),
+  );
   const counts = new Map<string, number>();
   for (const k of of.values()) counts.set(k, (counts.get(k) ?? 0) + 1);
-  return Array.from(counts, ([key, games]) => ({ key, games, name: names.get(key) ?? key })).sort(
+  return Array.from(counts, ([key, games]) => ({ key, games, name: names.get(key) ?? key, source: sources.get(key) ?? "title" })).sort(
     (a, b) => b.games - a.games || a.name.localeCompare(b.name),
   );
 }
 
+/** Scripts written without spaces between words: there, a keyword is found anywhere in the name. */
+const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
+
+/** What identifies a keyword group: "Futanari", "futanari" and "FUTANARI" are the same group. */
+export const keywordId = (word: string) => plain(word.replace(/\*+\s*$/, "")) + (/\*\s*$/.test(word) ? "*" : "");
+
+/**
+ * Matches names with `word` in them as a whole word: "futanari" finds "Futanari Lovers",
+ * "FUTANARI ISLAND 2", "Futanari's Day" and "FutanariQuest", but "run" doesn't find "Ruin Runner"
+ * and "art" doesn't find "Smart". A plain plural counts ("futanaris"). Ending the word with *
+ * matches the start of words instead ("futa*" finds "Futanari"). Case and accents don't matter.
+ */
+export function keywordMatcher(word: string): (name: string) => boolean {
+  const id = keywordId(word);
+  const prefix = id.endsWith("*");
+  const w = prefix ? id.slice(0, -1) : id;
+  if (!w) return () => false;
+  if (NO_SPACES.test(w)) {
+    const bare = w.replace(/ /g, "");
+    return (name: string) => plain(name).replace(/ /g, "").includes(bare);
+  }
+  const pattern = w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(^| )${pattern}${prefix ? "" : "(s|es)?( |$)"}`);
+  // Also try the name with joined-up words split apart: "FutanariQuest" -> "Futanari Quest".
+  return (name: string) => re.test(plain(name)) || re.test(plain(name.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")));
+}
+
+/** Which keyword group each game goes in (the first of your words its name has). */
+function keywordHome(games: Game[], settings: Settings): Map<number, string> {
+  const home = new Map<number, string>();
+  if (!settings.keywordGroups.length) return home;
+  const ungrouped = new Set(settings.ungrouped);
+  const matchers = settings.keywordGroups.map((w) => [w, keywordMatcher(w)] as const);
+  for (const g of games) {
+    if (ungrouped.has(g.appid)) continue;
+    const hit = matchers.find(([, m]) => m(g.name));
+    if (hit) home.set(g.appid, hit[0]);
+  }
+  return home;
+}
+
+/** How many library games each of your keywords finds (for Quick Access). */
+export function keywordCounts(settings: Settings): Map<string, number> {
+  const counts = new Map(settings.keywordGroups.map((w) => [w, 0]));
+  for (const w of keywordHome(getLibrary(settings), settings).values()) counts.set(w, (counts.get(w) ?? 0) + 1);
+  return counts;
+}
+
+const STOP_WORDS = new Set(
+  "the and for with from game games edition remastered remaster definitive deluxe complete ultimate collection bundle pack simulator vol volume part chapter episode season of in on to an a".split(" "),
+);
+/**
+ * Words in a game's name worth grouping by ("Futanari" in "Futanari Lovers 2"), with how many
+ * library games have each, most first. Only words two or more games share.
+ */
+export function wordsToGroupBy(name: string, settings: Settings): { word: string; games: number }[] {
+  const lib = getLibrary(settings, { includeHidden: true });
+  const seen = new Set<string>();
+  const out: { word: string; games: number }[] = [];
+  for (const raw of name.replace(/[™®©]/g, "").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").split(/[^\p{L}\p{N}']+/u)) {
+    const word = raw.replace(/^'+|'+$/g, "");
+    const key = plain(word);
+    if (key.length < 3 || STOP_WORDS.has(key) || /^\d+$/.test(key) || /^[ivxlc]+$/.test(key) || seen.has(key)) continue;
+    seen.add(key);
+    const m = keywordMatcher(key);
+    const games = lib.filter((g) => m(g.name)).length;
+    if (games >= 2) out.push({ word: niceName(word), games });
+  }
+  return out.sort((a, b) => b.games - a.games).slice(0, 8);
+}
+
+/**
+ * Games whose names match what you typed, best first: names that start with it, then ones with a
+ * word that starts with it, then the rest; most recently played first among equals.
+ */
+export function searchGames(query: string, games: Game[], limit = 48): Game[] {
+  const q = plain(query);
+  if (!q) return [];
+  const words = q.split(" ");
+  const scored: { g: Game; score: number }[] = [];
+  for (const g of games) {
+    const n = plain(g.name);
+    if (!words.every((w) => n.includes(w))) continue;
+    const padded = ` ${n}`;
+    const score = n.startsWith(q) ? 0 : padded.includes(` ${q}`) ? 1 : words.every((w) => padded.includes(` ${w}`)) ? 2 : 3;
+    scored.push({ g, score });
+  }
+  return scored
+    .sort((a, b) => a.score - b.score || b.g.lastPlayed - a.g.lastPlayed || a.g.name.localeCompare(b.g.name))
+    .slice(0, limit)
+    .map((x) => x.g);
+}
+
 /**
  * Turns a sorted list of games (the library, newest bought first) into entries, folding each
- * combined collection, then each game series, into one entry where its first member would have
- * been. (The recently played row doesn't use this: it keeps every game separate.)
- * A game in several combined collections goes into the first one you combined; collections win
- * over series. A group with only one game showing is just that game.
+ * keyword group, combined collection, then game series, into one entry where its first member
+ * would have been. (The recently played row doesn't use this: it keeps every game separate.)
+ * Your keyword groups come first, then collections (the first one you combined), then series.
+ * A group with only one game showing is just that game.
  */
 export function combine(games: Game[], settings: Settings): Entry[] {
-  const home = new Map<number, { kind: "collection" | "series"; id: string; name: string }>();
+  const home = new Map<number, { kind: GroupKind; id: string; name: string }>();
+  for (const [appid, word] of keywordHome(games, settings)) home.set(appid, { kind: "keyword", id: keywordId(word), name: niceName(word.replace(/\*+\s*$/, "")) });
   if (settings.combined.length) {
     const collections = new Map(getCollections().map((c) => [c.id, c]));
     for (const id of settings.combined) {
@@ -437,7 +569,7 @@ export function combine(games: Game[], settings: Settings): Entry[] {
       out.push({ key: String(g.appid), game: g });
       continue;
     }
-    const key = `${h.kind === "collection" ? "c" : "s"}:${h.id}`;
+    const key = `${h.kind === "collection" ? "c" : h.kind === "keyword" ? "k" : "s"}:${h.id}`;
     const existing = groups.get(key);
     if (existing) existing.group!.games.push(g);
     else {

@@ -126,7 +126,11 @@ export const Focusable = forwardRef<HTMLDivElement, any>(function Focusable(prop
         onBlur?.(e);
       }}
       onKeyDown={(e) => {
-        if (e.target !== e.currentTarget) return;
+        // Keys typed in a text box reach the Focusable around it (like the D-pad on a Steam text
+        // field), once.
+        const fromInput = (e.target as HTMLElement).tagName === "INPUT" && !(e.nativeEvent as any).__mockHandled;
+        if (e.target !== e.currentTarget && !fromInput) return;
+        (e.nativeEvent as any).__mockHandled = true;
         // Arrow keys stand in for the D-pad. Like Steam, the component's onGamepadDirection gets
         // first go; only if it doesn't prevent the default does the mock do its own (deliberately
         // dumb) move, so the preview shows whether the plugin handles a direction itself.
@@ -140,7 +144,7 @@ export const Focusable = forwardRef<HTMLDivElement, any>(function Focusable(prop
           }
         }
         if (e.key === "Enter") onActivate?.(e);
-        if (e.key === "Escape" || e.key === "Backspace") onCancelButton?.(e);
+        if (e.key === "Escape" || (e.key === "Backspace" && !fromInput)) onCancelButton?.(e);
         if (e.key === "x") onSecondaryButton?.(e);
         if (e.key === "m") (onMenuButton ?? onOptionsButton)?.(e);
       }}
@@ -185,14 +189,16 @@ export function Menu({ label, children }: { label: string; children?: ReactNode 
   );
 }
 
-export function MenuItem({ children, onSelected, tone }: { children?: ReactNode; onSelected?: () => void; tone?: string }) {
+export function MenuItem({ children, onSelected, tone, disabled }: { children?: ReactNode; onSelected?: () => void; tone?: string; disabled?: boolean }) {
   return (
     <div
-      className={`mock-menu-item ${ctx.contextMenuItem}${tone === "destructive" ? " mock-destructive" : ""}`}
+      className={`mock-menu-item ${ctx.contextMenuItem}${tone === "destructive" ? " mock-destructive" : ""}${disabled ? " mock-disabled" : ""}`}
       tabIndex={0}
+      aria-disabled={disabled || undefined}
       onFocus={(e) => e.currentTarget.classList.add(ctx.Focused)}
       onBlur={(e) => e.currentTarget.classList.remove(ctx.Focused)}
       onClick={() => {
+        if (disabled) return;
         closeMenu();
         onSelected?.();
       }}
@@ -261,14 +267,41 @@ export function SliderField({ label, value, min = 0, max = 100, showValue, value
   );
 }
 
-export function ButtonItem({ label, description, children, onClick }: any) {
+export function ButtonItem({ label, description, children, onClick, disabled }: any) {
   return (
     <div className={field}>
       {label && <div className="mock-label">{label}</div>}
       {description && <div className="mock-desc">{description}</div>}
-      <button className="DialogButton mock-button" {...gpfocus} onClick={onClick}>
+      <button className="DialogButton mock-button" {...gpfocus} disabled={disabled} onClick={onClick}>
         {children}
       </button>
+    </div>
+  );
+}
+
+// ---------- text field (Steam's: pressing A on it brings up the on-screen keyboard) ----------
+export function TextField({ label, description, value, onChange, placeholder, onKeyDown, bShowClearAction: _c, focusOnMount: _f, ...rest }: any) {
+  return (
+    <div className={`mock-textfield${label ? ` ${field}` : ""}`}>
+      {label && <div className="mock-label">{label}</div>}
+      <input
+        {...rest}
+        className="mock-input"
+        type="text"
+        value={value ?? ""}
+        placeholder={placeholder}
+        onChange={onChange}
+        onKeyDown={onKeyDown}
+        onFocus={(e) => {
+          e.currentTarget.classList.add("gpfocus");
+          rest.onFocus?.(e);
+        }}
+        onBlur={(e) => {
+          e.currentTarget.classList.remove("gpfocus");
+          rest.onBlur?.(e);
+        }}
+      />
+      {description && <div className="mock-desc">{description}</div>}
     </div>
   );
 }

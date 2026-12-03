@@ -3,13 +3,23 @@ const KEY = "home-shelf-preview-settings";
 const PREVIEW_DEFAULTS = { hidden: [1013, 1014] }; // two "finished" games already hidden
 
 // Stand-in for what the Python backend would get: Wikidata series and Steam store franchises.
-const WIKIDATA: Record<number, string[]> = { 1001: ["Lantern Saga"], 1008: ["Lantern Saga"] };
-const STEAM_FRANCHISE: Record<number, string[]> = { 1003: ["STORM COAST"], 1012: ["STORM COAST"] };
+// Lantern Saga: a Wikidata series. Cinder Vale: a Steam franchise that's in the games' names.
+// Storm Coast: a publisher's brand used as "franchise" for unrelated games (not in their names).
+// Hollow Kings: Wikidata puts Ashes in its own series, so it doesn't fall back into the franchise.
+const WIKIDATA: Record<number, string[]> = { 1001: ["Lantern Saga"], 1008: ["Lantern Saga"], 1303: ["Hollow Kings: Ashes"] };
+const STEAM_FRANCHISE: Record<number, string[]> = {
+  1003: ["STORM COAST"],
+  1012: ["STORM COAST"],
+  1305: ["CINDER VALE"],
+  1306: ["CINDER VALE"],
+  1303: ["Hollow Kings"],
+  1304: ["Hollow Kings"],
+};
 (window as any).__seriesLookups = [];
 const seriesAnswer = (ids?: number[]) => {
   if (ids) (window as any).__seriesLookups.push(ids);
   const out: Record<string, { series: string[]; steam: string[] }> = {};
-  for (const id of ids ?? Object.keys(WIKIDATA).map(Number)) out[id] = { series: WIKIDATA[id] ?? [], steam: STEAM_FRANCHISE[id] ?? [] };
+  for (const id of ids ?? [...new Set([...Object.keys(WIKIDATA), ...Object.keys(STEAM_FRANCHISE)].map(Number))]) out[id] = { series: WIKIDATA[id] ?? [], steam: STEAM_FRANCHISE[id] ?? [] };
   return out;
 };
 

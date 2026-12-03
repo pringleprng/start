@@ -84,6 +84,17 @@ await settle(page, 300);
 await shot(page, "options-menu.jpg");
 await page.close();
 
+// 4a. The search bar: type and your games show under it, with a Steam Store search at the end.
+page = await open();
+await page.locator(".hs-search input").focus();
+await settle(page, 400);
+await page.keyboard.type("star", { delay: 60 });
+await settle(page, 500);
+await page.locator(".hs-result").first().focus();
+await settle(page, 1200);
+await shot(page, "search.jpg");
+await page.close();
+
 // 5. Select a game (A / tap): straight to its page in the Library, themed black + purple.
 page = await open();
 await focusTile(page, 1);

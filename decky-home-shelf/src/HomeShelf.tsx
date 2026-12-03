@@ -1,11 +1,11 @@
-import { Focusable, Menu, MenuItem, NavEntryPositionPreferences, showContextMenu } from "@decky/ui";
+import { Focusable, Menu, MenuItem, NavEntryPositionPreferences, TextField, showContextMenu } from "@decky/ui";
 import { toaster } from "@decky/api";
 import { ComponentType, ReactNode, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MdAccountCircle, MdDownload, MdMoreHoriz, MdNotifications, MdPeople, MdPhotoLibrary, MdSearch, MdSettings, MdStorefront, MdVideoLibrary } from "react-icons/md";
 import { Art } from "./Art";
 import { Bars } from "./bars";
-import { Entry, Game, artUrls, combine, getLibrary, getRecent, openGame } from "./games";
-import { myAvatarUrl, openCollection, openDownloads, openFriends, openLibrary, openMedia, openNotifications, openProfile, openQuickAccess, openSearch, openSettings, openStore } from "./nav";
+import { Entry, Game, artUrls, combine, getLibrary, getRecent, keywordId, openGame, searchGames, wordsToGroupBy } from "./games";
+import { myAvatarUrl, openCollection, openDownloads, openFriends, openLibrary, openMedia, openNotifications, openProfile, openQuickAccess, openSettings, openStore, openStoreSearch } from "./nav";
 import { useSeriesVersion, wantSeries } from "./series";
 import { getSettings, hideFromHome, updateSettings, useSettings } from "./settings";
 import { slide, where } from "./slide";
@@ -17,6 +17,44 @@ const DIR_DOWN = 10;
 const DIR_LEFT = 11;
 const DIR_RIGHT = 12;
 
+const toast = (title: string, body: string) => {
+  try {
+    toaster.toast({ title, body });
+  } catch {
+    /* toasts are a nicety */
+  }
+};
+
+/** ☰ › Group by a word in this name: the words two or more of your games share. */
+function showWordMenu(game: Game, target: EventTarget | undefined) {
+  const s = getSettings();
+  const options = wordsToGroupBy(game.name, s);
+  const have = new Set(s.keywordGroups.map(keywordId));
+  showContextMenu(
+    <Menu label="Group every game with this word" cancelText="Cancel">
+      {options.length ? (
+        options.map(({ word, games }) => (
+          <MenuItem
+            key={word}
+            disabled={have.has(keywordId(word))}
+            onSelected={() => {
+              updateSettings({ keywordGroups: [...getSettings().keywordGroups, word] });
+              toast(`Grouped: ${word}`, `${games} games with "${word}" in their name are now one cover in your library.`);
+            }}
+          >
+            {word} ({games} games)
+          </MenuItem>
+        ))
+      ) : (
+        <MenuItem disabled onSelected={() => undefined}>
+          No word in this name is shared by another game
+        </MenuItem>
+      )}
+    </Menu>,
+    target,
+  );
+}
+
 function showEntryMenu(entry: Entry, target: EventTarget | undefined, onHide: (g: Game) => void, onOpenSeries: () => void) {
   const group = entry.group;
   showContextMenu(
@@ -25,6 +63,15 @@ function showEntryMenu(entry: Entry, target: EventTarget | undefined, onHide: (g
         <MenuItem onSelected={onOpenSeries}>Open series</MenuItem>
         <MenuItem onSelected={() => updateSettings({ splitSeries: [...getSettings().splitSeries, group.id] })}>
           Show these games separately
+        </MenuItem>
+      </Menu>
+    ) : group?.kind === "keyword" ? (
+      <Menu label={group.name} cancelText="Cancel">
+        <MenuItem onSelected={onOpenSeries}>Open group</MenuItem>
+        <MenuItem
+          onSelected={() => updateSettings({ keywordGroups: getSettings().keywordGroups.filter((w) => keywordId(w) !== group.id) })}
+        >
+          Remove this group (show the games separately)
         </MenuItem>
       </Menu>
     ) : group ? (
@@ -37,6 +84,7 @@ function showEntryMenu(entry: Entry, target: EventTarget | undefined, onHide: (g
     ) : (
       <Menu label={entry.game.name} cancelText="Cancel">
         <MenuItem onSelected={() => openGame(entry.game)}>Game page</MenuItem>
+        <MenuItem onSelected={() => showWordMenu(entry.game, target)}>Group by a word in this name...</MenuItem>
         <MenuItem tone="destructive" onSelected={() => onHide(entry.game)}>
           Hide from Home (finished)
         </MenuItem>
@@ -104,12 +152,12 @@ function Backdrop({ game, blur, dim }: { game: Game | null; blur: number; dim: n
  * A series, opened: its games' box art, oldest first (Halo, Halo 2, Halo 3 ...). A goes to a
  * game's page, B (or a tap outside) closes it.
  */
-function showSheetGameMenu(game: Game, target: EventTarget | undefined) {
+function showSheetGameMenu(game: Game, target: EventTarget | undefined, kind: string | undefined) {
   showContextMenu(
     <Menu label={game.name} cancelText="Cancel">
       <MenuItem onSelected={() => openGame(game)}>Game page</MenuItem>
       <MenuItem onSelected={() => updateSettings({ ungrouped: [...getSettings().ungrouped, game.appid] })}>
-        Take out of this series
+        {kind === "keyword" ? "Take out of this group" : "Take out of this series"}
       </MenuItem>
     </Menu>,
     target,
@@ -174,13 +222,13 @@ function SeriesSheet({ entry, onClose, onFocusGame }: { entry: Entry; onClose: (
             onActivate={() => openGame(g)}
             onClick={() => openGame(g)}
             onOKActionDescription="Game page"
-            onOptionsButton={() => showSheetGameMenu(g, refs.current[i] ?? undefined)}
+            onOptionsButton={() => showSheetGameMenu(g, refs.current[i] ?? undefined, entry.group?.kind)}
             onOptionsActionDescription="Options"
-            onMenuButton={() => showSheetGameMenu(g, refs.current[i] ?? undefined)}
+            onMenuButton={() => showSheetGameMenu(g, refs.current[i] ?? undefined, entry.group?.kind)}
             onMenuActionDescription="Options"
             onContextMenu={(e: any) => {
               e.preventDefault();
-              showSheetGameMenu(g, refs.current[i] ?? undefined);
+              showSheetGameMenu(g, refs.current[i] ?? undefined, entry.group?.kind);
             }}
             onCancelButton={(e: any) => {
               e?.preventDefault?.();
@@ -240,7 +288,7 @@ function TileView({
   const hide = (g: Game) => onHide(g, section);
   const menu = () => showEntryMenu(entry, el.current ?? undefined, hide, () => onOpenSeries(entry, section));
   const open = () =>
-    group?.kind === "series" ? onOpenSeries(entry, section) : group ? openCollection(group.id) : openGame(game);
+    group?.kind === "series" || group?.kind === "keyword" ? onOpenSeries(entry, section) : group ? openCollection(group.id) : openGame(game);
 
   return (
     <Focusable
@@ -251,7 +299,7 @@ function TileView({
       preferredFocus={preferred}
       onActivate={open}
       onClick={open}
-      onOKActionDescription={group?.kind === "series" ? "Open series" : group ? "Open collection" : "Game page"}
+      onOKActionDescription={group?.kind === "series" ? "Open series" : group?.kind === "keyword" ? "Open group" : group ? "Open collection" : "Game page"}
       onSecondaryButton={group ? undefined : () => hide(game)}
       onSecondaryActionDescription={group ? undefined : "Hide from Home"}
       onOptionsButton={menu}
@@ -378,8 +426,12 @@ function glide(el: HTMLElement, to: { top?: number; left?: number }, ms = 380) {
   glides.set(el, win.requestAnimationFrame(step));
 }
 
-/** Focus without the browser snapping it into view; the glide above does the scrolling. */
-const focusEl = (el: HTMLElement | undefined | null) => el?.focus({ preventScroll: true });
+/**
+ * Focus without the browser snapping it into view; the glide above does the scrolling.
+ * For the search bar, that's the text field inside it.
+ */
+const focusEl = (el: HTMLElement | undefined | null) =>
+  (el?.classList?.contains("hs-search") ? el.querySelector("input") ?? el : el)?.focus({ preventScroll: true });
 
 type Spot = { section: Section; key: string };
 /** Where you were, so coming back to Home (e.g. B from a game page) lands on the same game. */
@@ -412,7 +464,7 @@ const TOP_ITEMS: TopItem[] = [
   { id: "downloads", Icon: MdDownload, label: "Downloads", run: () => openDownloads() },
   { id: "friends", Icon: MdPeople, label: "Friends", run: () => openFriends() },
   { id: "settings", Icon: MdSettings, label: "Settings", run: () => openSettings() },
-  { id: "search", Icon: MdSearch, label: "Search", run: (doc) => openSearch(doc) },
+  { id: "search", Icon: MdSearch, label: "Search", run: () => undefined }, // a text field: see SearchBox
   { id: "quickaccess", Icon: MdMoreHoriz, label: "Quick Access", run: () => openQuickAccess() },
   { id: "profile", Icon: MdAccountCircle, label: "My profile", run: () => openProfile() },
   { id: "notifications", Icon: MdNotifications, label: "Notifications", run: () => openNotifications() },
@@ -499,6 +551,163 @@ const GridRow = memo(function GridRow({ line, row, cols, preferredKey, setRef, o
     </Focusable>
   );
 });
+
+/**
+ * The search bar: Steam's own text field, so pressing A on it brings up the on-screen keyboard.
+ * As you type, the games that match show underneath (SearchResults). Down (or Enter) goes to them;
+ * B clears what you typed.
+ */
+const SearchBox = memo(function SearchBox({
+  index,
+  value,
+  onChange,
+  setRef,
+  onFocusSearch,
+  onTopMove,
+  onSubmit,
+}: {
+  index: number;
+  value: string;
+  onChange: (v: string) => void;
+  setRef: (key: string, el: HTMLDivElement | null) => void;
+  onFocusSearch: () => void;
+  onTopMove: (index: number, dir: number, e: Event) => void;
+  onSubmit: () => void;
+}) {
+  const ref = useCallback((node: HTMLDivElement | null) => setRef("top:search", node), []);
+  return (
+    <Focusable
+      ref={ref}
+      className={`hs-search${value ? " hs-search-typed" : ""}`}
+      onFocus={onFocusSearch}
+      onGamepadDirection={(e) => {
+        const dir = e.detail?.button;
+        if (dir === DIR_UP || dir === DIR_DOWN || dir === DIR_LEFT || dir === DIR_RIGHT) onTopMove(index, dir, e);
+      }}
+      onCancelButton={(e: any) => {
+        if (!value) return;
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        onChange("");
+      }}
+      onCancelActionDescription={value ? "Clear" : undefined}
+    >
+      <MdSearch className="hs-search-icon" size={18} />
+      <TextField
+        value={value}
+        placeholder="Search your games"
+        onChange={(e) => onChange(e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            onSubmit();
+          }
+        }}
+      />
+    </Focusable>
+  );
+});
+
+const RESULT_COLS = 7;
+/**
+ * What the search found: your games' box art, best match first (hidden ones too: search finds
+ * everything you own), and last, a button to search the Steam Store for the same words.
+ */
+function SearchResults({
+  games,
+  query,
+  setRef,
+  onBack,
+  onFocusGame,
+}: {
+  games: Game[];
+  query: string;
+  setRef: (key: string, el: HTMLDivElement | null) => void;
+  onBack: () => void;
+  onFocusGame: (g: Game | null) => void;
+}) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const refs = useRef<(HTMLDivElement | null)[]>([]);
+  const count = games.length + 1; // + the Store button
+  const move = (i: number, dir: number, e: Event) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const row = Math.floor(i / RESULT_COLS);
+    const rows = Math.ceil(count / RESULT_COLS);
+    let t = i;
+    if (dir === DIR_LEFT) t = i - 1;
+    else if (dir === DIR_RIGHT) t = i + 1;
+    else if (dir === DIR_UP) {
+      if (row === 0) return onBack();
+      t = i - RESULT_COLS;
+    } else if (dir === DIR_DOWN) t = row + 1 < rows ? Math.min(i + RESULT_COLS, count - 1) : i;
+    const el = t >= 0 && t < count ? refs.current[t] : null;
+    if (!el) return;
+    focusEl(el);
+    const box = boxRef.current;
+    if (box) {
+      const b = box.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      if (r.top < b.top + 24) glide(box, { top: box.scrollTop + r.top - b.top - 24 });
+      else if (r.bottom > b.bottom - 24) glide(box, { top: box.scrollTop + r.bottom - b.bottom + 24 });
+    }
+  };
+  const tile = (i: number, el: HTMLDivElement | null) => {
+    refs.current[i] = el;
+    setRef(`result:${i}`, el);
+  };
+  const back = (e: any) => {
+    e?.preventDefault?.();
+    e?.stopPropagation?.();
+    onBack();
+  };
+  return (
+    <div className="hs-results" ref={boxRef}>
+      <Focusable className="hs-results-grid" flow-children="row">
+        {games.map((g, i) => (
+          <Focusable
+            key={g.appid}
+            ref={(el: HTMLDivElement | null) => tile(i, el)}
+            className="hs-tile hs-result"
+            focusClassName="hs-focused"
+            noFocusRing
+            onActivate={() => openGame(g)}
+            onClick={() => openGame(g)}
+            onOKActionDescription="Game page"
+            onCancelButton={back}
+            onCancelActionDescription="Back to search"
+            onFocus={() => onFocusGame(g)}
+            onGamepadDirection={(e) => {
+              const dir = e.detail?.button;
+              if (dir === DIR_UP || dir === DIR_DOWN || dir === DIR_LEFT || dir === DIR_RIGHT) move(i, dir, e);
+            }}
+          >
+            <Art lazy urls={artUrls(g, "portrait")} className="hs-tile-art" fallback={<Art lazy urls={artUrls(g, "landscape")} className="hs-tile-art hs-tile-art-wide" />} />
+          </Focusable>
+        ))}
+        <Focusable
+          ref={(el: HTMLDivElement | null) => tile(games.length, el)}
+          className="hs-tile hs-result hs-result-store"
+          focusClassName="hs-focused"
+          noFocusRing
+          onActivate={() => openStoreSearch(query)}
+          onClick={() => openStoreSearch(query)}
+          onOKActionDescription="Search the Store"
+          onCancelButton={back}
+          onCancelActionDescription="Back to search"
+          onFocus={() => onFocusGame(null)}
+          onGamepadDirection={(e) => {
+            const dir = e.detail?.button;
+            if (dir === DIR_UP || dir === DIR_DOWN || dir === DIR_LEFT || dir === DIR_RIGHT) move(games.length, dir, e);
+          }}
+        >
+          <MdStorefront size={34} />
+          <span>Search the Steam Store</span>
+        </Focusable>
+      </Focusable>
+    </div>
+  );
+}
 
 /**
  * CPU and GPU temperatures, clock and battery for the top bar (Steam's own bar stays tucked
@@ -597,6 +806,12 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
   const seriesVersion = useSeriesVersion();
   const [sheet, setSheet] = useState<{ entry: Entry; from: string } | null>(null);
   const [sheetGame, setSheetGame] = useState<Game | null>(null);
+  // Search: what you've typed, whether the results are showing, and the result you're on.
+  const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchOpenRef = useRef(false);
+  searchOpenRef.current = searchOpen;
+  const [searchGame, setSearchGame] = useState<Game | null>(null);
   // Top row: every played game on its own. Bottom (library): series and collections combined.
   const recentGames = useSameList(
     useMemo(() => (settings.showRecent ? getRecent(settings) : []), [settings, tick]),
@@ -623,7 +838,15 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
   libraryRef.current = library;
   const selected =
     recent.find((e) => e.key === selectedKey) ?? library.find((e) => e.key === selectedKey) ?? recent[0] ?? library[0] ?? null;
-  const background = (sheet && sheetGame) || ((settings.followFocus ? selected : recent[0] ?? library[0])?.game ?? null);
+  const results = useMemo(
+    () => (query.trim() ? searchGames(query, getLibrary(settings, { includeHidden: true })) : []),
+    [query, settings, tick],
+  );
+  const showResults = searchOpen && !!query.trim();
+  const showResultsRef = useRef(false);
+  showResultsRef.current = showResults;
+  const background =
+    (sheet && sheetGame) || (showResults && searchGame) || ((settings.followFocus ? selected : recent[0] ?? library[0])?.game ?? null);
 
   // Library rows are all the same height and recent covers all the same width, so only the
   // ones near the screen need to exist.
@@ -897,8 +1120,12 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
     else afterPaint(win, apply);
   };
 
+  const closeSearch = () => {
+    if (searchOpenRef.current) setSearchOpen(false);
+  };
   const onFocusTile = useStable((entry: Entry, section: Section, index: number) => {
     lastInput.current = Date.now();
+    closeSearch();
     lastSpot = { section, key: entry.key };
     if (section === "recent") focusedRecent.current = index;
     else focusedRow.current = Math.floor(index / cols);
@@ -934,8 +1161,27 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
 
   const onFocusTop = useStable(() => {
     lastInput.current = Date.now();
+    closeSearch();
     bars.current?.show(false, true); // Steam's button hints; Home's own bar replaces Steam's top bar
     moveY(0);
+  });
+  const onFocusSearch = useStable(() => {
+    lastInput.current = Date.now();
+    setSearchOpen(true);
+    bars.current?.show(false, true);
+    moveY(0);
+  });
+  const onSearchChange = useStable((v: string) => {
+    setQuery(v);
+    setSearchOpen(true);
+  });
+  const focusFirstResult = useStable(() => focusKey("result:0"));
+  const onBackToSearch = useStable(() => focusKey("top:search"));
+  const onFocusResult = useStable((g: Game | null) => {
+    lastInput.current = Date.now();
+    setSearchOpen(true);
+    bars.current?.show(false, true);
+    if (g) setSearchGame(g);
   });
 
   const focusKey = (key: string | undefined) => (key ? focusEl(tiles.current.get(key)) : undefined);
@@ -982,6 +1228,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
       const from = tiles.current.get(`top:${TOP_ITEMS[i].id}`);
       if (dir === DIR_LEFT && i > 0) focusKey(`top:${TOP_ITEMS[i - 1].id}`);
       else if (dir === DIR_RIGHT && i + 1 < TOP_ITEMS.length) focusKey(`top:${TOP_ITEMS[i + 1].id}`);
+      else if (dir === DIR_DOWN && TOP_ITEMS[i].id === "search" && showResultsRef.current) focusFirstResult();
       else if (dir === DIR_DOWN) focusEl(nearestByX(from, recent.length ? visibleRecentEls() : firstLibraryRowEls()));
     },
   );
@@ -1068,9 +1315,22 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
         <div className="hs-shift" style={{ transform: `translate(${shift.x}px, ${shift.y}px)` }}>
         <div className="hs-page" ref={pageRef}>
           <Focusable className="hs-topbar" flow-children="row">
-            {TOP_ITEMS.map((item, i) => (
-              <TopButton key={item.id} item={item} index={i} setRef={setRef} onFocusTop={onFocusTop} onTopMove={onTopMove} />
-            ))}
+            {TOP_ITEMS.map((item, i) =>
+              item.id === "search" ? (
+                <SearchBox
+                  key={item.id}
+                  index={i}
+                  value={query}
+                  onChange={onSearchChange}
+                  setRef={setRef}
+                  onFocusSearch={onFocusSearch}
+                  onTopMove={onTopMove}
+                  onSubmit={focusFirstResult}
+                />
+              ) : (
+                <TopButton key={item.id} item={item} index={i} setRef={setRef} onFocusTop={onFocusTop} onTopMove={onTopMove} />
+              ),
+            )}
             <Status showTemps={settings.showTemps} fahrenheit={settings.fahrenheit} />
           </Focusable>
           {recent.length > 0 && (
@@ -1120,6 +1380,7 @@ export function HomeShelf({ stock }: { stock?: ReactNode }) {
         </div>
         </div>
       </div>
+      {showResults && <SearchResults games={results} query={query} setRef={setRef} onBack={onBackToSearch} onFocusGame={onFocusResult} />}
       {sheetEntry && <SeriesSheet key={sheetEntry.key} entry={sheetEntry} onClose={closeSeries} onFocusGame={setSheetGame} />}
     </div>
   );

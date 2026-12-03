@@ -1,6 +1,6 @@
-import { ButtonItem, PanelSection, PanelSectionRow, SliderField, ToggleField } from "@decky/ui";
-import { useMemo } from "react";
-import { detectSeries, getCollections, getFamilyAccounts, getGame, getRecent, timeAgo } from "./games";
+import { ButtonItem, PanelSection, PanelSectionRow, SliderField, TextField, ToggleField } from "@decky/ui";
+import { useMemo, useState } from "react";
+import { SeriesSource, detectSeries, getCollections, getFamilyAccounts, getGame, getLibrary, getRecent, keywordCounts, keywordId, keywordMatcher, timeAgo } from "./games";
 import { useSeriesVersion } from "./series";
 import { hideFromHome, showOnHome, updateSettings, useSettings } from "./settings";
 import { formatTemp, tempItems, useTemps } from "./temps";
@@ -8,6 +8,8 @@ import { formatTemp, tempItems, useTemps } from "./temps";
 const note = { fontSize: 12, lineHeight: 1.4, color: "#b9a7d1", padding: "2px 0 6px" } as const;
 
 const IDLE_STEPS = [0, 30, 60, 120, 300];
+const SOURCE: Record<SeriesSource, string> = { wikidata: "from Wikidata", steam: "Steam franchise", title: "numbered titles" };
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const idleLabel = (s: number) => (s === 0 ? "Never" : s < 60 ? `${s}s` : `${s / 60} min`);
 
 /** The Quick Access (⋯) panel: settings, and the list of games hidden from Home. */
@@ -35,6 +37,21 @@ export function Panel() {
       hiddenLenders: shown ? s.hiddenLenders.filter((id) => id !== accountId) : [...s.hiddenLenders, accountId],
     });
   const idleIndex = Math.max(0, IDLE_STEPS.indexOf(s.idleSeconds));
+  // Keyword groups: the word being typed, how many games it would group, and each group's size.
+  const [word, setWord] = useState("");
+  const library = useMemo(() => getLibrary(s), [s]);
+  const wordMatches = useMemo(() => {
+    const m = keywordMatcher(word);
+    return word.trim() ? library.filter((g) => m(g.name)).length : 0;
+  }, [word, library]);
+  const counts = useMemo(() => keywordCounts(s), [s]);
+  const haveWord = !!keywordId(word) && s.keywordGroups.some((w) => keywordId(w) === keywordId(word));
+  const addWord = () => {
+    const w = word.replace(/\s+/g, " ").trim();
+    if (!w || haveWord) return;
+    updateSettings({ keywordGroups: [...s.keywordGroups, w] });
+    setWord("");
+  };
   // What the top bar shows, and which sensor each number comes from.
   const temps = useTemps(s.showTemps);
   const tempNote = !s.showTemps
@@ -154,11 +171,41 @@ export function Panel() {
         </PanelSectionRow>
       </PanelSection>
 
+      <PanelSection title="Keyword groups">
+        <PanelSectionRow>
+          <div style={note}>
+            Every game with your word in its name shows as one cover in your library: for example, all games with "Futanari". Whole
+            words only, so "Run" doesn't catch "Runner"; end it with * to match the start of words ("Futa*"). You can also make one from
+            a game's ☰ menu on Home (Group by a word in this name).
+          </div>
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <TextField label="Word to group by" value={word} onChange={(e) => setWord(e.currentTarget.value)} />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ButtonItem layout="below" disabled={!word.trim() || haveWord} onClick={addWord}>
+            {!word.trim() ? "Type a word, then add it" : haveWord ? "Already a group" : `Add group (${plural(wordMatches, "game")})`}
+          </ButtonItem>
+        </PanelSectionRow>
+        {s.keywordGroups.map((w) => (
+          <PanelSectionRow key={w}>
+            <ButtonItem
+              layout="below"
+              label={w}
+              description={plural(counts.get(w) ?? 0, "game")}
+              onClick={() => updateSettings({ keywordGroups: s.keywordGroups.filter((x) => x !== w) })}
+            >
+              Remove group
+            </ButtonItem>
+          </PanelSectionRow>
+        ))}
+      </PanelSection>
+
       <PanelSection title="Combine games">
         <PanelSectionRow>
           <ToggleField
             label="Group game series"
-            description="In your library (the bottom part of Home), Halo, Final Fantasy and other series each show as one cover. The recently played row keeps every game separate. Series come from Wikidata, Steam's store and numbered titles."
+            description="In your library (the bottom part of Home), Halo, Final Fantasy and other series each show as one cover. The recently played row keeps every game separate. Series come from Wikidata, numbered titles, and Steam store franchises (only when the franchise name is in the game's own name, so a publisher's label doesn't lump unrelated games together). Each one below says where it came from."
             checked={s.groupSeries}
             onChange={(groupSeries) => updateSettings({ groupSeries })}
           />
@@ -172,7 +219,7 @@ export function Panel() {
               <PanelSectionRow key={x.key}>
                 <ToggleField
                   label={x.name}
-                  description={`${x.games} games`}
+                  description={`${x.games} games · ${SOURCE[x.source]}`}
                   checked={!s.splitSeries.includes(x.key)}
                   onChange={(on) => setSeriesCombined(x.key, on)}
                 />
@@ -180,10 +227,10 @@ export function Panel() {
             ))}
           </>
         )}
-        {s.groupSeries && s.ungrouped.length > 0 && (
+        {s.ungrouped.length > 0 && (
           <>
             <PanelSectionRow>
-              <div style={note}>Games you took out of their series (☰ on a game inside an opened series):</div>
+              <div style={note}>Games you took out of a series or keyword group (☰ on a game inside an opened one):</div>
             </PanelSectionRow>
             {s.ungrouped.map((appid) => (
               <PanelSectionRow key={appid}>
@@ -192,7 +239,7 @@ export function Panel() {
                   label={getGame(appid)?.name ?? `App ${appid}`}
                   onClick={() => updateSettings({ ungrouped: s.ungrouped.filter((x) => x !== appid) })}
                 >
-                  Put back in its series
+                  Put back
                 </ButtonItem>
               </PanelSectionRow>
             ))}
