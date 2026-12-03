@@ -1210,6 +1210,27 @@ def model_bar():
     return status_model
 
 
+TAB_ORDER = ("H3 I2V", "H3 POV", "Inpaint")
+
+
+def put_tabs_first():
+    """Show these tabs above Chat in the sidebar; the first of them is the one the page opens on.
+
+    TextGen adds extension tabs after its own, and Gradio groups the page's tabs into one tab list when the
+    page is finished (Blocks.fill_expected_parents), in the order they were made. Each of these tabs calls
+    this at the end of its ui(), so the ones that exist move to the front, in TAB_ORDER."""
+    root = shared.gradio.get("interface") if isinstance(getattr(shared, "gradio", None), dict) else None
+    children = getattr(root, "children", None)
+    if not isinstance(children, list):
+        return
+    ours = [b for name in TAB_ORDER for b in children if isinstance(b, gr.Tab) and getattr(b, "label", None) == name]
+    if not ours:
+        return
+    rest = [b for b in children if all(b is not o for o in ours)]
+    first = next((i for i, b in enumerate(rest) if isinstance(b, gr.Tab)), len(rest))
+    children[:] = rest[:first] + ours + rest[first:]
+
+
 def ui():
     status_model = model_bar()
     with gr.Row():
@@ -1281,3 +1302,4 @@ def ui():
     stop_btn.click(stop, None, None, queue=False)
     recheck_btn.click(recheck, [prompt] + request_inputs, [prompt, report]).then(save, save.inputs, None,
                                                                                  queue=False)
+    put_tabs_first()

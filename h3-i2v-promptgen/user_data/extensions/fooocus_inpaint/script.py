@@ -256,3 +256,4 @@ def ui():
     recheck_btn.click(recheck, [out_prompt, out_additional, out_negative, method, outpaint, area, idea, style, negative,
                                 notes], [out_prompt, out_additional, out_negative, settings, report]).then(
         save, save.inputs, None, queue=False)
+    e.put_tabs_first()

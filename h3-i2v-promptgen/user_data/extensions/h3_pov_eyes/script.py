@@ -221,3 +221,4 @@ def ui():
     stop_btn.click(e.stop, None, None, queue=False)
     recheck_btn.click(recheck, [prompt, img1] + request_inputs, [prompt, report]).then(save, save.inputs, None,
                                                                                        queue=False)
+    e.put_tabs_first()
