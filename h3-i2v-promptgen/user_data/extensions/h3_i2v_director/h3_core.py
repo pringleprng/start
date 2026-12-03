@@ -17,10 +17,10 @@ SYSTEM_PROMPT_FILE = HERE / "system_prompt.md"
 
 MODES = ("I2VA", "FL2VA", "L2VA", "T2VA")
 MODE_LABELS = {
-    "I2VA": "I2VA: image to video (picture = first frame)",
-    "FL2VA": "FL2VA: first + last frame",
-    "L2VA": "L2VA: picture = last frame",
-    "T2VA": "T2VA: text only, no picture",
+    "I2VA": "I2V (first frame)",
+    "FL2VA": "First + last frame",
+    "L2VA": "Last frame",
+    "T2VA": "Text only",
 }
 IMAGES_NEEDED = {"I2VA": 1, "FL2VA": 2, "L2VA": 1, "T2VA": 0}
 
@@ -1132,50 +1132,6 @@ class Check:
     ok: bool
     message: str
     repair: bool = False   # worth asking the model to fix
-
-
-# ---- the user's banned words (user_data/h3_banned_words.txt, shared by all tabs) ----
-
-def parse_banned(text: str) -> list[str]:
-    """Words or phrases, one per line or separated by commas; # starts a comment."""
-    words: list[str] = []
-    for line in (text or "").splitlines():
-        for part in line.split("#", 1)[0].split(","):
-            part = " ".join(part.split())
-            if part.strip("*") and part.lower() not in (w.lower() for w in words):
-                words.append(part)
-    return words
-
-
-def _banned_rx(word: str) -> re.Pattern:
-    """Whole words, any case, any spacing; * matches the rest of a word (child* = child, children)."""
-    parts = [re.escape(p).replace(r"\*", r"\w*") for p in word.split()]
-    return re.compile(r"(?<!\w)" + r"\s+".join(parts) + r"(?!\w)", re.IGNORECASE)
-
-
-def banned_hits(text: str, words: list[str], dialogue: bool = True) -> list[str]:
-    """The banned words found in text. Dialogue (<d>...</d>) is the user's own words and is not checked."""
-    if dialogue:
-        text = re.sub(r"<d>.*?</d>", " ", text or "", flags=re.S)
-    return [w for w in words if _banned_rx(w).search(text or "")]
-
-
-def banned_check(text: str, words: list[str], dialogue: bool = True) -> "Check":
-    hits = banned_hits(text, words, dialogue)
-    if not hits:
-        return Check(True, f"Banned words: none of your {len(words)} in the prompt")
-    return Check(False, "Banned words in the prompt: " + ", ".join(f'"{w}"' for w in hits)
-                 + ". Write it again without them, using other words.", repair=True)
-
-
-def add_banned_requirement(message: str, words: list[str]) -> str:
-    if not words:
-        return message
-    line = ("- Never use these words or phrases anywhere in your answer, use other words: "
-            + "; ".join(w.replace("*", "…") for w in words) + ".")
-    if "REQUIREMENTS:" in message:
-        return message.replace("REQUIREMENTS:", "REQUIREMENTS:\n" + line, 1)
-    return message + "\n" + line
 
 
 _IRREGULAR_NOUNS = {"women": "woman", "men": "man", "children": "child", "people": "person"}

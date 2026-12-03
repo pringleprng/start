@@ -400,3 +400,36 @@ class CmdFlags(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Cleanup(unittest.TestCase):
+    """Updates remove what older versions left behind, and the archives once everything is unpacked."""
+
+    def test_leftovers_go_and_the_rest_stays(self):
+        import contextlib
+        import io
+        ud = Path(tempfile.mkdtemp())
+        for rel in inst.LEFTOVERS:
+            path = ud / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if rel.startswith("logs/"):
+                path.mkdir()
+                (path / "20261101-1200_I2VA_5s.txt").write_text("old prompt")
+            else:
+                path.write_text("old")
+        keep = [ud / "extensions" / "h3_i2v_director" / "settings.json", ud / "logs" / "chat.json",
+                ud / "tab-history" / "i2v.json", ud / "extensions" / "h3_i2v_director" / "system_prompt.md"]
+        for path in keep:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("mine")
+        with contextlib.redirect_stdout(io.StringIO()):
+            inst.remove_leftovers(ud)
+        self.assertEqual([rel for rel in inst.LEFTOVERS if (ud / rel).exists()], [])
+        self.assertTrue(all(p.read_text() == "mine" for p in keep))
+
+    def test_only_what_the_tabs_use_is_installed(self):
+        names = {Path(f).name for f in inst.H3_FILES}
+        self.assertNotIn("h3_selftest.py", names)
+        self.assertFalse(any(f.endswith(".yaml") for f in inst.H3_FILES))
+        for f in inst.H3_FILES:
+            self.assertTrue((Path(__file__).resolve().parents[1] / f).exists(), f)

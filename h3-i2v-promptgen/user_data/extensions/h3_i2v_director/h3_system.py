@@ -77,8 +77,8 @@ def gpu_summary(gpus: list[dict] | None = None, model_vram_mb: int | None = None
 # --------------------------------------------------------------------------------------
 
 PROFILES = {
-    "fit": "Fit next to Fooocus: Inkling stays within the VRAM budget below, the rest goes to system RAM",
-    "full": "Whole GPU: fastest, when Fooocus is closed",
+    "fit": "VRAM budget (next to Fooocus)",
+    "full": "Whole GPU",
 }
 DEFAULT_PROFILE = "fit"
 VISION_OVERHEAD_MB = 512   # image-encoder work buffers on top of the mmproj weights

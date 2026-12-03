@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install TextGen + Inkling 2 Mini Uncensored (vision) + the H3 I2V Director on Bazzite.
+"""Install TextGen + vision models + the H3 I2V, H3 POV and Inpaint tabs on Bazzite.
 
 Works on Bazzite and other x86-64 Linux systems with an NVIDIA GPU (made for an
 RTX 5080). Everything goes into one folder in your home directory; nothing is
@@ -9,6 +9,7 @@ installed system-wide, so it suits Bazzite's read-only system.
     python3 install.py --vram-budget 7        # give Inkling more VRAM next to Fooocus
     python3 install.py --quant Q4_K_M          # a specific quant instead of the automatic choice
     python3 install.py --skip-model          # update the programs, keep the model
+    python3 install.py --models all --use qwen35-rana   # the small models for the tabs (all on the GPU)
 
 What it does:
   1. checks the NVIDIA driver and GPU (nvidia-smi)
@@ -17,7 +18,7 @@ What it does:
      new enough for Inkling 2, placed where the H3 tab makes TextGen use it
   4. Inkling 2 Mini Uncensored GGUF + its mmproj (vision) from Hugging Face; the quant is chosen
      by size so that it fits your RAM + VRAM next to Fooocus (about 10-11 GB with 16 GB RAM)
-  5. the H3 I2V Director tab, Chat template and preset
+  5. the tabs H3 I2V, H3 POV and Inpaint (and removes files older versions left behind)
   6. settings (auto-load within a VRAM budget, so it fits on the GPU next to Fooocus),
      CMD_FLAGS.txt, a start script and an app-menu entry
 
@@ -90,7 +91,6 @@ H3_FILES = [
     "user_data/extensions/h3_i2v_director/script.py",
     "user_data/extensions/h3_i2v_director/h3_core.py",
     "user_data/extensions/h3_i2v_director/h3_system.py",
-    "user_data/extensions/h3_i2v_director/h3_selftest.py",
     "user_data/extensions/h3_i2v_director/system_prompt.md",
     "user_data/extensions/h3_i2v_director/rewriter_system_prompt.txt",
     "user_data/extensions/h3_pov_eyes/script.py",
@@ -99,8 +99,6 @@ H3_FILES = [
     "user_data/extensions/fooocus_inpaint/script.py",
     "user_data/extensions/fooocus_inpaint/fooocus_core.py",
     "user_data/extensions/fooocus_inpaint/fooocus_system_prompt.md",
-    "user_data/instruction-templates/Inkling 2 - H3 Director.yaml",
-    "user_data/presets/H3 Director.yaml",
 ]
 RULE_FILES = tuple(f for f in H3_FILES if f.endswith("system_prompt.md"))   # the user may edit these
 MANIFEST = ".h3-installed.json"   # in user_data/extensions: hashes of the rules files as last installed
@@ -745,7 +743,7 @@ def _embedded_files() -> dict[str, bytes]:
 
 
 def install_h3_files(user_data: Path, source_repo: str, branch: str) -> None:
-    step("Tabs: H3 I2V Director, H3 POV: her eyes, Fooocus Inpaint")
+    step("Tabs: H3 I2V, H3 POV, Inpaint")
     # run from a pipe (curl … | bash) there is no __file__
     local_root = Path(__file__).resolve().parent.parent if "__file__" in globals() else None
     embedded = _embedded_files() if EMBEDDED_FILES else {}
@@ -791,6 +789,39 @@ def install_h3_files(user_data: Path, source_repo: str, branch: str) -> None:
     except OSError as exc:
         warn(f"could not write {manifest_path}: {exc}")
     say(f"  ✓ installed into {user_data}" + (f" ({source})" if source else ""))
+    remove_leftovers(user_data)
+
+
+# files and folders older versions installed or wrote that nothing uses any more
+LEFTOVERS = (
+    "extensions/h3_i2v_director/h3_selftest.py",
+    "extensions/h3_i2v_director/banned_words.txt",
+    "extensions/h3_pov_eyes/banned_words.txt",
+    "extensions/fooocus_inpaint/banned_words.txt",
+    "h3_banned_words.txt",
+    "instruction-templates/Inkling 2 - H3 Director.yaml",
+    "presets/H3 Director.yaml",
+    "logs/h3_prompts",
+    "logs/fooocus_prompts",
+)
+
+
+def remove_leftovers(user_data: Path) -> None:
+    gone = []
+    for rel in LEFTOVERS:
+        path = user_data / rel
+        try:
+            if path.is_dir():
+                shutil.rmtree(path)
+            elif path.exists():
+                path.unlink()
+            else:
+                continue
+            gone.append(path.name)
+        except OSError as exc:
+            warn(f"could not remove {path}: {exc}")
+    if gone:
+        say("  ✓ removed old files: " + ", ".join(gone))
 
 
 def update_cmd_flags(user_data: Path) -> None:
@@ -824,7 +855,7 @@ def update_cmd_flags(user_data: Path) -> None:
     if not found:
         out.append("--extensions " + " ".join(EXTENSIONS))
     path.write_text("\n".join(out) + "\n", encoding="utf-8")
-    say(f"  ✓ {path} enables the tabs (H3 I2V Director, H3 POV: her eyes, Fooocus Inpaint)")
+    say(f"  ✓ {path} enables the tabs (H3 I2V, H3 POV, Inpaint)")
 
 
 def write_settings(user_data: Path, server: Path | None, model: str, mmproj: str, profile: str | None,
@@ -876,7 +907,7 @@ def write_launchers(base: Path, desktop: bool) -> Path:
     script = base / "start-h3-director.sh"
     script.write_text(
         "#!/usr/bin/env bash\n"
-        "# TextGen with the H3 I2V Director tab.\n"
+        "# TextGen with the H3 I2V, H3 POV and Inpaint tabs.\n"
         "#   ./start-h3-director.sh            desktop window\n"
         "#   ./start-h3-director.sh --browser  no window, open http://127.0.0.1:7860 yourself\n"
         "#   ./start-h3-director.sh --listen   also reachable from other devices on your network\n"
@@ -1002,10 +1033,11 @@ def main(argv=None) -> int:
         how = (f"within {settings['vram_budget_gb']:g} GB of VRAM" if settings["gpu_profile"] == "fit"
                else "on the whole GPU")
     if settings["autoload"]:
-        say(f"{name} loads by itself ({how}); open the 'H3 I2V Director' tab.")
+        say(f"{name} loads by itself ({how}); open the 'H3 I2V' tab.")
     else:
-        say(f"Open the 'H3 I2V Director' tab and press Load model ({name}, {how}).")
-    say(f"Downloaded archives are in {downloads}; delete them to free space.")
+        say(f"Open the 'H3 I2V' tab, press ⚙ and Load ({name}, {how}).")
+    # the archives are unpacked: nothing reads them again (a re-run downloads what it needs)
+    shutil.rmtree(downloads, ignore_errors=True)
     return 0
 
 

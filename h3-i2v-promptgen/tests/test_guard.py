@@ -12,7 +12,7 @@ import h3_core as core  # noqa: E402
 
 RULES = [EXT / "h3_i2v_director" / "system_prompt.md", EXT / "h3_pov_eyes" / "pov_system_prompt.md",
          EXT / "fooocus_inpaint" / "fooocus_system_prompt.md",
-         ROOT / "user_data" / "instruction-templates" / "Inkling 2 - H3 Director.yaml"]
+         EXT / "h3_i2v_director" / "rewriter_system_prompt.txt"]
 
 
 class Guard(unittest.TestCase):
