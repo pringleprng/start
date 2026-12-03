@@ -23,7 +23,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$InstallDir = (Join-Path $env:SystemDrive 'TextGen5090'),
+    [string]$InstallDir = 'E:\Software\TextGen5090',
 
     [ValidateSet('ask', 'best', 'fast', 'both')]
     [string]$Model = 'ask',
@@ -265,7 +265,7 @@ function Test-FreeSpace([string]$Dir, [double]$NeededBytes) {
     $root = [System.IO.Path]::GetPathRoot((Resolve-Path $Dir).Path)
     $drive = New-Object System.IO.DriveInfo $root
     if ($drive.AvailableFreeSpace -lt $NeededBytes) {
-        Stop-Install ("Not enough free space on {0}: need {1}, have {2}. Free some space or pass -InstallDir D:\TextGen5090." -f $root, (Format-Size $NeededBytes), (Format-Size $drive.AvailableFreeSpace))
+        Stop-Install ("Not enough free space on {0}: need {1}, have {2}. Free some space or install on another drive, e.g. INSTALL.bat -InstallDir D:\TextGen5090" -f $root, (Format-Size $NeededBytes), (Format-Size $drive.AvailableFreeSpace))
     }
 }
 
@@ -806,11 +806,43 @@ Write-Host '   TextGen + Qwen abliterated  |  tuned for RTX 5090 (32 GB)' -Foreg
 Write-Host '  ================================================================' -ForegroundColor Magenta
 Write-Host "   Install folder: $InstallDir"
 
+$driveRoot = [System.IO.Path]::GetPathRoot($InstallDir)
+if ($driveRoot -and -not (Test-Path -LiteralPath $driveRoot)) {
+    Stop-Install "Drive $driveRoot is not available on this PC. Install somewhere else, for example: INSTALL.bat -InstallDir D:\TextGen5090"
+}
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 $InstallDir = (Resolve-Path $InstallDir).Path
-if ($InstallDir -match '\s') { Write-Note 'The install path contains spaces. That works, but C:\TextGen5090 is the most trouble-free.' }
+if ($InstallDir -match '\s') { Write-Note 'The install path contains spaces. That works, but a path without spaces is the most trouble-free.' }
 $SetupDir = Join-Path $InstallDir 'setup'
 $StatePath = Join-Path $SetupDir 'state.json'
+
+# Earlier versions installed to C:\TextGen5090 by default. Offer to move that
+# install here so its models (about 23 GB), chats, settings and password are kept.
+# Every launcher uses paths relative to its own folder, so a moved install works as is.
+$oldInstall = Join-Path $env:SystemDrive 'TextGen5090'
+$runningFromOld = (Resolve-Path $SetupSource).Path.StartsWith($oldInstall + '\', [System.StringComparison]::OrdinalIgnoreCase)
+if (-not (Test-Path $StatePath) -and $oldInstall -ne $InstallDir -and -not $runningFromOld -and
+    (Test-Path (Join-Path $oldInstall 'setup\state.json'))) {
+    Write-Step "Found an earlier install in $oldInstall"
+    Write-Info "Moving it to $InstallDir keeps its models, chats, settings and password, so nothing is downloaded again."
+    Write-Info 'Close TextGen first if it is running.'
+    $move = Read-Choice '  Move it now? (y/n)' @('y', 'n', 'yes', 'no') 'y'
+    if ($move -like 'y*') {
+        $oldSize = (Get-ChildItem -LiteralPath $oldInstall -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+        Test-FreeSpace $InstallDir ([double]$oldSize + 1GB)
+        Write-Info ('Copying {0} ...' -f (Format-Size ([double]$oldSize)))
+        # Copy first and delete afterwards. state.json goes last, so an interrupted
+        # copy is offered (and resumed) again on the next run.
+        $oldState = Join-Path $oldInstall 'setup\state.json'
+        & robocopy.exe $oldInstall $InstallDir /E /R:2 /W:2 /NFL /NDL /NJH /NJS /NP /XF $oldState | Out-Null
+        if ($LASTEXITCODE -ge 8) { Stop-Install "Copying $oldInstall failed (robocopy exit code $LASTEXITCODE). Nothing was deleted; close TextGen and run INSTALL.bat again." }
+        New-Item -ItemType Directory -Force -Path $SetupDir | Out-Null
+        Copy-Item -LiteralPath $oldState -Destination $StatePath -Force
+        Remove-Item -LiteralPath $oldInstall -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path $oldInstall) { Write-Note "Copied, but some files in $oldInstall could not be deleted. Delete that folder yourself." }
+        else { Write-Good "Moved to $InstallDir" }
+    }
+}
 
 $state = $null
 if (Test-Path $StatePath) {

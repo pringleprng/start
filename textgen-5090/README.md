@@ -19,7 +19,7 @@ A one-click build of [TextGen](https://github.com/oobabooga/textgen) (formerly o
 3. Double-click **`INSTALL.bat`**, choose **1 (BEST)** and wait. It downloads about 1 GB of app plus about 23 GB of model, then verifies the checksum. Near the end it does two things:
    - It asks you to **choose a password** for the web UI.
    - It asks Windows for permission to **add a firewall rule** so your other devices can connect. Click **Yes**.
-4. Start with the **"Qwen 5090 (TextGen)"** desktop shortcut, or `C:\TextGen5090\START.bat`, and **keep that window open**. It shows the load progress and the tokens/s of every reply. When the model is loaded, it prints the addresses to open, for example:
+4. Start with the **"Qwen 5090 (TextGen)"** desktop shortcut, or `E:\Software\TextGen5090\START.bat`, and **keep that window open**. It shows the load progress and the tokens/s of every reply. When the model is loaded, it prints the addresses to open, for example:
    ```
    TextGen is ready. Open it in a browser:
    On this PC:        http://127.0.0.1:7860
@@ -28,7 +28,9 @@ A one-click build of [TextGen](https://github.com/oobabooga/textgen) (formerly o
    ```
 5. Open one of them in any browser, enter the password, keep **Remember me on this device** ticked, and you're in. That browser goes straight in from then on.
 
-Install it on an **NVMe SSD**. A 22 GB model loads in seconds from NVMe but takes minutes from a hard disk.
+It installs to **`E:\Software\TextGen5090`**. To use another folder, run for example `INSTALL.bat -InstallDir D:\AI\TextGen5090`. Install it on an **NVMe SSD**: a 22 GB model loads in seconds from NVMe but takes minutes from a hard disk.
+
+If you already installed it to `C:\TextGen5090` with an earlier version, the installer offers to **move** that install to the new folder. Your models, chats, settings and password come along, and nothing is downloaded again. Close TextGen before you run it.
 
 If Windows SmartScreen says "Windows protected your PC", click **More info > Run anyway**. This happens because the script is unsigned and was downloaded from the internet.
 
@@ -61,7 +63,7 @@ Run `INSTALL-or-change-model.bat -LocalOnly`. The gate then listens on `127.0.0.
 
 ## What the installer sets, and why
 
-Everything below lands in `C:\TextGen5090\user_data\models\config-user.yaml`, keyed to the model file. TextGen applies these settings at startup and whenever you pick the model in the **Model** tab.
+Everything below lands in `E:\Software\TextGen5090\user_data\models\config-user.yaml`, keyed to the model file. TextGen applies these settings at startup and whenever you pick the model in the **Model** tab.
 
 | Setting | Value | Why |
 |---|---|---|
@@ -121,7 +123,7 @@ Pass these to `INSTALL.bat`, `INSTALL-or-change-model.bat` or `UPDATE.bat`, for 
 | Option | Effect |
 |---|---|
 | `-Model best\|fast\|both` | Skip the menu. |
-| `-InstallDir D:\TextGen5090` | Install somewhere else. The default is `C:\TextGen5090`. |
+| `-InstallDir D:\TextGen5090` | Install somewhere else. The default is `E:\Software\TextGen5090`. |
 | `-ContextSize 262144` | A different context length. Use 262144 with `-CacheType q4_0` for the full 256K window. |
 | `-CacheType q4_0` | A smaller KV cache, for very long contexts. |
 | `-Quant Q5_K_M` | A different quant. `Q8_0` only fits with a short context; you'd also want `-ContextSize 16384`. |
@@ -140,7 +142,7 @@ To download through a Hugging Face account, set `HF_TOKEN` first: `set HF_TOKEN=
 
 ## Updating
 
-Run **`C:\TextGen5090\UPDATE.bat`**. It installs the newest TextGen release and removes the old app folder. It keeps:
+Run **`E:\Software\TextGen5090\UPDATE.bat`**. It installs the newest TextGen release and removes the old app folder. It keeps:
 
 - your models, chats and settings,
 - any loader values you changed in the UI,
@@ -151,7 +153,7 @@ To get a newer version of this installer itself, download it again and run its `
 ## Folder layout
 
 ```
-C:\TextGen5090\
+E:\Software\TextGen5090\
   START.bat                      start TextGen (then open the printed address)
   START-fast.bat                 only if you installed both models
   SET-PASSWORD.bat               change the web UI password
@@ -167,7 +169,7 @@ C:\TextGen5090\
     scripts\lan_gate.py          the password gate
 ```
 
-To uninstall, delete `C:\TextGen5090` and the desktop shortcut. Then remove the firewall rule: run `netsh advfirewall firewall delete rule name=TextGen5090-LAN` in a terminal opened as administrator. Nothing else is written anywhere.
+To uninstall, delete `E:\Software\TextGen5090` and the desktop shortcut. Then remove the firewall rule: run `netsh advfirewall firewall delete rule name=TextGen5090-LAN` in a terminal opened as administrator. Nothing else is written anywhere.
 
 ## Troubleshooting
 
@@ -182,6 +184,7 @@ To uninstall, delete `C:\TextGen5090` and the desktop shortcut. Then remove the 
 | `Cannot listen on port 7860` | TextGen is already running in another window, or another app uses the port. Close it, or pick another port with `-Port 8080`. |
 | `CMD_FLAGS.txt contains --listen` | Remove `--listen`, `--share` or `--public-api` from `user_data\CMD_FLAGS.txt`. They would put TextGen on the network without the password, so the gate refuses to start. |
 | Download stalls or fails | Run `INSTALL.bat` again; downloads resume where they stopped. If Hugging Face asks for a login, set `HF_TOKEN` (see above). |
+| `Drive E:\ is not available on this PC` | Choose another folder: `INSTALL.bat -InstallDir D:\TextGen5090`. |
 | `Your driver supports CUDA 12.x` | Update the NVIDIA driver, or use `-Cuda 12.4`. |
 
 ## About "abliterated"
