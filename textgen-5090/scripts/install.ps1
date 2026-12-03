@@ -580,7 +580,10 @@ function Save-ModelFiles($Candidate, [string]$ModelsDir) {
             $have = 0L
             if (Test-Path $dest) { $have = (Get-Item $dest).Length }
             elseif (Test-Path "$dest.part") { $have = (Get-Item "$dest.part").Length }
-            $needed += [math]::Max(0, $p.Size - $have)
+            # Plain 64-bit arithmetic: [math]::Max(0, ...) picks the Int32 overload in
+            # Windows PowerShell 5.1 and fails on files larger than 2 GB.
+            $missing = [long]$p.Size - [long]$have
+            if ($missing -gt 0) { $needed += $missing }
         }
     }
     if ($needed -gt 0) { Test-FreeSpace $ModelsDir ($needed + 2GB) }
