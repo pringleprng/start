@@ -412,22 +412,33 @@ class GateHandler(BaseHTTPRequestHandler):
             self.send_small(502, '{"error": "TextGen is not running yet"}', "application/json")
 
     # --- forwarding -----------------------------------------------------
+    def public_host(self):
+        """The address the browser used, such as 192.168.1.20:7860."""
+        host = self.headers.get("Host", "").strip()
+        if not host:
+            ip, port = self.connection.getsockname()[:2]
+            host = f"{ip}:{port}"
+        return host
+
     def forward_headers(self):
-        headers = []
+        """Headers for TextGen. TextGen's Gradio build only accepts requests whose
+        Host is localhost or 127.0.0.1 (protection against DNS rebinding), so it
+        is told the truth: this request comes from 127.0.0.1. The browser's own
+        address goes in X-Forwarded-Host, which Gradio uses to build its links."""
+        headers = [("Host", f"127.0.0.1:{self.upstream_port}")]
         for key, value in self.headers.items():
             low = key.lower()
-            if low in NOT_FORWARDED or low.startswith("x-forwarded-"):
+            if low in NOT_FORWARDED or low == "host" or low.startswith("x-forwarded-"):
                 continue
             if low == "cookie":
                 value = strip_cookie(value, COOKIE_NAME)
                 if not value:
                     continue
             headers.append((key, value))
-        host = self.headers.get("Host", "")
         headers += [
             ("X-Forwarded-For", self.client_ip()),
             ("X-Forwarded-Proto", "http"),
-            ("X-Forwarded-Host", host),
+            ("X-Forwarded-Host", self.public_host()),
         ]
         return headers
 
@@ -519,9 +530,14 @@ class GateHandler(BaseHTTPRequestHandler):
             up = socket.create_connection(("127.0.0.1", self.upstream_port))
         except OSError:
             return self.handle_upstream_down()
-        lines = [f"{self.command} {self.path} {self.request_version}\r\n"]
+        lines = [f"{self.command} {self.path} {self.request_version}\r\n",
+                 f"Host: 127.0.0.1:{self.upstream_port}\r\n",
+                 f"X-Forwarded-Host: {self.public_host()}\r\n"]
         for key, value in self.headers.items():
-            if key.lower() == "cookie":
+            low = key.lower()
+            if low == "host" or low.startswith("x-forwarded-"):
+                continue
+            if low == "cookie":
                 value = strip_cookie(value, COOKIE_NAME)
                 if not value:
                     continue
