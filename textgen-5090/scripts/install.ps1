@@ -1,0 +1,963 @@
+<#
+.SYNOPSIS
+    One-click TextGen + abliterated Qwen build, tuned for an RTX 5090 (32 GB) on Windows 11.
+
+.DESCRIPTION
+    1. Checks the GPU, driver and disk.
+    2. Downloads the newest TextGen portable build for CUDA 13.1 (native Blackwell kernels).
+    3. Downloads the abliterated Qwen GGUF that fits the 5090 best, straight from Hugging Face.
+    4. Detects Qwen's built-in MTP head and switches on draft-mtp speculative decoding
+       (about 2x faster on a 5090); pairs a separate MTP head file if the GGUF lacks one.
+    5. Writes the loader settings, sampler presets and UI defaults, and creates launchers.
+
+    Models and settings live in <InstallDir>\user_data, shared by every TextGen version,
+    so updating TextGen never touches them.
+
+.EXAMPLE
+    .\install.ps1                       # interactive menu
+    .\install.ps1 -Model best -Yes      # no questions
+    .\install.ps1 -Update               # newest TextGen, keep models and settings
+#>
+[CmdletBinding()]
+param(
+    [string]$InstallDir = (Join-Path $env:SystemDrive 'TextGen5090'),
+
+    [ValidateSet('ask', 'best', 'fast', 'both')]
+    [string]$Model = 'ask',
+
+    # A TextGen release tag such as v4.9, or 'latest'.
+    [string]$TextGenVersion = 'latest',
+
+    # 13.1 is native for Blackwell. 12.4 only for drivers that cannot run CUDA 13.
+    [ValidateSet('13.1', '12.4')]
+    [string]$Cuda = '13.1',
+
+    # Override the profile's context length (tokens).
+    [int]$ContextSize = 0,
+
+    # Override the profile's KV cache type.
+    [ValidateSet('', 'fp16', 'q8_0', 'q4_0')]
+    [string]$CacheType = '',
+
+    # Override the quant to download, for example Q8_0 or Q5_K_M.
+    [string]$Quant = '',
+
+    # MTP draft depth override (1-8).
+    [int]$DraftMax = 0,
+
+    # Turn MTP speculative decoding off.
+    [switch]$NoMtp,
+
+    # Update TextGen to the newest release and re-apply settings. Keeps models.
+    [switch]$Update,
+
+    [switch]$SkipModelDownload,
+    [switch]$SkipHashCheck,
+    [switch]$ResetSettings,
+    [switch]$NoShortcut,
+    [switch]$Yes
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+
+$ScriptVersion = '1.0'
+$SetupSource = Split-Path -Parent $PSScriptRoot          # the textgen-5090 folder
+$UserAgent = "textgen-5090-installer/$ScriptVersion"
+
+# ---------------------------------------------------------------------------
+# Model profiles. Every number here is chosen for 32 GB of VRAM on Windows,
+# leaving room for the desktop, the browser and the MTP draft context.
+# ---------------------------------------------------------------------------
+$Catalog = [ordered]@{
+    best = [ordered]@{
+        Title        = 'Qwen3.8-27B abliterated  (dense 27B, Q6_K)  - smartest model that fits'
+        Short        = 'Qwen3.8-27B abliterated'
+        Repos        = @(
+            'huihui-ai/Huihui-Qwen3.8-27B-abliterated-MTP-GGUF',
+            'huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF',
+            'mradermacher/Huihui-Qwen3.8-27B-abliterated-i1-GGUF',
+            'mradermacher/Huihui-Qwen3.8-27B-abliterated-GGUF'
+        )
+        Quants       = @('Q6_K', 'Q5_K_M', 'Q5_K_S')
+        MtpHeadRepos = @('unsloth/Qwen3.8-27B-GGUF')
+        CtxSize      = 131072
+        CacheType    = 'q8_0'
+        DraftMax     = 3
+        FitTarget    = '2048'
+        Speed        = '~60 tok/s plain, ~120-130 tok/s with MTP (more on code)'
+    }
+    fast = [ordered]@{
+        Title        = 'Qwen3.6-35B-A3B abliterated (MoE, 3B active, Q5_K_M) - fastest'
+        Short        = 'Qwen3.6-35B-A3B abliterated'
+        Repos        = @(
+            'huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF',
+            'huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF',
+            'mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-i1-GGUF',
+            'mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF'
+        )
+        Quants       = @('Q5_K_M', 'Q5_K_S', 'Q5_K', 'Q4_K_M', 'Q4_K', 'Q4_K_S')
+        MtpHeadRepos = @('unsloth/Qwen3.6-35B-A3B-GGUF')
+        CtxSize      = 131072
+        CacheType    = 'q8_0'
+        DraftMax     = 2
+        FitTarget    = '2048'
+        Speed        = '~150-200 tok/s (community figures)'
+    }
+}
+
+# Qwen3.8 model-card sampling, thinking mode. Used for the UI defaults and as
+# the API defaults for clients that send no sampling parameters.
+$DefaultSampling = [ordered]@{
+    temperature        = 1.0
+    top_p              = 0.95
+    top_k              = 20
+    min_p              = 0.0
+    presence_penalty   = 0.0
+    repetition_penalty = 1.0
+}
+
+# ---------------------------------------------------------------------------
+# Output helpers
+# ---------------------------------------------------------------------------
+function Write-Step([string]$Text) { Write-Host ''; Write-Host "==> $Text" -ForegroundColor Cyan }
+function Write-Info([string]$Text) { Write-Host "    $Text" }
+function Write-Good([string]$Text) { Write-Host "    [ok] $Text" -ForegroundColor Green }
+function Write-Note([string]$Text) { Write-Host "    [!] $Text" -ForegroundColor Yellow }
+function Stop-Install([string]$Text) {
+    Write-Host ''
+    Write-Host "ERROR: $Text" -ForegroundColor Red
+    exit 1
+}
+
+function Format-Size([double]$Bytes) {
+    if ($Bytes -ge 1GB) { return ('{0:N1} GB' -f ($Bytes / 1GB)) }
+    if ($Bytes -ge 1MB) { return ('{0:N0} MB' -f ($Bytes / 1MB)) }
+    return ('{0:N0} KB' -f ($Bytes / 1KB))
+}
+
+function Read-Choice([string]$Prompt, [string[]]$Allowed, [string]$Default) {
+    if ($Yes) { return $Default }
+    while ($true) {
+        $answer = Read-Host "$Prompt [$Default]"
+        if ([string]::IsNullOrWhiteSpace($answer)) { return $Default }
+        $answer = $answer.Trim().ToLowerInvariant()
+        if ($Allowed -contains $answer) { return $answer }
+        Write-Host "    Please type one of: $($Allowed -join ', ')"
+    }
+}
+
+function Write-Utf8NoBom([string]$Path, [string]$Text) {
+    [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding $false))
+}
+
+function Write-Ascii([string]$Path, [string]$Text) {
+    # .bat files must be plain ASCII with CRLF line endings.
+    $Text = $Text -replace "`r?`n", "`r`n"
+    [System.IO.File]::WriteAllText($Path, $Text, [System.Text.Encoding]::ASCII)
+}
+
+# ---------------------------------------------------------------------------
+# Checks
+# ---------------------------------------------------------------------------
+function Get-GpuInfo {
+    $ErrorActionPreference = 'Continue'
+    $smi = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
+    if (-not $smi) {
+        $fallback = Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'
+        if (Test-Path $fallback) { $smi = Get-Item $fallback }
+    }
+    if (-not $smi) { return $null }
+    $path = if ($smi.PSObject.Properties['Source']) { $smi.Source } else { $smi.FullName }
+
+    $csv = & $path --query-gpu=name,memory.total,memory.used,driver_version --format=csv,noheader,nounits 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $csv) { return $null }
+    $gpus = @()
+    foreach ($line in @($csv)) {
+        $f = $line -split ',\s*'
+        if ($f.Count -ge 4) {
+            $gpus += [pscustomobject]@{
+                Name     = $f[0].Trim()
+                TotalMiB = [int](('0' + ($f[1] -replace '[^0-9]', '')))
+                UsedMiB  = [int](('0' + ($f[2] -replace '[^0-9]', '')))
+                Driver   = $f[3].Trim()
+            }
+        }
+    }
+    $header = (& $path 2>$null) -join "`n"
+    $cudaVersion = $null
+    if ($header -match 'CUDA Version:\s*([0-9]+\.[0-9]+)') { $cudaVersion = [version]$Matches[1] }
+    return [pscustomobject]@{ Gpus = $gpus; Cuda = $cudaVersion }
+}
+
+function Test-Prerequisites {
+    Write-Step 'Checking this PC'
+
+    $os = Get-CimInstance Win32_OperatingSystem
+    $build = [int]$os.BuildNumber
+    if ($build -ge 22000) { Write-Good "$($os.Caption) (build $build)" }
+    else { Write-Note "$($os.Caption) (build $build). This build is made for Windows 11; continuing." }
+    if (-not [Environment]::Is64BitOperatingSystem) { Stop-Install 'A 64-bit Windows is required.' }
+
+    foreach ($tool in 'curl.exe', 'tar.exe') {
+        if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
+            Stop-Install "$tool was not found. It ships with Windows 10 1803 and later; please update Windows."
+        }
+    }
+
+    $info = Get-GpuInfo
+    if (-not $info -or $info.Gpus.Count -eq 0) {
+        Stop-Install 'No NVIDIA GPU found (nvidia-smi failed). Install the latest NVIDIA Game Ready or Studio driver first: https://www.nvidia.com/Download/index.aspx'
+    }
+    $gpu = $info.Gpus | Sort-Object TotalMiB -Descending | Select-Object -First 1
+    Write-Good ("GPU: {0}, {1:N1} GB VRAM, driver {2}, CUDA {3}" -f $gpu.Name, ($gpu.TotalMiB / 1024), $gpu.Driver, $info.Cuda)
+    if ($info.Gpus.Count -gt 1) { Write-Note "$($info.Gpus.Count) NVIDIA GPUs found. The settings are tuned for one 32 GB card." }
+    if ($gpu.Name -notmatch '5090') {
+        Write-Note "This build is tuned for an RTX 5090. On '$($gpu.Name)' the context sizes may not fit."
+    }
+    if ($gpu.TotalMiB -lt 30000) {
+        Write-Note 'Less than 32 GB of VRAM: use -ContextSize 32768 or a smaller -Quant if loading fails.'
+    }
+    if ($gpu.UsedMiB -gt 2500) {
+        Write-Note ("{0:N1} GB of VRAM is already in use. Close games, browsers with many tabs and other GPU apps before chatting." -f ($gpu.UsedMiB / 1024))
+    }
+
+    if ($Cuda -eq '13.1') {
+        if (-not $info.Cuda) {
+            Write-Note 'Could not read the CUDA version your driver supports. Continuing with the CUDA 13.1 build.'
+        }
+        elseif ($info.Cuda -lt [version]'13.0') {
+            Stop-Install ("Your driver supports CUDA {0}, but the RTX 5090 build needs CUDA 13. Update the NVIDIA driver (https://www.nvidia.com/Download/index.aspx) and run INSTALL.bat again. To use the slower CUDA 12.4 build instead, run: INSTALL.bat -Cuda 12.4" -f $info.Cuda)
+        }
+        elseif ($info.Cuda -lt [version]'13.1') {
+            Write-Note "Driver supports CUDA $($info.Cuda). 13.1 is recommended; update the NVIDIA driver if loading fails."
+        }
+    }
+    return $gpu
+}
+
+function Test-FreeSpace([string]$Dir, [double]$NeededBytes) {
+    $root = [System.IO.Path]::GetPathRoot((Resolve-Path $Dir).Path)
+    $drive = New-Object System.IO.DriveInfo $root
+    if ($drive.AvailableFreeSpace -lt $NeededBytes) {
+        Stop-Install ("Not enough free space on {0}: need {1}, have {2}. Free some space or pass -InstallDir D:\TextGen5090." -f $root, (Format-Size $NeededBytes), (Format-Size $drive.AvailableFreeSpace))
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Downloads
+# ---------------------------------------------------------------------------
+function Get-HfHeaderArgs {
+    if ($env:HF_TOKEN) { return @('-H', "Authorization: Bearer $($env:HF_TOKEN)") }
+    return @()
+}
+
+function Get-HfUrl([string]$Repo, [string]$File) {
+    $escaped = ($File -split '/' | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
+    return "https://huggingface.co/$Repo/resolve/main/$escaped"
+}
+
+function Invoke-Download {
+    param([string]$Url, [string]$Destination, [Nullable[long]]$ExpectedSize, [string[]]$ExtraArgs = @())
+
+    if ((Test-Path $Destination) -and $ExpectedSize -and ((Get-Item $Destination).Length -eq $ExpectedSize)) {
+        Write-Good "Already downloaded: $(Split-Path $Destination -Leaf)"
+        return
+    }
+    $part = "$Destination.part"
+    if ((Test-Path $Destination) -and -not (Test-Path $part)) { Move-Item $Destination $part }
+
+    for ($attempt = 1; $attempt -le 30; $attempt++) {
+        $have = 0
+        if (Test-Path $part) { $have = (Get-Item $part).Length }
+        if ($ExpectedSize -and $have -eq $ExpectedSize) { break }
+        if ($ExpectedSize -and $have -gt $ExpectedSize) { Remove-Item $part -Force; $have = 0 }
+
+        $curlArgs = @('-L', '--fail', '--connect-timeout', '30', '--speed-time', '60', '--speed-limit', '10240',
+            '-A', $UserAgent, '-C', '-', '-o', $part)
+        if ($ExtraArgs) { $curlArgs += $ExtraArgs }
+        $curlArgs += $Url
+        & curl.exe @curlArgs
+        $code = $LASTEXITCODE
+        if ($code -eq 0) {
+            if (-not $ExpectedSize -or ((Get-Item $part).Length -eq $ExpectedSize)) { break }
+        }
+        if ($code -eq 22 -and $have -eq 0) { Stop-Install "Download failed (HTTP error) for $Url" }
+        if ($attempt -eq 30) { Stop-Install "Download kept failing for $Url (curl exit code $code)." }
+        Write-Note "Download interrupted (curl exit code $code). Resuming in 5 seconds (attempt $($attempt + 1) of 30)..."
+        Start-Sleep -Seconds 5
+    }
+    Move-Item $part $Destination -Force
+}
+
+function Get-TextGenRelease {
+    $headers = @{ 'User-Agent' = $UserAgent; 'Accept' = 'application/vnd.github+json' }
+    if ($TextGenVersion -eq 'latest') {
+        $releases = Invoke-RestMethod -Uri 'https://api.github.com/repos/oobabooga/textgen/releases?per_page=20' -Headers $headers -TimeoutSec 60
+    }
+    else {
+        $releases = @(Invoke-RestMethod -Uri "https://api.github.com/repos/oobabooga/textgen/releases/tags/$TextGenVersion" -Headers $headers -TimeoutSec 60)
+    }
+    $pattern = '^textgen-portable-\d[0-9A-Za-z.]*-windows-cuda' + [regex]::Escape($Cuda) + '\.zip$'
+    foreach ($release in @($releases)) {
+        if ($release.draft) { continue }
+        if ($release.prerelease -and $TextGenVersion -eq 'latest') { continue }
+        $asset = @($release.assets | Where-Object { $_.name -match $pattern }) | Select-Object -First 1
+        if ($asset) {
+            return [pscustomobject]@{
+                Tag  = $release.tag_name
+                Name = $asset.name
+                Url  = $asset.browser_download_url
+                Size = [Nullable[long]][long]$asset.size
+            }
+        }
+    }
+    return $null
+}
+
+function Get-TextGenReleaseFallback {
+    # Without the API (rate limit): follow the "latest release" redirect and
+    # build the asset URL from TextGen's fixed naming scheme.
+    $ErrorActionPreference = 'Continue'
+    $location = & curl.exe -s -I -o NUL -A $UserAgent -w '%{redirect_url}' 'https://github.com/oobabooga/textgen/releases/latest' 2>$null
+    if ($LASTEXITCODE -ne 0 -or "$location" -notmatch '/releases/tag/(v?([0-9][0-9A-Za-z.]*))$') { return $null }
+    $tag = $Matches[1]
+    $version = $Matches[2]
+    $name = "textgen-portable-$version-windows-cuda$Cuda.zip"
+    return [pscustomobject]@{
+        Tag  = $tag
+        Name = $name
+        Url  = "https://github.com/oobabooga/textgen/releases/download/$tag/$name"
+        Size = $null
+    }
+}
+
+function Get-AppDir([string]$TextGenDir) {
+    if (Test-Path (Join-Path $TextGenDir 'app\portable_env\python.exe')) { return (Join-Path $TextGenDir 'app') }
+    if (Test-Path (Join-Path $TextGenDir 'portable_env\python.exe')) { return $TextGenDir }
+    return $null
+}
+
+function Find-InstalledTextGen {
+    $dirs = @(Get-ChildItem -Path $InstallDir -Directory -Filter 'textgen-*' -ErrorAction SilentlyContinue |
+        Where-Object { (Test-Path (Join-Path $_.FullName 'textgen.bat')) -and (Get-AppDir $_.FullName) })
+    if ($dirs.Count -eq 0) { return $null }
+    $sorted = @($dirs | Sort-Object @{ Expression = {
+            $v = $_.Name -replace '^textgen-', ''
+            $parsed = $null
+            if ([version]::TryParse(($v -replace '[^0-9.].*$', ''), [ref]$parsed)) { $parsed } else { [version]'0.0' }
+        }
+    }, LastWriteTime -Descending)
+    return $sorted[0].FullName
+}
+
+function Install-TextGen {
+    Write-Step "Getting TextGen (portable, CUDA $Cuda)"
+    $release = $null
+    try { $release = Get-TextGenRelease } catch { Write-Note "GitHub lookup failed: $($_.Exception.Message)" }
+
+    if (-not $release -and $TextGenVersion -eq 'latest') { $release = Get-TextGenReleaseFallback }
+    $installed = Find-InstalledTextGen
+    if (-not $release) {
+        if ($installed) {
+            Write-Note "Could not reach GitHub; keeping the installed $(Split-Path $installed -Leaf)."
+            return $installed
+        }
+        Stop-Install "Could not find a TextGen portable release for Windows + CUDA $Cuda at https://github.com/oobabooga/textgen/releases"
+    }
+
+    $version = $release.Name -replace '^textgen-portable-', '' -replace '-windows-cuda.*$', ''
+    $target = Join-Path $InstallDir "textgen-$version"
+    if ((Test-Path (Join-Path $target 'textgen.bat')) -and (Get-AppDir $target)) {
+        Write-Good "TextGen $version is already installed."
+        return $target
+    }
+
+    if ($release.Size) {
+        Write-Info "Release $($release.Tag): $($release.Name) ($(Format-Size $release.Size))"
+        Test-FreeSpace $InstallDir ($release.Size * 3 + 1GB)
+    }
+    else {
+        Write-Info "Release $($release.Tag): $($release.Name)"
+        Test-FreeSpace $InstallDir 8GB
+    }
+    $downloads = Join-Path $InstallDir 'downloads'
+    New-Item -ItemType Directory -Force -Path $downloads | Out-Null
+    $zip = Join-Path $downloads $release.Name
+    Invoke-Download -Url $release.Url -Destination $zip -ExpectedSize $release.Size
+
+    Write-Info 'Extracting...'
+    $staging = Join-Path $InstallDir "_extract-$version"
+    if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $staging | Out-Null
+    & tar.exe -xf $zip -C $staging
+    if ($LASTEXITCODE -ne 0) {
+        Write-Note 'tar.exe could not extract the archive; trying Expand-Archive (slower).'
+        Remove-Item $staging -Recurse -Force
+        Expand-Archive -Path $zip -DestinationPath $staging -Force
+    }
+    $launcher = Get-ChildItem -Path $staging -Filter 'textgen.bat' -Recurse -Depth 2 | Select-Object -First 1
+    if (-not $launcher) { Stop-Install "The archive $($release.Name) does not contain textgen.bat. TextGen's layout may have changed." }
+    if (Test-Path $target) { Remove-Item $target -Recurse -Force }
+    Move-Item $launcher.DirectoryName $target
+    Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
+    if (-not (Get-AppDir $target)) { Stop-Install "TextGen was extracted to $target but its Python was not found." }
+    Remove-Item $zip -Force -ErrorAction SilentlyContinue
+    Write-Good "TextGen $version installed in $target"
+    return $target
+}
+
+function Initialize-UserData([string]$TextGenDir) {
+    # A user_data folder next to the textgen-<version> folders is picked up by
+    # every TextGen version, so models and chats survive updates.
+    $shared = Join-Path $InstallDir 'user_data'
+    $bundled = Join-Path $TextGenDir 'user_data'
+    New-Item -ItemType Directory -Force -Path $shared | Out-Null
+    if (Test-Path $bundled) {
+        # /XC /XN /XO: copy only files that do not exist yet; never overwrite.
+        & robocopy.exe $bundled $shared /E /XC /XN /XO /NFL /NDL /NJH /NJS /NP | Out-Null
+        if ($LASTEXITCODE -ge 8) { Stop-Install "Copying the default user_data failed (robocopy exit code $LASTEXITCODE)." }
+    }
+    foreach ($sub in 'models', 'presets', 'cache') {
+        New-Item -ItemType Directory -Force -Path (Join-Path $shared $sub) | Out-Null
+    }
+    return $shared
+}
+
+# ---------------------------------------------------------------------------
+# Hugging Face model selection
+# ---------------------------------------------------------------------------
+function Get-HfRepoFiles([string]$Repo) {
+    $headers = @{ 'User-Agent' = $UserAgent }
+    if ($env:HF_TOKEN) { $headers['Authorization'] = "Bearer $($env:HF_TOKEN)" }
+    try {
+        $info = Invoke-RestMethod -Uri ("https://huggingface.co/api/models/$Repo" + '?blobs=true') -Headers $headers -TimeoutSec 60
+    }
+    catch {
+        return $null
+    }
+    $files = @()
+    foreach ($s in @($info.siblings)) {
+        $size = $null
+        $sha = $null
+        if ($s.PSObject.Properties['lfs'] -and $s.lfs) {
+            $size = [long]$s.lfs.size
+            if ($s.lfs.PSObject.Properties['sha256']) { $sha = $s.lfs.sha256 }
+        }
+        elseif ($s.PSObject.Properties['size'] -and $s.size) {
+            $size = [long]$s.size
+        }
+        $files += [pscustomobject]@{ Path = $s.rfilename; Size = $size; Sha256 = $sha }
+    }
+    return $files
+}
+
+function Find-QuantFiles($Files, [string]$QuantName) {
+    $q = [regex]::Escape($QuantName)
+    $rx = '(?i)(^|[-_./])' + $q + '(\.gguf|-\d{5}-of-\d{5}\.gguf)$'
+    $matched = @($Files | Where-Object {
+            $leaf = ($_.Path -split '/')[-1]
+            ($_.Path -match $rx) -and ($leaf -notmatch '(?i)mmproj') -and ($leaf -notmatch '(?i)^mtp-')
+        })
+    if ($matched.Count -eq 0) { return $null }
+    # Several variants can share a quant (e.g. experimental merges): take the
+    # plainest, i.e. the shortest base name.
+    $groups = @($matched | Group-Object { $_.Path -replace '-\d{5}-of-\d{5}\.gguf$', '.gguf' } |
+        Sort-Object { $_.Name.Length }, Name)
+    return @($groups[0].Group | Sort-Object Path)
+}
+
+function Get-PartialProbe([string]$Repo, $File, [string]$Python, [string]$Helper, [string]$TempDir) {
+    # Fetch only the first 32 MB (the GGUF header) to learn whether the file
+    # carries the MTP head, before committing to a 20+ GB download.
+    $ErrorActionPreference = 'Continue'
+    $tmp = Join-Path $TempDir ('probe-' + [guid]::NewGuid().ToString('N') + '.gguf')
+    $url = Get-HfUrl $Repo $File.Path
+    $curlArgs = @('-L', '-s', '--fail', '-A', $UserAgent, '--max-filesize', '67108864',
+        '-r', '0-33554431', '-o', $tmp)
+    $auth = Get-HfHeaderArgs
+    if ($auth) { $curlArgs += $auth }
+    $curlArgs += $url
+    & curl.exe @curlArgs 2>$null
+    $ok = ($LASTEXITCODE -eq 0) -and (Test-Path $tmp)
+    $result = $null
+    if ($ok) { $result = Invoke-Helper $Python $Helper @('probe', $tmp) }
+    Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+    return $result
+}
+
+function Invoke-Helper([string]$Python, [string]$Helper, [string[]]$HelperArgs) {
+    $ErrorActionPreference = 'Continue'
+    $output = & $Python -I -X utf8 $Helper @HelperArgs 2>&1
+    $text = ($output | ForEach-Object { "$_" }) -join "`n"
+    $jsonLine = ($text -split "`n" | Where-Object { $_.TrimStart().StartsWith('{') } | Select-Object -Last 1)
+    if (-not $jsonLine) { return [pscustomobject]@{ ok = $false; error = $text } }
+    return ($jsonLine | ConvertFrom-Json)
+}
+
+function Resolve-ProfileModel([string]$Name, $Spec, [string]$Python, [string]$Helper, [string]$TempDir) {
+    Write-Step "Finding the best download for: $($Spec.Short)"
+    $quants = $Spec.Quants
+    if ($Quant) { $quants = @($Quant) }
+
+    $candidates = @()
+    $repoIndex = 0
+    foreach ($repo in $Spec.Repos) {
+        $files = Get-HfRepoFiles $repo
+        if (-not $files) { Write-Info "not available: $repo"; $repoIndex++; continue }
+        for ($i = 0; $i -lt $quants.Count; $i++) {
+            $parts = Find-QuantFiles $files $quants[$i]
+            if ($parts) {
+                $parts = @($parts)
+                $total = 0L
+                $known = $true
+                foreach ($p in $parts) { if ($p.Size) { $total += $p.Size } else { $known = $false } }
+                $candidates += [pscustomobject]@{
+                    Repo = $repo; RepoIndex = $repoIndex; Quant = $quants[$i]; Rank = $i
+                    Parts = $parts; Size = $(if ($known) { $total } else { $null })
+                }
+                Write-Info ("found {0} in {1}{2}" -f $quants[$i], $repo, $(if ($known) { " ($(Format-Size $total))" } else { '' }))
+                break
+            }
+        }
+        $repoIndex++
+    }
+    if ($candidates.Count -eq 0) {
+        Stop-Install ("None of these Hugging Face repos has a {0} GGUF right now: {1}. Check your internet connection, or set HF_TOKEN if Hugging Face asks you to log in." -f ($quants -join '/'), ($Spec.Repos -join ', '))
+    }
+
+    $bestRank = ($candidates | Measure-Object Rank -Minimum).Minimum
+    $top = @($candidates | Where-Object { $_.Rank -eq $bestRank } | Sort-Object RepoIndex)
+    $chosen = $null
+    if (-not $NoMtp) {
+        foreach ($c in $top) {
+            $probe = Get-PartialProbe $c.Repo $c.Parts[0] $Python $Helper $TempDir
+            if ($probe -and $probe.ok -and $probe.has_mtp) {
+                Write-Good "$($c.Repo) carries the built-in MTP head."
+                $chosen = $c
+                break
+            }
+            elseif ($probe -and $probe.ok -and $probe.metadata_complete) {
+                Write-Info "$($c.Repo): no MTP head inside this GGUF."
+            }
+        }
+    }
+    if (-not $chosen) { $chosen = $top[0] }
+    Write-Good ("Using {0} {1} from {2}" -f $Spec.Short, $chosen.Quant, $chosen.Repo)
+    return $chosen
+}
+
+function Save-ModelFiles($Candidate, [string]$ModelsDir) {
+    $needed = 0L
+    foreach ($p in $Candidate.Parts) {
+        $dest = Join-Path $ModelsDir (($p.Path -split '/')[-1])
+        if ($p.Size) {
+            $have = 0L
+            if (Test-Path $dest) { $have = (Get-Item $dest).Length }
+            elseif (Test-Path "$dest.part") { $have = (Get-Item "$dest.part").Length }
+            $needed += [math]::Max(0, $p.Size - $have)
+        }
+    }
+    if ($needed -gt 0) { Test-FreeSpace $ModelsDir ($needed + 2GB) }
+
+    $local = @()
+    foreach ($p in $Candidate.Parts) {
+        $leaf = ($p.Path -split '/')[-1]
+        $dest = Join-Path $ModelsDir $leaf
+        $fresh = -not ((Test-Path $dest) -and $p.Size -and ((Get-Item $dest).Length -eq $p.Size))
+        if ($fresh) {
+            $sizeText = ''
+            if ($p.Size) { $sizeText = ' (' + (Format-Size $p.Size) + ')' }
+            Write-Info "Downloading $leaf$sizeText"
+        }
+        Invoke-Download -Url (Get-HfUrl $Candidate.Repo $p.Path) -Destination $dest -ExpectedSize $p.Size -ExtraArgs @(Get-HfHeaderArgs)
+        if ($fresh -and $p.Sha256 -and -not $SkipHashCheck) {
+            Write-Info "Verifying SHA-256 of $leaf (about a minute)..."
+            $hash = (Get-FileHash -Path $dest -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -ne $p.Sha256.ToLowerInvariant()) {
+                Remove-Item $dest -Force
+                Stop-Install "Checksum mismatch for $leaf; the corrupt file was deleted. Run INSTALL.bat again to re-download it."
+            }
+            Write-Good 'Checksum OK'
+        }
+        $local += $dest
+    }
+    return $local
+}
+
+function Get-MtpHead($Spec, [string]$ModelsDir) {
+    foreach ($repo in $Spec.MtpHeadRepos) {
+        $files = Get-HfRepoFiles $repo
+        if (-not $files) { continue }
+        $heads = @($files | Where-Object { (($_.Path -split '/')[-1]) -match '(?i)^mtp-.*\.gguf$' })
+        if ($heads.Count -eq 0) { continue }
+        $pick = $null
+        foreach ($pref in 'Q8_0', 'Q6_K', 'BF16', 'F16', 'Q4_0') {
+            $pick = $heads | Where-Object { $_.Path -match ('(?i)[-_.]' + $pref + '\.gguf$') } | Select-Object -First 1
+            if ($pick) { break }
+        }
+        if (-not $pick) { $pick = $heads[0] }
+        $leaf = ($pick.Path -split '/')[-1]
+        $sizeText = ''
+        if ($pick.Size) { $sizeText = ' (' + (Format-Size $pick.Size) + ')' }
+        Write-Info "Downloading the separate MTP head $leaf from $repo$sizeText"
+        $dest = Join-Path $ModelsDir $leaf
+        Invoke-Download -Url (Get-HfUrl $repo $pick.Path) -Destination $dest -ExpectedSize $pick.Size -ExtraArgs @(Get-HfHeaderArgs)
+        return $leaf
+    }
+    return $null
+}
+
+# ---------------------------------------------------------------------------
+# Launchers
+# ---------------------------------------------------------------------------
+function Write-Launchers([string]$TextGenDir, $Installed, [string]$DefaultProfile) {
+    $tg = Split-Path $TextGenDir -Leaf
+    $title = $Catalog[$DefaultProfile].Short
+
+    $browser = @"
+@echo off
+rem Starts TextGen with $title and opens it in your browser.
+rem The console shows load progress and the speed (tokens/s) of every reply.
+title TextGen - $title (RTX 5090)
+cd /d "%~dp0"
+call "%~dp0$tg\textgen.bat" --no-electron --auto-launch --user-data-dir "%~dp0user_data" %*
+echo.
+echo TextGen has stopped.
+pause
+"@
+    Write-Ascii (Join-Path $InstallDir 'START.bat') $browser
+
+    $desktop = @"
+@echo off
+rem Starts TextGen with $title in its own desktop window.
+cd /d "%~dp0"
+call "%~dp0$tg\textgen.bat" --user-data-dir "%~dp0user_data" %*
+"@
+    Write-Ascii (Join-Path $InstallDir 'START-desktop-app.bat') $desktop
+
+    foreach ($entry in $Installed) {
+        if ($entry.Profile -eq $DefaultProfile) { continue }
+        $spec = $Catalog[$entry.Profile]
+        $alt = @"
+@echo off
+rem Starts TextGen with $($spec.Short) instead of the default model.
+title TextGen - $($spec.Short) (RTX 5090)
+cd /d "%~dp0"
+call "%~dp0$tg\textgen.bat" --no-electron --auto-launch --user-data-dir "%~dp0user_data" --model "$($entry.ModelFile)" %*
+echo.
+echo TextGen has stopped.
+pause
+"@
+        Write-Ascii (Join-Path $InstallDir "START-$($entry.Profile).bat") $alt
+    }
+
+    $update = @"
+@echo off
+rem Updates TextGen to the newest release. Models, chats and settings are kept.
+set "HERE=%~dp0"
+set "HERE=%HERE:~0,-1%"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%HERE%\setup\scripts\install.ps1" -InstallDir "%HERE%" -Update %*
+pause
+"@
+    Write-Ascii (Join-Path $InstallDir 'UPDATE.bat') $update
+
+    $reinstall = @"
+@echo off
+rem Re-runs the installer menu (add a model, re-download, change settings).
+set "HERE=%~dp0"
+set "HERE=%HERE:~0,-1%"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%HERE%\setup\scripts\install.ps1" -InstallDir "%HERE%" %*
+pause
+"@
+    Write-Ascii (Join-Path $InstallDir 'INSTALL-or-change-model.bat') $reinstall
+
+    if (-not $NoShortcut) {
+        try {
+            $shell = New-Object -ComObject WScript.Shell
+            $desktopDir = [Environment]::GetFolderPath('Desktop')
+            $icon = Join-Path $TextGenDir 'app\electron\electron.exe'
+            $lnk = $shell.CreateShortcut((Join-Path $desktopDir 'Qwen 5090 (TextGen).lnk'))
+            $lnk.TargetPath = Join-Path $InstallDir 'START.bat'
+            $lnk.WorkingDirectory = $InstallDir
+            $lnk.Description = "TextGen with $title, tuned for RTX 5090"
+            if (Test-Path $icon) { $lnk.IconLocation = "$icon,0" }
+            $lnk.Save()
+            Write-Good 'Desktop shortcut: "Qwen 5090 (TextGen)"'
+        }
+        catch {
+            Write-Note "Could not create the desktop shortcut: $($_.Exception.Message)"
+        }
+    }
+}
+
+function Remove-OldVersions([string]$Current) {
+    $old = @(Get-ChildItem -Path $InstallDir -Directory -Filter 'textgen-*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -ne $Current -and (Test-Path (Join-Path $_.FullName 'textgen.bat')) -and (Get-AppDir $_.FullName) })
+    foreach ($dir in $old) {
+        # Only the app lives in these folders; models and settings are in user_data.
+        Write-Info "Removing the old app folder $($dir.Name)"
+        Remove-Item $dir.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+Write-Host ''
+Write-Host '  ================================================================' -ForegroundColor Magenta
+Write-Host '   TextGen + Qwen abliterated  |  tuned for RTX 5090 (32 GB)' -ForegroundColor Magenta
+Write-Host '  ================================================================' -ForegroundColor Magenta
+Write-Host "   Install folder: $InstallDir"
+
+New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+$InstallDir = (Resolve-Path $InstallDir).Path
+if ($InstallDir -match '\s') { Write-Note 'The install path contains spaces. That works, but C:\TextGen5090 is the most trouble-free.' }
+$SetupDir = Join-Path $InstallDir 'setup'
+$StatePath = Join-Path $SetupDir 'state.json'
+
+$state = $null
+if (Test-Path $StatePath) {
+    try { $state = Get-Content $StatePath -Raw | ConvertFrom-Json } catch { $state = $null }
+}
+
+if ($Update) {
+    if (-not $state) { Stop-Install "Nothing to update in $InstallDir yet. Run INSTALL.bat first." }
+    $profiles = @($state.installed | ForEach-Object { $_.profile })
+    if (-not $PSBoundParameters.ContainsKey('Cuda') -and $state.PSObject.Properties['cuda'] -and $state.cuda) { $Cuda = $state.cuda }
+    if (-not $PSBoundParameters.ContainsKey('Quant') -and $state.PSObject.Properties['quant'] -and $state.quant) { $Quant = $state.quant }
+}
+elseif ($Model -eq 'ask') {
+    Write-Host ''
+    Write-Host '  Which model?' -ForegroundColor White
+    Write-Host "   1) BEST  - $($Catalog.best.Title)"
+    Write-Host "              $($Catalog.best.Speed), 128K context. Download ~23 GB."
+    Write-Host "   2) FAST  - $($Catalog.fast.Title)"
+    Write-Host "              $($Catalog.fast.Speed), 128K context. Download ~25 GB."
+    Write-Host '   3) BOTH  - install both, BEST starts by default (~48 GB).'
+    $choice = Read-Choice '  Choose 1, 2 or 3' @('1', '2', '3') '1'
+    $profiles = @{ '1' = @('best'); '2' = @('fast'); '3' = @('best', 'fast') }[$choice]
+}
+elseif ($Model -eq 'both') { $profiles = @('best', 'fast') }
+else { $profiles = @($Model) }
+
+$gpu = Test-Prerequisites
+
+# Keep a copy of this setup next to the install so UPDATE.bat works even if
+# the downloaded folder is deleted.
+if ((Resolve-Path $SetupSource).Path -ne $SetupDir) {
+    New-Item -ItemType Directory -Force -Path $SetupDir | Out-Null
+    & robocopy.exe $SetupSource $SetupDir /E /NFL /NDL /NJH /NJS /NP /XF state.json last-config.json | Out-Null
+    if ($LASTEXITCODE -ge 8) { Stop-Install "Copying the setup files failed (robocopy exit code $LASTEXITCODE)." }
+}
+$Helper = Join-Path $SetupDir 'scripts\tg5090.py'
+$PresetsSrc = Join-Path $SetupDir 'config\presets'
+
+$TextGenDir = Install-TextGen
+$AppDir = Get-AppDir $TextGenDir
+$Python = Join-Path $AppDir 'portable_env\python.exe'
+$UserData = Initialize-UserData $TextGenDir
+$ModelsDir = Join-Path $UserData 'models'
+$TempDir = Join-Path $InstallDir 'downloads'
+New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
+
+# Models from an earlier run, keyed by profile.
+$previous = @{}
+if ($state) { foreach ($e in @($state.installed)) { $previous[$e.profile] = $e } }
+
+$installedList = @()
+foreach ($name in $profiles) {
+    $spec = $Catalog[$name]
+    $entry = $null
+
+    $reuse = $Update -or $SkipModelDownload
+    if ($reuse -and $previous.ContainsKey($name)) {
+        $prev = $previous[$name]
+        $first = Join-Path $ModelsDir $prev.model_file
+        if (Test-Path $first) {
+            $files = @($prev.model_parts | ForEach-Object { Join-Path $ModelsDir $_ })
+            $entry = [pscustomobject]@{ Profile = $name; ModelFile = $prev.model_file; LocalParts = $files; Repo = $prev.repo; Quant = $prev.quant }
+            Write-Step "Keeping the downloaded $($spec.Short) ($($prev.model_file))"
+        }
+    }
+    if (-not $entry) {
+        if ($SkipModelDownload) { Stop-Install "-SkipModelDownload was given but no downloaded $($spec.Short) was found in $ModelsDir." }
+        $candidate = Resolve-ProfileModel $name $spec $Python $Helper $TempDir
+        Write-Step "Downloading $($spec.Short) $($candidate.Quant)"
+        $local = @(Save-ModelFiles $candidate $ModelsDir)
+        $entry = [pscustomobject]@{
+            Profile = $name; ModelFile = (Split-Path $local[0] -Leaf); LocalParts = $local
+            Repo = $candidate.Repo; Quant = $candidate.Quant
+        }
+    }
+
+    # Read the real file to decide how MTP runs.
+    $probe = Invoke-Helper $Python $Helper (@('probe') + $entry.LocalParts)
+    if (-not $probe.ok) { Stop-Install "Could not read $($entry.ModelFile): $($probe.error)" }
+    $mtpMode = 'off'
+    $draftFile = 'None'
+    if (-not $NoMtp) {
+        if ($probe.has_mtp) {
+            $mtpMode = 'built-in'
+        }
+        else {
+            Write-Note 'This GGUF has no MTP head; fetching the separate head file so MTP still works.'
+            $head = Get-MtpHead $spec $ModelsDir
+            if ($head) { $mtpMode = 'separate head'; $draftFile = $head }
+            else { Write-Note 'No separate MTP head was found; running without MTP (about half the speed).' }
+        }
+    }
+    $entry | Add-Member -NotePropertyName MtpMode -NotePropertyValue $mtpMode
+    $entry | Add-Member -NotePropertyName DraftFile -NotePropertyValue $draftFile
+    $entry | Add-Member -NotePropertyName ContextLength -NotePropertyValue $probe.context_length
+    Write-Good ("{0}: native context {1} tokens, MTP {2}" -f $entry.ModelFile, $probe.context_length, $mtpMode)
+    $installedList += $entry
+}
+
+# Keep profiles installed earlier but not part of this run.
+if (-not $Update) {
+    foreach ($key in $previous.Keys) {
+        if ($profiles -contains $key) { continue }
+        $prev = $previous[$key]
+        if (Test-Path (Join-Path $ModelsDir $prev.model_file)) {
+            $installedList += [pscustomobject]@{
+                Profile = $key; ModelFile = $prev.model_file
+                LocalParts = @($prev.model_parts | ForEach-Object { Join-Path $ModelsDir $_ })
+                Repo = $prev.repo; Quant = $prev.quant; MtpMode = $prev.mtp_mode; DraftFile = $prev.draft_file
+                ContextLength = $prev.context_length
+            }
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Settings
+# ---------------------------------------------------------------------------
+if ($installedList.Count -eq 0) { Stop-Install 'No model is installed yet. Run INSTALL.bat and pick a model.' }
+Write-Step 'Writing the TextGen settings'
+$defaultProfile = if (($installedList | ForEach-Object { $_.Profile }) -contains 'best') { 'best' } else { $installedList[0].Profile }
+$defaultEntry = $installedList | Where-Object { $_.Profile -eq $defaultProfile } | Select-Object -First 1
+
+$modelConfigs = @()
+$maxCtx = 0
+foreach ($entry in $installedList) {
+    $spec = $Catalog[$entry.Profile]
+    $ctx = if ($ContextSize -gt 0) { $ContextSize } else { $spec.CtxSize }
+    if ($entry.ContextLength -and [int]$entry.ContextLength -gt 0 -and $ctx -gt [int]$entry.ContextLength) { $ctx = [int]$entry.ContextLength }
+    if ($ctx -gt $maxCtx) { $maxCtx = $ctx }
+    $cache = if ($CacheType) { $CacheType } else { $spec.CacheType }
+    $depth = if ($DraftMax -gt 0) { $DraftMax } else { $spec.DraftMax }
+    $settings = [ordered]@{
+        loader      = 'llama.cpp'
+        gpu_layers  = -1          # auto: all layers on the GPU when they fit
+        fit_target  = $spec.FitTarget
+        ctx_size    = $ctx
+        cache_type  = $cache
+        parallel    = 1           # one chat at full speed; MTP gains vanish with more slots
+        batch_size  = 1024
+        ubatch_size = 1024
+        spec_type   = $(if ($entry.MtpMode -eq 'off') { 'none' } else { 'draft-mtp' })
+        draft_max   = $depth
+        model_draft = $entry.DraftFile
+    }
+    $modelConfigs += [ordered]@{ file = $entry.ModelFile; settings = $settings }
+}
+
+$cmdFlags = @(
+    "--model $($defaultEntry.ModelFile)",
+    '',
+    '# Defaults for API clients that send no sampling settings (Qwen3.8 thinking mode).',
+    '# The OpenAI/Anthropic-compatible API listens on http://127.0.0.1:5000/v1',
+    "--temperature $($DefaultSampling.temperature)",
+    "--top-p $($DefaultSampling.top_p)",
+    "--top-k $($DefaultSampling.top_k)",
+    "--min-p $($DefaultSampling.min_p)",
+    "--presence-penalty $($DefaultSampling.presence_penalty)"
+)
+
+$uiSettings = [ordered]@{
+    mode                = 'instruct'
+    preset              = 'Qwen3.8 - Thinking'
+    enable_thinking     = $true
+    auto_max_new_tokens = $true
+    max_new_tokens      = 32768
+    max_new_tokens_max  = [math]::Max(131072, $maxCtx)
+    truncation_length   = $maxCtx
+}
+foreach ($k in $DefaultSampling.Keys) { $uiSettings[$k] = $DefaultSampling[$k] }
+
+$config = [ordered]@{
+    user_data_dir  = $UserData
+    presets_src    = $PresetsSrc
+    models         = $modelConfigs
+    cmd_flags      = $cmdFlags
+    settings       = $uiSettings
+    reset_settings = [bool]$ResetSettings
+    # On -Update keep loader values the user changed in the UI; a normal run re-applies the tuned values.
+    model_settings_mode = $(if ($Update) { 'fill' } else { 'overwrite' })
+}
+$configPath = Join-Path $SetupDir 'last-config.json'
+Write-Utf8NoBom $configPath ($config | ConvertTo-Json -Depth 10)
+$result = Invoke-Helper $Python $Helper @('configure', $configPath)
+if (-not $result.ok) { Stop-Install "Writing the settings failed: $($result.error)" }
+foreach ($line in $result.report) { Write-Good $line }
+
+# Remember what was installed, for UPDATE.bat and later runs.
+$stateOut = [ordered]@{
+    script_version = $ScriptVersion
+    textgen_dir    = (Split-Path $TextGenDir -Leaf)
+    cuda           = $Cuda
+    quant          = $Quant
+    installed      = @()
+}
+foreach ($e in $installedList) {
+    $partNames = @()
+    foreach ($partPath in @($e.LocalParts)) { $partNames += (Split-Path $partPath -Leaf) }
+    $stateOut.installed += , ([ordered]@{
+            profile        = $e.Profile
+            model_file     = $e.ModelFile
+            model_parts    = $partNames
+            repo           = $e.Repo
+            quant          = $e.Quant
+            mtp_mode       = $e.MtpMode
+            draft_file     = $e.DraftFile
+            context_length = $e.ContextLength
+        })
+}
+Write-Utf8NoBom $StatePath ($stateOut | ConvertTo-Json -Depth 10)
+
+Write-Step 'Creating launchers'
+Write-Launchers $TextGenDir $installedList $defaultProfile
+Remove-OldVersions $TextGenDir
+
+# ---------------------------------------------------------------------------
+# Summary
+# ---------------------------------------------------------------------------
+Write-Host ''
+Write-Host '  ================================================================' -ForegroundColor Green
+Write-Host '   Done.' -ForegroundColor Green
+Write-Host '  ================================================================' -ForegroundColor Green
+foreach ($entry in $installedList) {
+    $spec = $Catalog[$entry.Profile]
+    $cfg = ($modelConfigs | Where-Object { $_.file -eq $entry.ModelFile } | Select-Object -First 1).settings
+    Write-Host ("   {0,-5} {1}" -f $entry.Profile.ToUpper(), $entry.ModelFile)
+    Write-Host ("         context {0:N0} tokens, KV cache {1}, MTP {2} (depth {3}), expected {4}" -f $cfg.ctx_size, $cfg.cache_type, $entry.MtpMode, $cfg.draft_max, $spec.Speed)
+}
+Write-Host ''
+Write-Host "   Start:   $InstallDir\START.bat  (or the desktop shortcut)"
+Write-Host "            START-desktop-app.bat opens TextGen in its own window instead of the browser."
+foreach ($entry in $installedList) {
+    if ($entry.Profile -ne $defaultProfile) { Write-Host "            START-$($entry.Profile).bat starts $($Catalog[$entry.Profile].Short)." }
+}
+Write-Host "   Update:  $InstallDir\UPDATE.bat"
+Write-Host '   API:     http://127.0.0.1:5000/v1  (OpenAI-compatible)'
+Write-Host ''
+Write-Host '   For full speed, set NVIDIA Control Panel > Manage 3D settings >' -ForegroundColor Yellow
+Write-Host '   "CUDA - Sysmem Fallback Policy" to "Prefer No Sysmem Fallback" (see README).' -ForegroundColor Yellow
+Write-Host ''
+
+if (-not $Yes) {
+    $go = Read-Choice '  Start it now? (y/n)' @('y', 'n', 'yes', 'no') 'y'
+    if ($go -like 'y*') { Start-Process -FilePath (Join-Path $InstallDir 'START.bat') -WorkingDirectory $InstallDir }
+}

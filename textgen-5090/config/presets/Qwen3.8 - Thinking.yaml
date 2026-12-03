@@ -1,0 +1,8 @@
+# Qwen3.8 model card, thinking mode (the default for chat, reasoning, writing).
+# Keep presence_penalty at 0 while thinking: Qwen warns it can cause language mixing.
+temperature: 1.0
+top_p: 0.95
+top_k: 20
+min_p: 0.0
+presence_penalty: 0.0
+repetition_penalty: 1.0

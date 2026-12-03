@@ -1,0 +1,148 @@
+# TextGen + Qwen abliterated, tuned for the RTX 5090 (Windows 11)
+
+A one-click build of [TextGen](https://github.com/oobabooga/textgen) (formerly oobabooga's text-generation-webui) that runs an abliterated (uncensored) Qwen model on a single RTX 5090. It picks the model, quant, context length, KV cache, speculative decoding and sampler presets for a 32 GB card.
+
+| | |
+|---|---|
+| **App** | TextGen portable build for **CUDA 13.1**, which has native Blackwell kernels. Bundles llama.cpp and its own Python, so you install nothing else. |
+| **Model (default)** | **Qwen3.8-27B abliterated** by huihui-ai, **Q6_K** (22.4 GB). This is the strongest Qwen that fits fully in 32 GB, and Q6_K is practically indistinguishable from the full model. |
+| **Model (optional)** | **Qwen3.6-35B-A3B abliterated**, a MoE with 3B active parameters, at Q5_K_M. It's the fastest option. |
+| **Speed** | About 60 tok/s plain and **about 120-130 tok/s with MTP** (RTX 5090, Q6_K). Code gets the biggest boost. |
+| **Context** | **131,072 tokens** (128K), with a q8_0 KV cache. |
+| **Extras** | OpenAI-compatible API on `http://127.0.0.1:5000/v1`, Qwen's official sampler presets, a desktop shortcut, and one-click updates. |
+
+## Install
+
+1. **Update the NVIDIA driver** to a current Game Ready or Studio driver. The CUDA 13.1 build needs a driver that reports `CUDA Version: 13.x` in `nvidia-smi`. The installer checks this for you.
+2. Download this `textgen-5090` folder: either the repository ZIP or a `git clone`. Put it anywhere.
+3. Double-click **`INSTALL.bat`**, choose **1 (BEST)** and wait. It downloads about 1 GB of app plus about 23 GB of model, then verifies the checksum.
+4. Start with the **"Qwen 5090 (TextGen)"** desktop shortcut, or `C:\TextGen5090\START.bat`. Your browser opens on `http://127.0.0.1:7860`, and the console window shows the load progress and the tokens/s of every reply.
+
+Install it on an **NVMe SSD**. A 22 GB model loads in seconds from NVMe but takes minutes from a hard disk.
+
+If Windows SmartScreen says "Windows protected your PC", click **More info > Run anyway**. This happens because the script is unsigned and was downloaded from the internet.
+
+## Do these two things once, for full speed
+
+1. **NVIDIA Control Panel > Manage 3D settings > CUDA - Sysmem Fallback Policy > "Prefer No Sysmem Fallback".**
+   Without this, Windows quietly moves part of the model into system RAM when VRAM gets tight, and the speed halves with no error. With it, you get a clear "out of memory" message instead, which you can fix (see Troubleshooting).
+2. **Keep the 5090's VRAM for the model.** Close games, GPU video editors and other AI apps while chatting. If your CPU has integrated graphics, plugging the monitor into the motherboard frees the 5090 completely. That's optional, but it's the cleanest setup.
+
+## What the installer sets, and why
+
+Everything below lands in `C:\TextGen5090\user_data\models\config-user.yaml`, keyed to the model file. TextGen applies these settings at startup and whenever you pick the model in the **Model** tab.
+
+| Setting | Value | Why |
+|---|---|---|
+| Backend | llama.cpp (CUDA 13.1) | The fastest single-user engine on Windows. Flash attention is always on in TextGen. |
+| Quant | Q6_K | This is near-lossless. Q8_0 (29 GB) would leave no room for context or MTP on a 32 GB card. |
+| `gpu-layers` | -1 (auto, with `--fit`) | Puts every layer on the GPU when it fits. If something else is using VRAM, it offloads a few layers instead of crashing. |
+| `fit-target` | 2048 MiB | Keeps about 2 GB free for Windows, the browser and the MTP draft context. |
+| `ctx-size` | 131072 | That's 128K tokens of memory. The full 256K window needs the smaller q4_0 KV cache to fit comfortably (see Installer options). |
+| `cache-type` | q8_0 | Halves the KV cache compared with fp16 at practically no quality cost. |
+| `spec-type` | draft-mtp | Qwen3.8 has a multi-token-prediction head built in, and llama.cpp uses it to draft tokens that the model then verifies. The output is exactly the same, and it's about 2x faster on a 5090. |
+| `draft-max` | 3 | The sweet spot between prose (best at 2-3) and code (best at 4-6) in RTX 5090 sweeps. |
+| `parallel` | 1 | One chat at full speed. Extra slots cost about 20% single-stream speed and erase the MTP gain. |
+| Samplers | Qwen3.8 model card | Thinking mode: temperature 1.0, top_p 0.95, top_k 20, min_p 0, presence penalty 0. |
+| Max new tokens | auto (up to the context) | Thinking models need room. Qwen recommends 32K+ output tokens for hard problems. |
+
+### MTP is detected, not assumed
+
+A GGUF without the MTP head makes llama.cpp **refuse to start** if MTP is switched on. The installer therefore reads the downloaded file's header:
+
+- If the head is **inside the GGUF**, MTP is switched on.
+- If it's **missing**, the installer downloads Unsloth's separate `mtp-*.gguf` head file and pairs it with the model. Speculative decoding never changes the output (every drafted token is checked by the main model), so this is safe even though the head comes from the original Qwen.
+- If neither works, MTP stays off and everything else still runs.
+
+### Estimated VRAM budget (BEST profile)
+
+| Part | Approx. |
+|---|---|
+| Qwen3.8-27B Q6_K weights | 20.9 GiB |
+| KV cache, 131K tokens, q8_0 | ~3.2 GiB |
+| Compute buffers | ~1.0 GiB |
+| MTP draft context (depth 3) | ~1.4 GiB |
+| **Total** | **~26.5 of 31.8 GiB** (about 5 GiB left for Windows) |
+
+The KV and MTP figures are extrapolated from RTX 5090 community measurements.
+
+## Using it
+
+- **Presets** (Parameters tab):
+  - `Qwen3.8 - Thinking` (default): general chat, reasoning and writing.
+  - `Qwen3.8 - Instruct (no thinking)`: fast direct answers. Also untick the **Enable thinking** checkbox.
+  - `Qwen3.8 - Precise (code and math)`: temperature 0.6.
+  - `Qwen3.8 - Creative writing`: stories and role-play, using min_p 0.05 and DRY anti-repetition. This one is a community setting, not from the model card.
+- **Thinking on/off:** use the *Enable thinking* checkbox. Thinking is slower to the first answer but much better on hard questions.
+- **Other models:** if you installed both, run `START-fast.bat`, or pick the model in the **Model** tab and click **Load**. Its tuned settings load with it.
+- **API:** it's OpenAI-compatible, on `127.0.0.1` only:
+  ```bat
+  curl http://127.0.0.1:5000/v1/chat/completions -H "Content-Type: application/json" -d "{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
+  ```
+  Clients that send no sampling settings get the Qwen3.8 thinking-mode defaults.
+- **Desktop window instead of the browser:** run `START-desktop-app.bat`.
+- **Vision (optional):** Qwen3.8 can read images. Put an `mmproj-*.gguf` from [unsloth/Qwen3.8-27B-GGUF](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) into `user_data\mmproj`, select it under Model > mmproj and reload. It costs about 1 GB of VRAM.
+
+## Installer options
+
+Pass these to `INSTALL.bat`, `INSTALL-or-change-model.bat` or `UPDATE.bat`, for example `INSTALL.bat -Model both -Yes`.
+
+| Option | Effect |
+|---|---|
+| `-Model best\|fast\|both` | Skip the menu. |
+| `-InstallDir D:\TextGen5090` | Install somewhere else. The default is `C:\TextGen5090`. |
+| `-ContextSize 262144` | A different context length. Use 262144 with `-CacheType q4_0` for the full 256K window. |
+| `-CacheType q4_0` | A smaller KV cache, for very long contexts. |
+| `-Quant Q5_K_M` | A different quant. `Q8_0` only fits with a short context; you'd also want `-ContextSize 16384`. |
+| `-DraftMax 4` | A deeper MTP draft. Try 4 for mostly-code work. |
+| `-NoMtp` | Turn MTP speculative decoding off. |
+| `-Cuda 12.4` | The older CUDA build, for drivers without CUDA 13. It's slower. |
+| `-ResetSettings` | Put the UI defaults back. Your old file is kept as a backup. |
+| `-Yes` | No questions. |
+
+To download through a Hugging Face account, set `HF_TOKEN` first: `set HF_TOKEN=hf_xxx` and then `INSTALL.bat`.
+
+## Updating
+
+Run **`C:\TextGen5090\UPDATE.bat`**. It installs the newest TextGen release, keeps your models, chats and settings, keeps any loader values you changed in the UI, and removes the old app folder.
+
+## Folder layout
+
+```
+C:\TextGen5090\
+  START.bat                      start (browser)
+  START-desktop-app.bat          start (desktop window)
+  START-fast.bat                 only if you installed both models
+  UPDATE.bat                     newest TextGen, keeps everything
+  INSTALL-or-change-model.bat    re-run the menu: add a model, change options
+  textgen-<version>\             the app (replaced on update)
+  user_data\                     yours: models, chats, presets, settings (kept forever)
+    CMD_FLAGS.txt                startup flags (written by the installer)
+    settings.yaml                UI defaults
+    models\config-user.yaml      per-model loader settings
+  setup\                         a copy of this installer, used by UPDATE.bat
+```
+
+To uninstall, delete `C:\TextGen5090` and the desktop shortcut. Nothing is written anywhere else.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `context type MTP requested but model doesn't contain MTP layers` | Run `INSTALL-or-change-model.bat -NoMtp`. The installer normally prevents this. |
+| Out of memory while loading | Close other GPU apps, then try `INSTALL-or-change-model.bat -ContextSize 65536`. |
+| Much slower than the numbers above | Check `nvidia-smi` while chatting: the memory used should be about 27 GB and nothing should be in "shared GPU memory" (Task Manager > GPU). Set the Sysmem Fallback Policy above. Don't power-limit the card: MTP uses the extra watts. |
+| Desktop-app window closes during load | It waits only 2 minutes for the model. Use `START.bat` (browser), or move the install to an SSD. |
+| Download stalls or fails | Run `INSTALL.bat` again; downloads resume where they stopped. If Hugging Face asks for a login, set `HF_TOKEN` (see above). |
+| `Your driver supports CUDA 12.x` | Update the NVIDIA driver, or use `-Cuda 12.4`. |
+
+## About "abliterated"
+
+Abliteration removes the model's refusal behavior by projecting out the "refusal direction" from its weights. The model will answer requests the original Qwen declines. Everything runs locally and nothing leaves your PC, but what you generate and do with it is your responsibility.
+
+## Sources
+
+- TextGen: <https://github.com/oobabooga/textgen>. The installer flags, `user_data` layout and MTP auto-detection were read from its source.
+- Abliterated models: [huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF](https://huggingface.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF) and [huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF](https://huggingface.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF), with mradermacher's quants as fallbacks.
+- Sampling: the [Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) model card.
+- RTX 5090 MTP benchmarks and tuning (draft depth, `--parallel 1`, power, desktop VRAM spill): <https://github.com/sudoingX/qwen38-mtp>.
