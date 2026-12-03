@@ -9,6 +9,8 @@
     4. Detects Qwen's built-in MTP head and switches on draft-mtp speculative decoding
        (about 2x faster on a 5090); pairs a separate MTP head file if the GGUF lacks one.
     5. Writes the loader settings, sampler presets and UI defaults, and creates launchers.
+    6. Puts the web UI on your local network behind a password (lan_gate.py), with a
+       "Remember me" option, and adds a Windows Firewall rule for private networks.
 
     Models and settings live in <InstallDir>\user_data, shared by every TextGen version,
     so updating TextGen never touches them.
@@ -17,6 +19,7 @@
     .\install.ps1                       # interactive menu
     .\install.ps1 -Model best -Yes      # no questions
     .\install.ps1 -Update               # newest TextGen, keep models and settings
+    .\install.ps1 -LocalOnly            # this PC only, no network access
 #>
 [CmdletBinding()]
 param(
@@ -48,6 +51,27 @@ param(
     # Turn MTP speculative decoding off.
     [switch]$NoMtp,
 
+    # Port of the web UI, on this PC and on your network (default 7860).
+    # TextGen itself runs on the next port, reachable from this PC only.
+    [ValidateRange(1024, 65534)]
+    [int]$Port = 0,
+
+    # Only this PC may open the web UI: no network access, no firewall rule.
+    # -Lan switches network access back on. Both are remembered for later runs.
+    [switch]$LocalOnly,
+    [switch]$Lan,
+
+    # Also open the browser on this PC when TextGen is ready (off by default).
+    # -NoOpenBrowser turns it off again. Remembered for later runs.
+    [switch]$OpenBrowser,
+    [switch]$NoOpenBrowser,
+
+    # Ask for a new web UI password even though one is set.
+    [switch]$ChangePassword,
+
+    # Do not add the Windows Firewall rule for network access.
+    [switch]$NoFirewallRule,
+
     # Update TextGen to the newest release and re-apply settings. Keeps models.
     [switch]$Update,
 
@@ -62,7 +86,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
-$ScriptVersion = '1.0'
+$ScriptVersion = '1.1'
 $SetupSource = Split-Path -Parent $PSScriptRoot          # the textgen-5090 folder
 $UserAgent = "textgen-5090-installer/$ScriptVersion"
 
@@ -612,30 +636,35 @@ function Get-MtpHead($Spec, [string]$ModelsDir) {
 # ---------------------------------------------------------------------------
 # Launchers
 # ---------------------------------------------------------------------------
-function Write-Launchers([string]$TextGenDir, $Installed, [string]$DefaultProfile) {
+function Write-Launchers([string]$TextGenDir, [string]$AppDir, $Installed, [string]$DefaultProfile) {
     $tg = Split-Path $TextGenDir -Leaf
+    $app = if ($AppDir -eq $TextGenDir) { $tg } else { "$tg\app" }
     $title = $Catalog[$DefaultProfile].Short
+    $openFlag = if ($DoOpenBrowser) { ' --open-browser' } else { '' }
+    # lan_gate.py starts TextGen on 127.0.0.1 and serves it, behind the password,
+    # on this PC and the local network. Nothing opens by itself: use any browser.
+    $gate = "`"%~dp0$app\portable_env\python.exe`" -I -X utf8 `"%~dp0setup\scripts\lan_gate.py`" --config `"%~dp0user_data\lan-gate.json`""
+    $run = "$gate --app `"%~dp0$app`"$openFlag -- --user-data-dir `"%~dp0user_data`""
 
-    $browser = @"
+    $start = @"
 @echo off
-rem Starts TextGen with $title and opens it in your browser.
-rem The console shows load progress and the speed (tokens/s) of every reply.
+rem Starts TextGen with $title. Keep this window open while you use it.
+rem Then open the address it prints in any browser, on this PC or another device.
+rem The window also shows load progress and the speed (tokens/s) of every reply.
 title TextGen - $title (RTX 5090)
 cd /d "%~dp0"
-call "%~dp0$tg\textgen.bat" --no-electron --auto-launch --user-data-dir "%~dp0user_data" %*
+$run %*
 echo.
 echo TextGen has stopped.
 pause
 "@
-    Write-Ascii (Join-Path $InstallDir 'START.bat') $browser
+    Write-Ascii (Join-Path $InstallDir 'START.bat') $start
 
-    $desktop = @"
-@echo off
-rem Starts TextGen with $title in its own desktop window.
-cd /d "%~dp0"
-call "%~dp0$tg\textgen.bat" --user-data-dir "%~dp0user_data" %*
-"@
-    Write-Ascii (Join-Path $InstallDir 'START-desktop-app.bat') $desktop
+    # Remove old launchers: START-desktop-app.bat of earlier versions (its window
+    # bypassed the password) and those of models that are no longer installed.
+    foreach ($old in @(Get-ChildItem -Path $InstallDir -Filter 'START-*.bat' -ErrorAction SilentlyContinue)) {
+        Remove-Item $old.FullName -Force -ErrorAction SilentlyContinue
+    }
 
     foreach ($entry in $Installed) {
         if ($entry.Profile -eq $DefaultProfile) { continue }
@@ -645,13 +674,23 @@ call "%~dp0$tg\textgen.bat" --user-data-dir "%~dp0user_data" %*
 rem Starts TextGen with $($spec.Short) instead of the default model.
 title TextGen - $($spec.Short) (RTX 5090)
 cd /d "%~dp0"
-call "%~dp0$tg\textgen.bat" --no-electron --auto-launch --user-data-dir "%~dp0user_data" --model "$($entry.ModelFile)" %*
+$run --model "$($entry.ModelFile)" %*
 echo.
 echo TextGen has stopped.
 pause
 "@
         Write-Ascii (Join-Path $InstallDir "START-$($entry.Profile).bat") $alt
     }
+
+    $password = @"
+@echo off
+rem Sets the password that browsers need to open TextGen.
+rem Works while TextGen runs, and signs out every browser that was remembered.
+cd /d "%~dp0"
+$gate --set-password
+pause
+"@
+    Write-Ascii (Join-Path $InstallDir 'SET-PASSWORD.bat') $password
 
     $update = @"
 @echo off
@@ -703,6 +742,62 @@ function Remove-OldVersions([string]$Current) {
 }
 
 # ---------------------------------------------------------------------------
+# Network access
+# ---------------------------------------------------------------------------
+function Get-SavedSetting([string]$Name) {
+    if ($state -and $state.PSObject.Properties[$Name]) { return $state.$Name }
+    return $null
+}
+
+function Set-FirewallRule([string]$PythonExe, [int]$LocalPort) {
+    # Allows inbound connections to the gate only: this python.exe, this port, and
+    # only on private and domain networks (never on public Wi-Fi). TextGen itself
+    # and the API stay on 127.0.0.1 and are not reachable from other devices.
+    $ruleName = 'TextGen5090-LAN'
+    $wanted = "$PythonExe|$LocalPort"
+    if ((Get-SavedSetting 'firewall_rule') -eq $wanted) {
+        & cmd.exe /c "netsh advfirewall firewall show rule name=$ruleName >nul 2>&1"
+        if ($LASTEXITCODE -eq 0) {
+            Write-Good "Windows Firewall already lets your devices reach port $LocalPort (private networks)"
+            return $wanted
+        }
+    }
+    Write-Info 'Adding a Windows Firewall rule so your other devices can connect.'
+    Write-Info 'Windows asks for permission (it is a system setting); click Yes.'
+    $netsh = "netsh advfirewall firewall delete rule name=$ruleName >nul 2>&1 & " +
+        "netsh advfirewall firewall add rule name=$ruleName dir=in action=allow protocol=TCP " +
+        "localport=$LocalPort program=`"$PythonExe`" profile=private,domain " +
+        "description=`"TextGen web UI behind its password (textgen-5090)`""
+    try {
+        $proc = Start-Process -FilePath 'cmd.exe' -ArgumentList "/c $netsh" -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop
+        if ($proc.ExitCode -eq 0) {
+            Write-Good "Windows Firewall: port $LocalPort open to private networks"
+            return $wanted
+        }
+        Write-Note "Adding the firewall rule failed (netsh exit code $($proc.ExitCode))."
+    }
+    catch {
+        Write-Note 'The firewall rule was not added (permission was declined).'
+    }
+    Write-Note 'Other devices may not connect until it is: run INSTALL-or-change-model.bat again,'
+    Write-Note 'or click "Allow" for Private networks if Windows asks when TextGen starts.'
+    return $null
+}
+
+function Test-NetworkProfile {
+    # Windows blocks incoming connections on networks marked Public.
+    try { $public = @(Get-NetConnectionProfile -ErrorAction Stop | Where-Object { "$($_.NetworkCategory)" -eq 'Public' }) }
+    catch { return }
+    foreach ($net in $public) {
+        Write-Note "The network '$($net.Name)' is set to Public, so other devices on it cannot connect."
+    }
+    if ($public.Count -gt 0) {
+        Write-Note 'If it is your home network, make it Private: Settings > Network & internet >'
+        Write-Note 'Wi-Fi or Ethernet > (your network) > Network profile type > Private.'
+    }
+}
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 Write-Host ''
@@ -741,6 +836,11 @@ elseif ($Model -eq 'ask') {
 }
 elseif ($Model -eq 'both') { $profiles = @('best', 'fast') }
 else { $profiles = @($Model) }
+
+# Network settings: a value given now wins, then the one saved by the last run.
+$WebPort = if ($Port -gt 0) { $Port } elseif (Get-SavedSetting 'port') { [int](Get-SavedSetting 'port') } else { 7860 }
+$IsLocalOnly = if ($LocalOnly) { $true } elseif ($Lan) { $false } else { [bool](Get-SavedSetting 'local_only') }
+$DoOpenBrowser = if ($OpenBrowser) { $true } elseif ($NoOpenBrowser) { $false } else { [bool](Get-SavedSetting 'open_browser') }
 
 $gpu = Test-Prerequisites
 
@@ -903,12 +1003,50 @@ $result = Invoke-Helper $Python $Helper @('configure', $configPath)
 if (-not $result.ok) { Stop-Install "Writing the settings failed: $($result.error)" }
 foreach ($line in $result.report) { Write-Good $line }
 
+Write-Step $(if ($IsLocalOnly) { 'Password (this PC only)' } else { 'Network access and password' })
+$Gate = Join-Path $SetupDir 'scripts\lan_gate.py'
+$GateConfig = Join-Path $UserData 'lan-gate.json'
+$listenHost = if ($IsLocalOnly) { '127.0.0.1' } else { '0.0.0.0' }
+$upstreamPort = $WebPort + 1
+& $Python -I -X utf8 $Gate --config $GateConfig --init --listen-host $listenHost --listen-port $WebPort --upstream-port $upstreamPort
+if ($LASTEXITCODE -ne 0) { Stop-Install "Could not write $GateConfig." }
+
+$GeneratedPassword = $null
+& $Python -I -X utf8 $Gate --config $GateConfig --has-password
+if ($LASTEXITCODE -eq 0 -and -not $ChangePassword) {
+    Write-Good 'A password is set (SET-PASSWORD.bat changes it)'
+}
+elseif ($Yes -and -not $ChangePassword) {
+    $generated = @(& $Python -I -X utf8 $Gate --config $GateConfig --generate-password)
+    if ($LASTEXITCODE -ne 0) { Stop-Install 'Could not set the password.' }
+    $GeneratedPassword = (($generated -match 'Generated password:') | Select-Object -First 1) -replace '^.*Generated password:\s*', ''
+    Write-Good "Generated password: $GeneratedPassword  (change it with SET-PASSWORD.bat)"
+}
+else {
+    & $Python -I -X utf8 $Gate --config $GateConfig --set-password
+    if ($LASTEXITCODE -ne 0) { Stop-Install 'No password was set. Run the installer again to choose one.' }
+}
+
+$firewallRule = Get-SavedSetting 'firewall_rule'
+if ($IsLocalOnly) {
+    Write-Good "Local only: http://127.0.0.1:$WebPort works on this PC; other devices cannot connect."
+}
+else {
+    if ($NoFirewallRule) { Write-Note 'Skipping the firewall rule (-NoFirewallRule).' }
+    else { $firewallRule = Set-FirewallRule $Python $WebPort }
+    Test-NetworkProfile
+}
+
 # Remember what was installed, for UPDATE.bat and later runs.
 $stateOut = [ordered]@{
     script_version = $ScriptVersion
     textgen_dir    = (Split-Path $TextGenDir -Leaf)
     cuda           = $Cuda
     quant          = $Quant
+    port           = $WebPort
+    local_only     = $IsLocalOnly
+    open_browser   = $DoOpenBrowser
+    firewall_rule  = $firewallRule
     installed      = @()
 }
 foreach ($e in $installedList) {
@@ -928,7 +1066,7 @@ foreach ($e in $installedList) {
 Write-Utf8NoBom $StatePath ($stateOut | ConvertTo-Json -Depth 10)
 
 Write-Step 'Creating launchers'
-Write-Launchers $TextGenDir $installedList $defaultProfile
+Write-Launchers $TextGenDir $AppDir $installedList $defaultProfile
 Remove-OldVersions $TextGenDir
 
 # ---------------------------------------------------------------------------
@@ -945,13 +1083,17 @@ foreach ($entry in $installedList) {
     Write-Host ("         context {0:N0} tokens, KV cache {1}, MTP {2} (depth {3}), expected {4}" -f $cfg.ctx_size, $cfg.cache_type, $entry.MtpMode, $cfg.draft_max, $spec.Speed)
 }
 Write-Host ''
-Write-Host "   Start:   $InstallDir\START.bat  (or the desktop shortcut)"
-Write-Host "            START-desktop-app.bat opens TextGen in its own window instead of the browser."
+Write-Host "   Start:    $InstallDir\START.bat  (or the desktop shortcut). Keep its window open."
 foreach ($entry in $installedList) {
-    if ($entry.Profile -ne $defaultProfile) { Write-Host "            START-$($entry.Profile).bat starts $($Catalog[$entry.Profile].Short)." }
+    if ($entry.Profile -ne $defaultProfile) { Write-Host "             START-$($entry.Profile).bat starts $($Catalog[$entry.Profile].Short)." }
 }
-Write-Host "   Update:  $InstallDir\UPDATE.bat"
-Write-Host '   API:     http://127.0.0.1:5000/v1  (OpenAI-compatible)'
+Write-Host '   Then open it in any browser (nothing opens by itself):'
+& $Python -I -X utf8 $Gate --config $GateConfig --print-urls
+Write-Host "   Password: asked once per browser; tick 'Remember me' to skip it after that."
+if ($GeneratedPassword) { Write-Host "             Yours is: $GeneratedPassword" -ForegroundColor Yellow }
+Write-Host "             SET-PASSWORD.bat changes it. Sign a browser out: <address>/__tg5090/logout"
+Write-Host "   Update:   $InstallDir\UPDATE.bat"
+Write-Host '   API:      http://127.0.0.1:5000/v1  (OpenAI-compatible, this PC only)'
 Write-Host ''
 Write-Host '   For full speed, set NVIDIA Control Panel > Manage 3D settings >' -ForegroundColor Yellow
 Write-Host '   "CUDA - Sysmem Fallback Policy" to "Prefer No Sysmem Fallback" (see README).' -ForegroundColor Yellow

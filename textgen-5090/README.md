@@ -9,18 +9,49 @@ A one-click build of [TextGen](https://github.com/oobabooga/textgen) (formerly o
 | **Model (optional)** | **Qwen3.6-35B-A3B abliterated**, a MoE with 3B active parameters, at Q5_K_M. It's the fastest option. |
 | **Speed** | About 60 tok/s plain and **about 120-130 tok/s with MTP** (RTX 5090, Q6_K). Code gets the biggest boost. |
 | **Context** | **131,072 tokens** (128K), with a q8_0 KV cache. |
-| **Extras** | OpenAI-compatible API on `http://127.0.0.1:5000/v1`, Qwen's official sampler presets, a desktop shortcut, and one-click updates. |
+| **Access** | Any browser on your home network, such as a phone, laptop or this PC, at `http://<this PC's IP>:7860`. It's **password-protected**, and **"Remember me"** signs that browser in automatically from then on. Nothing opens by itself. |
+| **Extras** | OpenAI-compatible API on `http://127.0.0.1:5000/v1` (this PC only), Qwen's official sampler presets, a desktop shortcut, and one-click updates. |
 
 ## Install
 
 1. **Update the NVIDIA driver** to a current Game Ready or Studio driver. The CUDA 13.1 build needs a driver that reports `CUDA Version: 13.x` in `nvidia-smi`. The installer checks this for you.
 2. Download this `textgen-5090` folder: either the repository ZIP or a `git clone`. Put it anywhere.
-3. Double-click **`INSTALL.bat`**, choose **1 (BEST)** and wait. It downloads about 1 GB of app plus about 23 GB of model, then verifies the checksum.
-4. Start with the **"Qwen 5090 (TextGen)"** desktop shortcut, or `C:\TextGen5090\START.bat`. Your browser opens on `http://127.0.0.1:7860`, and the console window shows the load progress and the tokens/s of every reply.
+3. Double-click **`INSTALL.bat`**, choose **1 (BEST)** and wait. It downloads about 1 GB of app plus about 23 GB of model, then verifies the checksum. Near the end it does two things:
+   - It asks you to **choose a password** for the web UI.
+   - It asks Windows for permission to **add a firewall rule** so your other devices can connect. Click **Yes**.
+4. Start with the **"Qwen 5090 (TextGen)"** desktop shortcut, or `C:\TextGen5090\START.bat`, and **keep that window open**. It shows the load progress and the tokens/s of every reply. When the model is loaded, it prints the addresses to open, for example:
+   ```
+   TextGen is ready. Open it in a browser:
+   On this PC:        http://127.0.0.1:7860
+   On your network:   http://192.168.1.20:7860   (phone, laptop, tablet...)
+                      http://GAMING-PC:7860
+   ```
+5. Open one of them in any browser, enter the password, keep **Remember me on this device** ticked, and you're in. That browser goes straight in from then on.
 
 Install it on an **NVMe SSD**. A 22 GB model loads in seconds from NVMe but takes minutes from a hard disk.
 
 If Windows SmartScreen says "Windows protected your PC", click **More info > Run anyway**. This happens because the script is unsigned and was downloaded from the internet.
+
+## Opening it from other devices, and the password
+
+The installer puts a small password gate (`setup\scripts\lan_gate.py`) in front of TextGen:
+
+- **Network access.** The gate listens on port **7860** on all of the PC's network adapters. TextGen itself runs behind it on `127.0.0.1:7861`, so every device on your network has to go through the password. The API (`127.0.0.1:5000`) also stays on this PC only.
+- **No browser pops up.** Starting TextGen only starts the server. Open the address in whatever browser you like, on this PC or another device. Bookmark it, or add it to your phone's home screen. Use `INSTALL-or-change-model.bat -OpenBrowser` if you'd like this PC's browser to open by itself.
+- **Password.** You choose it during install. Change it any time with **`SET-PASSWORD.bat`**, even while TextGen is running. Changing it takes effect at once and signs out every remembered browser.
+- **Remember me.** This box is ticked by default. That browser then keeps a signed sign-in cookie for **one year** and opens TextGen without asking. The cookie holds a signature, never the password. Untick the box on a borrowed device: you stay signed in only until the browser is closed, for 7 days at most. The sign-in form also works with your browser's password manager if you'd like it to remember the password itself.
+- **Sign out** of a browser: open `http://<address>:7860/__tg5090/logout`.
+- **Safety.** Only a salted PBKDF2 hash of the password is stored, in `user_data\lan-gate.json`. Five wrong passwords lock that device out for 30 seconds. Each further wrong try doubles the wait, up to 15 minutes. The connection is plain HTTP, like most home-network apps, so use it on a network you trust. **Don't forward port 7860 on your router**: it's meant for your local network, not the internet.
+
+### Firewall and network type
+
+The installer adds one Windows Firewall rule, **`TextGen5090-LAN`**. It allows incoming TCP on port 7860 to TextGen's own `python.exe`, on **Private and Domain networks only**. Windows treats networks marked **Public** (cafes, hotels) as untrusted, so TextGen isn't reachable there, by design. If your home network is marked Public, the installer warns you. Change it under *Settings > Network & internet > Wi-Fi or Ethernet > (your network) > Network profile type > **Private***.
+
+Updating TextGen moves its `python.exe` to a new folder, so `UPDATE.bat` asks once more for permission to update the rule.
+
+### This PC only
+
+Run `INSTALL-or-change-model.bat -LocalOnly`. The gate then listens on `127.0.0.1` only. The password still applies, and no firewall rule is used. Turn network access back on with `-Lan`.
 
 ## Do these two things once, for full speed
 
@@ -75,17 +106,17 @@ The KV and MTP figures are extrapolated from RTX 5090 community measurements.
   - `Qwen3.8 - Creative writing`: stories and role-play, using min_p 0.05 and DRY anti-repetition. This one is a community setting, not from the model card.
 - **Thinking on/off:** use the *Enable thinking* checkbox. Thinking is slower to the first answer but much better on hard questions.
 - **Other models:** if you installed both, run `START-fast.bat`, or pick the model in the **Model** tab and click **Load**. Its tuned settings load with it.
-- **API:** it's OpenAI-compatible, on `127.0.0.1` only:
+- **API:** it's OpenAI-compatible, on `127.0.0.1` only. It's not behind the web password and not reachable from other devices:
   ```bat
   curl http://127.0.0.1:5000/v1/chat/completions -H "Content-Type: application/json" -d "{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
   ```
   Clients that send no sampling settings get the Qwen3.8 thinking-mode defaults.
-- **Desktop window instead of the browser:** run `START-desktop-app.bat`.
+- **Phones and tablets:** the TextGen UI works in mobile browsers. Use your browser's *Add to Home screen* to get an app-like icon.
 - **Vision (optional):** Qwen3.8 can read images. Put an `mmproj-*.gguf` from [unsloth/Qwen3.8-27B-GGUF](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) into `user_data\mmproj`, select it under Model > mmproj and reload. It costs about 1 GB of VRAM.
 
 ## Installer options
 
-Pass these to `INSTALL.bat`, `INSTALL-or-change-model.bat` or `UPDATE.bat`, for example `INSTALL.bat -Model both -Yes`.
+Pass these to `INSTALL.bat`, `INSTALL-or-change-model.bat` or `UPDATE.bat`, for example `INSTALL.bat -Model both -Yes`. The port, `-LocalOnly` and `-OpenBrowser` are remembered for later runs and updates.
 
 | Option | Effect |
 |---|---|
@@ -97,22 +128,33 @@ Pass these to `INSTALL.bat`, `INSTALL-or-change-model.bat` or `UPDATE.bat`, for 
 | `-DraftMax 4` | A deeper MTP draft. Try 4 for mostly-code work. |
 | `-NoMtp` | Turn MTP speculative decoding off. |
 | `-Cuda 12.4` | The older CUDA build, for drivers without CUDA 13. It's slower. |
+| `-Port 8080` | A different port for the web UI. TextGen itself then uses the next one, 8081. |
+| `-LocalOnly` / `-Lan` | Only this PC, or back to your whole network (the default). |
+| `-OpenBrowser` / `-NoOpenBrowser` | Open this PC's browser by itself when TextGen is ready, or not (the default). |
+| `-ChangePassword` | Choose a new password during the install. `SET-PASSWORD.bat` does the same at any time. |
+| `-NoFirewallRule` | Don't touch Windows Firewall. You then allow port 7860 yourself. |
 | `-ResetSettings` | Put the UI defaults back. Your old file is kept as a backup. |
-| `-Yes` | No questions. |
+| `-Yes` | No questions. On a first install this generates a random password and prints it. |
 
 To download through a Hugging Face account, set `HF_TOKEN` first: `set HF_TOKEN=hf_xxx` and then `INSTALL.bat`.
 
 ## Updating
 
-Run **`C:\TextGen5090\UPDATE.bat`**. It installs the newest TextGen release, keeps your models, chats and settings, keeps any loader values you changed in the UI, and removes the old app folder.
+Run **`C:\TextGen5090\UPDATE.bat`**. It installs the newest TextGen release and removes the old app folder. It keeps:
+
+- your models, chats and settings,
+- any loader values you changed in the UI,
+- your password and remembered browsers.
+
+To get a newer version of this installer itself, download it again and run its `INSTALL.bat`. That's how you get the LAN and password features if you installed version 1.0.
 
 ## Folder layout
 
 ```
 C:\TextGen5090\
-  START.bat                      start (browser)
-  START-desktop-app.bat          start (desktop window)
+  START.bat                      start TextGen (then open the printed address)
   START-fast.bat                 only if you installed both models
+  SET-PASSWORD.bat               change the web UI password
   UPDATE.bat                     newest TextGen, keeps everything
   INSTALL-or-change-model.bat    re-run the menu: add a model, change options
   textgen-<version>\             the app (replaced on update)
@@ -120,10 +162,12 @@ C:\TextGen5090\
     CMD_FLAGS.txt                startup flags (written by the installer)
     settings.yaml                UI defaults
     models\config-user.yaml      per-model loader settings
+    lan-gate.json                port, password hash, sign-in key
   setup\                         a copy of this installer, used by UPDATE.bat
+    scripts\lan_gate.py          the password gate
 ```
 
-To uninstall, delete `C:\TextGen5090` and the desktop shortcut. Nothing is written anywhere else.
+To uninstall, delete `C:\TextGen5090` and the desktop shortcut. Then remove the firewall rule: run `netsh advfirewall firewall delete rule name=TextGen5090-LAN` in a terminal opened as administrator. Nothing else is written anywhere.
 
 ## Troubleshooting
 
@@ -132,7 +176,11 @@ To uninstall, delete `C:\TextGen5090` and the desktop shortcut. Nothing is writt
 | `context type MTP requested but model doesn't contain MTP layers` | Run `INSTALL-or-change-model.bat -NoMtp`. The installer normally prevents this. |
 | Out of memory while loading | Close other GPU apps, then try `INSTALL-or-change-model.bat -ContextSize 65536`. |
 | Much slower than the numbers above | Check `nvidia-smi` while chatting: the memory used should be about 27 GB and nothing should be in "shared GPU memory" (Task Manager > GPU). Set the Sysmem Fallback Policy above. Don't power-limit the card: MTP uses the extra watts. |
-| Desktop-app window closes during load | It waits only 2 minutes for the model. Use `START.bat` (browser), or move the install to an SSD. |
+| Phone or laptop can't connect | Check four things. (1) The START window is open and says *TextGen is ready*. (2) Both devices are on the same network: guest Wi-Fi and VPNs usually isolate devices. (3) The network is **Private**, not Public (see above). (4) The firewall rule exists: run `INSTALL-or-change-model.bat` again and click **Yes**. Use the numeric address (`http://192.168.x.x:7860`) if the PC name doesn't work. |
+| "TextGen is starting" page won't go away | The model is still loading; the page reloads by itself. If it stays, look at the START window for an error. |
+| Forgot the password | Run `SET-PASSWORD.bat` on the PC. |
+| `Cannot listen on port 7860` | TextGen is already running in another window, or another app uses the port. Close it, or pick another port with `-Port 8080`. |
+| `CMD_FLAGS.txt contains --listen` | Remove `--listen`, `--share` or `--public-api` from `user_data\CMD_FLAGS.txt`. They would put TextGen on the network without the password, so the gate refuses to start. |
 | Download stalls or fails | Run `INSTALL.bat` again; downloads resume where they stopped. If Hugging Face asks for a login, set `HF_TOKEN` (see above). |
 | `Your driver supports CUDA 12.x` | Update the NVIDIA driver, or use `-Cuda 12.4`. |
 
