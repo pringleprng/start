@@ -9,6 +9,7 @@ A one-click build of [TextGen](https://github.com/oobabooga/textgen) (formerly o
 | **Model (optional)** | **Qwen3.6-35B-A3B abliterated**, a MoE with 3B active parameters, at Q5_K_M. It's the fastest option. |
 | **Speed** | About 60 tok/s plain and **about 120-130 tok/s with MTP** (RTX 5090, Q6_K). Code gets the biggest boost. |
 | **Context** | **131,072 tokens** (128K), with a q8_0 KV cache. |
+| **Vision** | The model **reads images**: photos, screenshots, charts, handwriting and scanned pages. Attach them in the chat. The vision projector (about 1 GB) is downloaded and set up for you, and MTP stays on. |
 | **Access** | Any browser on your home network, such as a phone, laptop or this PC, at `http://<this PC's IP>:7860`. It's **password-protected**, and **"Remember me"** signs that browser in automatically from then on. Nothing opens by itself. |
 | **Extras** | OpenAI-compatible API on `http://127.0.0.1:5000/v1` (this PC only), Qwen's official sampler presets, a desktop shortcut, and one-click updates. |
 
@@ -16,7 +17,7 @@ A one-click build of [TextGen](https://github.com/oobabooga/textgen) (formerly o
 
 1. **Update the NVIDIA driver** to a current Game Ready or Studio driver. The CUDA 13.1 build needs a driver that reports `CUDA Version: 13.x` in `nvidia-smi`. The installer checks this for you.
 2. Download this `textgen-5090` folder: either the repository ZIP or a `git clone`. Put it anywhere.
-3. Double-click **`INSTALL.bat`**, choose **1 (BEST)** and wait. It downloads about 1 GB of app plus about 23 GB of model, then verifies the checksum. Near the end it does two things:
+3. Double-click **`INSTALL.bat`**, choose **1 (BEST)** and wait. It downloads about 1 GB of app plus about 24 GB of model and vision projector, then verifies the checksums. Near the end it does two things:
    - It asks you to **choose a password** for the web UI.
    - It asks Windows for permission to **add a firewall rule** so your other devices can connect. Click **Yes**.
 4. Start with the **"Qwen 5090 (TextGen)"** desktop shortcut, or `E:\Software\TextGen5090\START.bat`, and **keep that window open**. It shows the load progress and the tokens/s of every reply. When the model is loaded, it prints the addresses to open, for example:
@@ -78,6 +79,7 @@ Everything below lands in `E:\Software\TextGen5090\user_data\models\config-user.
 | `parallel` | 1 | One chat at full speed. Extra slots cost about 20% single-stream speed and erase the MTP gain. |
 | Samplers | Qwen3.8 model card | Thinking mode: temperature 1.0, top_p 0.95, top_k 20, min_p 0, presence penalty 0. |
 | Max new tokens | auto (up to the context) | Thinking models need room. Qwen recommends 32K+ output tokens for hard problems. |
+| `mmproj` | `mmproj-Qwen3.8-27B-BF16.gguf` | The vision projector that lets the model see images. It's kept at full BF16 precision because it's small. It works alongside MTP. |
 
 ### MTP is detected, not assumed
 
@@ -87,6 +89,15 @@ A GGUF without the MTP head makes llama.cpp **refuse to start** if MTP is switch
 - If it's **missing**, the installer downloads Unsloth's separate `mtp-*.gguf` head file and pairs it with the model. Speculative decoding never changes the output (every drafted token is checked by the main model), so this is safe even though the head comes from the original Qwen.
 - If neither works, MTP stays off and everything else still runs.
 
+### Vision is checked too
+
+Qwen reads images through a separate vision projector file. The installer looks for one in this order:
+
+1. The repository the model came from.
+2. Unsloth's conversion of the original Qwen. Abliteration only changes the language part, so the original projector fits.
+
+A projector made for a different model size would stop the model from loading. So before downloading, the installer reads the projector's header. It must be a vision projector, and its output size must equal the model's hidden size. The file is saved as `user_data\mmproj\mmproj-<model>-<precision>.gguf` and its checksum is verified. If no matching projector is found, the model runs text-only.
+
 ### Estimated VRAM budget (BEST profile)
 
 | Part | Approx. |
@@ -95,9 +106,10 @@ A GGUF without the MTP head makes llama.cpp **refuse to start** if MTP is switch
 | KV cache, 131K tokens, q8_0 | ~3.2 GiB |
 | Compute buffers | ~1.0 GiB |
 | MTP draft context (depth 3) | ~1.4 GiB |
-| **Total** | **~26.5 of 31.8 GiB** (about 5 GiB left for Windows) |
+| Vision projector (BF16) | ~1.0 GiB |
+| **Total** | **~27.5 of 31.8 GiB** (about 4 GiB left for Windows and image processing) |
 
-The KV and MTP figures are extrapolated from RTX 5090 community measurements.
+The KV, MTP and projector figures are extrapolated from RTX 5090 community measurements. Each image also needs a short-lived buffer while it's read, and it uses context: about a thousand tokens for a 1-megapixel picture.
 
 ## Using it
 
@@ -114,11 +126,11 @@ The KV and MTP figures are extrapolated from RTX 5090 community measurements.
   ```
   Clients that send no sampling settings get the Qwen3.8 thinking-mode defaults.
 - **Phones and tablets:** the TextGen UI works in mobile browsers. Use your browser's *Add to Home screen* to get an app-like icon.
-- **Vision (optional):** Qwen3.8 can read images. Put an `mmproj-*.gguf` from [unsloth/Qwen3.8-27B-GGUF](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) into `user_data\mmproj`, select it under Model > mmproj and reload. It costs about 1 GB of VRAM.
+- **Images:** drag a picture into the chat box, or use its attach button, then ask about it. Several images per message work too. Through the API, send images the usual OpenAI way: an `image_url` part with a base64 `data:` URL. To run text-only and free about 1 GB of VRAM, use `INSTALL-or-change-model.bat -NoVision`. The vision setting is also under **Model > Multimodal (vision)**.
 
 ## Installer options
 
-Pass these to `INSTALL.bat`, `INSTALL-or-change-model.bat` or `UPDATE.bat`, for example `INSTALL.bat -Model both -Yes`. The port, `-LocalOnly` and `-OpenBrowser` are remembered for later runs and updates.
+Pass these to `INSTALL.bat`, `INSTALL-or-change-model.bat` or `UPDATE.bat`, for example `INSTALL.bat -Model both -Yes`. The port, `-LocalOnly`, `-OpenBrowser` and `-NoVision` are remembered for later runs and updates.
 
 | Option | Effect |
 |---|---|
@@ -129,6 +141,7 @@ Pass these to `INSTALL.bat`, `INSTALL-or-change-model.bat` or `UPDATE.bat`, for 
 | `-Quant Q5_K_M` | A different quant. `Q8_0` only fits with a short context; you'd also want `-ContextSize 16384`. |
 | `-DraftMax 4` | A deeper MTP draft. Try 4 for mostly-code work. |
 | `-NoMtp` | Turn MTP speculative decoding off. |
+| `-NoVision` / `-Vision` | Leave out the vision projector (text only, about 1 GB less VRAM), or put it back (the default). |
 | `-Cuda 12.4` | The older CUDA build, for drivers without CUDA 13. It's slower. |
 | `-Port 8080` | A different port for the web UI. TextGen itself then uses the next one, 8081. |
 | `-LocalOnly` / `-Lan` | Only this PC, or back to your whole network (the default). |
@@ -164,6 +177,7 @@ E:\Software\TextGen5090\
     CMD_FLAGS.txt                startup flags (written by the installer)
     settings.yaml                UI defaults
     models\config-user.yaml      per-model loader settings
+    mmproj\                      vision projectors (let the models read images)
     lan-gate.json                port, password hash, sign-in key
   setup\                         a copy of this installer, used by UPDATE.bat
     scripts\lan_gate.py          the password gate
@@ -183,6 +197,8 @@ To uninstall, delete `E:\Software\TextGen5090` and the desktop shortcut. Then re
 | Forgot the password | Run `SET-PASSWORD.bat` on the PC. |
 | `Cannot listen on port 7860` | TextGen is already running in another window, or another app uses the port. Close it, or pick another port with `-Port 8080`. |
 | `CMD_FLAGS.txt contains --listen` | Remove `--listen`, `--share` or `--public-api` from `user_data\CMD_FLAGS.txt`. They would put TextGen on the network without the password, so the gate refuses to start. |
+| Out of memory when you send an image | Close other GPU apps, or send a smaller image. You can also lower the context with `INSTALL-or-change-model.bat -ContextSize 65536`. `-NoVision` turns images off. |
+| Loading fails with an `mmproj` error | Run `INSTALL-or-change-model.bat -NoVision` to go text-only, then report it. The installer normally prevents this by checking the projector against the model. |
 | Download stalls or fails | Run `INSTALL.bat` again; downloads resume where they stopped. If Hugging Face asks for a login, set `HF_TOKEN` (see above). |
 | `Drive E:\ is not available on this PC` | Choose another folder: `INSTALL.bat -InstallDir D:\TextGen5090`. |
 | `Your driver supports CUDA 12.x` | Update the NVIDIA driver, or use `-Cuda 12.4`. |
@@ -196,4 +212,5 @@ Abliteration removes the model's refusal behavior by projecting out the "refusal
 - TextGen: <https://github.com/oobabooga/textgen>. The installer flags, `user_data` layout and MTP auto-detection were read from its source.
 - Abliterated models: [huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF](https://huggingface.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF) and [huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF](https://huggingface.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF), with mradermacher's quants as fallbacks.
 - Sampling: the [Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) model card.
-- RTX 5090 MTP benchmarks and tuning (draft depth, `--parallel 1`, power, desktop VRAM spill): <https://github.com/sudoingX/qwen38-mtp>.
+- Vision projector: the model's own GGUF repository when it has one, otherwise [unsloth/Qwen3.8-27B-GGUF](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) (or the Qwen3.6-35B-A3B equivalent).
+- RTX 5090 MTP benchmarks and tuning (draft depth, `--parallel 1`, power, desktop VRAM spill), including runs with the vision projector loaded alongside MTP: <https://github.com/sudoingX/qwen38-mtp>.

@@ -8,8 +8,9 @@
     3. Downloads the abliterated Qwen GGUF that fits the 5090 best, straight from Hugging Face.
     4. Detects Qwen's built-in MTP head and switches on draft-mtp speculative decoding
        (about 2x faster on a 5090); pairs a separate MTP head file if the GGUF lacks one.
-    5. Writes the loader settings, sampler presets and UI defaults, and creates launchers.
-    6. Puts the web UI on your local network behind a password (lan_gate.py), with a
+    5. Downloads the vision projector (mmproj) so the model can read images.
+    6. Writes the loader settings, sampler presets and UI defaults, and creates launchers.
+    7. Puts the web UI on your local network behind a password (lan_gate.py), with a
        "Remember me" option, and adds a Windows Firewall rule for private networks.
 
     Models and settings live in <InstallDir>\user_data, shared by every TextGen version,
@@ -51,6 +52,11 @@ param(
     # Turn MTP speculative decoding off.
     [switch]$NoMtp,
 
+    # Leave out the vision projector (text only, saves about 1 GB of VRAM).
+    # -Vision turns it back on. Remembered for later runs.
+    [switch]$NoVision,
+    [switch]$Vision,
+
     # Port of the web UI, on this PC and on your network (default 7860).
     # TextGen itself runs on the next port, reachable from this PC only.
     [ValidateRange(1024, 65534)]
@@ -86,7 +92,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
-$ScriptVersion = '1.1'
+$ScriptVersion = '1.2'
 $SetupSource = Split-Path -Parent $PSScriptRoot          # the textgen-5090 folder
 $UserAgent = "textgen-5090-installer/$ScriptVersion"
 
@@ -106,6 +112,10 @@ $Catalog = [ordered]@{
         )
         Quants       = @('Q6_K', 'Q5_K_M', 'Q5_K_S')
         MtpHeadRepos = @('unsloth/Qwen3.8-27B-GGUF')
+        # Vision projector (mmproj): tried in the model's own repo and the repos
+        # above first, then the original Qwen conversion.
+        VisionRepos  = @('unsloth/Qwen3.8-27B-GGUF')
+        VisionTag    = 'Qwen3.8-27B'
         CtxSize      = 131072
         CacheType    = 'q8_0'
         DraftMax     = 3
@@ -123,6 +133,8 @@ $Catalog = [ordered]@{
         )
         Quants       = @('Q5_K_M', 'Q5_K_S', 'Q5_K', 'Q4_K_M', 'Q4_K', 'Q4_K_S')
         MtpHeadRepos = @('unsloth/Qwen3.6-35B-A3B-GGUF')
+        VisionRepos  = @('unsloth/Qwen3.6-35B-A3B-GGUF')
+        VisionTag    = 'Qwen3.6-35B-A3B'
         CtxSize      = 131072
         CacheType    = 'q8_0'
         DraftMax     = 2
@@ -443,7 +455,7 @@ function Initialize-UserData([string]$TextGenDir) {
         & robocopy.exe $bundled $shared /E /XC /XN /XO /NFL /NDL /NJH /NJS /NP | Out-Null
         if ($LASTEXITCODE -ge 8) { Stop-Install "Copying the default user_data failed (robocopy exit code $LASTEXITCODE)." }
     }
-    foreach ($sub in 'models', 'presets', 'cache') {
+    foreach ($sub in 'models', 'mmproj', 'presets', 'cache') {
         New-Item -ItemType Directory -Force -Path (Join-Path $shared $sub) | Out-Null
     }
     return $shared
@@ -632,6 +644,66 @@ function Get-MtpHead($Spec, [string]$ModelsDir) {
         $dest = Join-Path $ModelsDir $leaf
         Invoke-Download -Url (Get-HfUrl $repo $pick.Path) -Destination $dest -ExpectedSize $pick.Size -ExtraArgs @(Get-HfHeaderArgs)
         return $leaf
+    }
+    return $null
+}
+
+$VisionPrecisions = @('BF16', 'F16', 'Q8_0', 'F32')   # best first
+
+function Get-PrecisionRank([string]$Name) {
+    for ($i = 0; $i -lt $VisionPrecisions.Count; $i++) {
+        if ($Name -match ('(?i)[-_.]' + $VisionPrecisions[$i] + '\.gguf$')) { return $i }
+    }
+    return $VisionPrecisions.Count
+}
+
+function Get-VisionProjector($Entry, $Spec, [long]$ModelEmbd, [string]$Python, [string]$Helper, [string]$TempDir, [string]$MmprojDir) {
+    # Qwen reads images through a separate vision projector (mmproj). Abliteration
+    # only edits the language weights, so the original Qwen projector fits as well.
+    # A projector made for another model size would stop the model from loading,
+    # so its header is checked against the model before anything is downloaded.
+    $repos = @(@($Entry.Repo) + @($Spec.Repos) + @($Spec.VisionRepos) | Where-Object { $_ } | Select-Object -Unique)
+    foreach ($repo in $repos) {
+        $files = Get-HfRepoFiles $repo
+        if (-not $files) { continue }
+        $projs = @($files | Where-Object { (($_.Path -split '/')[-1]) -match '(?i)mmproj.*\.gguf$' } |
+            Sort-Object { Get-PrecisionRank (($_.Path -split '/')[-1]) })
+        if ($projs.Count -eq 0) { continue }
+        $pick = $projs[0]
+        $leaf = ($pick.Path -split '/')[-1]
+        $probe = Get-PartialProbe $repo $pick $Python $Helper $TempDir
+        if ($probe -and $probe.ok) {
+            if ($probe.architecture -and $probe.architecture -ne 'clip') {
+                Write-Info "skipping $leaf in ${repo}: not a vision projector"
+                continue
+            }
+            if ($ModelEmbd -gt 0 -and $probe.projection_dim -and [long]$probe.projection_dim -ne $ModelEmbd) {
+                Write-Info "skipping $leaf in ${repo}: made for a different model size"
+                continue
+            }
+        }
+        $rank = Get-PrecisionRank $leaf
+        $tag = if ($rank -lt $VisionPrecisions.Count) { $VisionPrecisions[$rank] } else { [IO.Path]::GetFileNameWithoutExtension($leaf) }
+        # A name of our own, so the projectors of different models never collide
+        # (Unsloth calls every one of them mmproj-BF16.gguf).
+        $destName = "mmproj-$($Spec.VisionTag)-$tag.gguf"
+        $dest = Join-Path $MmprojDir $destName
+        $fresh = -not ((Test-Path $dest) -and $pick.Size -and ((Get-Item $dest).Length -eq $pick.Size))
+        if ($fresh -and $pick.Size) { Test-FreeSpace $MmprojDir ([double]$pick.Size + 1GB) }
+        $sizeText = ''
+        if ($pick.Size) { $sizeText = ' (' + (Format-Size $pick.Size) + ')' }
+        Write-Info "Vision projector: $leaf from $repo$sizeText"
+        Invoke-Download -Url (Get-HfUrl $repo $pick.Path) -Destination $dest -ExpectedSize $pick.Size -ExtraArgs @(Get-HfHeaderArgs)
+        if ($fresh -and $pick.Sha256 -and -not $SkipHashCheck) {
+            $hash = (Get-FileHash -Path $dest -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -ne $pick.Sha256.ToLowerInvariant()) {
+                Remove-Item $dest -Force
+                Write-Note "Checksum mismatch for $leaf; the file was deleted. Run the installer again to retry."
+                return $null
+            }
+            Write-Good 'Checksum OK'
+        }
+        return $destName
     }
     return $null
 }
@@ -862,10 +934,10 @@ elseif ($Model -eq 'ask') {
     Write-Host ''
     Write-Host '  Which model?' -ForegroundColor White
     Write-Host "   1) BEST  - $($Catalog.best.Title)"
-    Write-Host "              $($Catalog.best.Speed), 128K context. Download ~23 GB."
+    Write-Host "              $($Catalog.best.Speed), 128K context, reads images. Download ~24 GB."
     Write-Host "   2) FAST  - $($Catalog.fast.Title)"
-    Write-Host "              $($Catalog.fast.Speed), 128K context. Download ~25 GB."
-    Write-Host '   3) BOTH  - install both, BEST starts by default (~48 GB).'
+    Write-Host "              $($Catalog.fast.Speed), 128K context, reads images. Download ~26 GB."
+    Write-Host '   3) BOTH  - install both, BEST starts by default (~50 GB).'
     $choice = Read-Choice '  Choose 1, 2 or 3' @('1', '2', '3') '1'
     $profiles = @{ '1' = @('best'); '2' = @('fast'); '3' = @('best', 'fast') }[$choice]
 }
@@ -876,6 +948,7 @@ else { $profiles = @($Model) }
 $WebPort = if ($Port -gt 0) { $Port } elseif (Get-SavedSetting 'port') { [int](Get-SavedSetting 'port') } else { 7860 }
 $IsLocalOnly = if ($LocalOnly) { $true } elseif ($Lan) { $false } else { [bool](Get-SavedSetting 'local_only') }
 $DoOpenBrowser = if ($OpenBrowser) { $true } elseif ($NoOpenBrowser) { $false } else { [bool](Get-SavedSetting 'open_browser') }
+$UseVision = if ($NoVision) { $false } elseif ($Vision) { $true } elseif ($null -ne (Get-SavedSetting 'vision')) { [bool](Get-SavedSetting 'vision') } else { $true }
 
 $gpu = Test-Prerequisites
 
@@ -894,6 +967,7 @@ $AppDir = Get-AppDir $TextGenDir
 $Python = Join-Path $AppDir 'portable_env\python.exe'
 $UserData = Initialize-UserData $TextGenDir
 $ModelsDir = Join-Path $UserData 'models'
+$MmprojDir = Join-Path $UserData 'mmproj'
 $TempDir = Join-Path $InstallDir 'downloads'
 New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
 
@@ -943,10 +1017,31 @@ foreach ($name in $profiles) {
             else { Write-Note 'No separate MTP head was found; running without MTP (about half the speed).' }
         }
     }
+
+    # Vision: keep a projector from an earlier run, otherwise find and download one.
+    $mmprojFile = 'None'
+    if ($UseVision) {
+        $prevProj = $null
+        if ($previous.ContainsKey($name) -and $previous[$name].PSObject.Properties['mmproj_file']) { $prevProj = $previous[$name].mmproj_file }
+        if ($prevProj -and $prevProj -ne 'None' -and (Test-Path (Join-Path $MmprojDir $prevProj))) {
+            $mmprojFile = $prevProj
+        }
+        elseif (-not $SkipModelDownload) {
+            Write-Step "Finding the vision projector for $($spec.Short)"
+            $embd = 0L
+            if ($probe.embedding_length) { $embd = [long]$probe.embedding_length }
+            $found = @(Get-VisionProjector $entry $spec $embd $Python $Helper $TempDir $MmprojDir) | Select-Object -Last 1
+            if ($found) { $mmprojFile = $found }
+            else { Write-Note "No vision projector was found for $($spec.Short); it runs text-only." }
+        }
+    }
+
     $entry | Add-Member -NotePropertyName MtpMode -NotePropertyValue $mtpMode
     $entry | Add-Member -NotePropertyName DraftFile -NotePropertyValue $draftFile
     $entry | Add-Member -NotePropertyName ContextLength -NotePropertyValue $probe.context_length
-    Write-Good ("{0}: native context {1} tokens, MTP {2}" -f $entry.ModelFile, $probe.context_length, $mtpMode)
+    $entry | Add-Member -NotePropertyName MmprojFile -NotePropertyValue $mmprojFile
+    $visionText = if ($mmprojFile -ne 'None') { 'on' } else { 'off' }
+    Write-Good ("{0}: native context {1} tokens, MTP {2}, vision {3}" -f $entry.ModelFile, $probe.context_length, $mtpMode, $visionText)
     $installedList += $entry
 }
 
@@ -961,6 +1056,7 @@ if (-not $Update) {
                 LocalParts = @($prev.model_parts | ForEach-Object { Join-Path $ModelsDir $_ })
                 Repo = $prev.repo; Quant = $prev.quant; MtpMode = $prev.mtp_mode; DraftFile = $prev.draft_file
                 ContextLength = $prev.context_length
+                MmprojFile = $(if ($UseVision -and $prev.PSObject.Properties['mmproj_file'] -and $prev.mmproj_file) { $prev.mmproj_file } else { 'None' })
             }
         }
     }
@@ -995,6 +1091,7 @@ foreach ($entry in $installedList) {
         spec_type   = $(if ($entry.MtpMode -eq 'off') { 'none' } else { 'draft-mtp' })
         draft_max   = $depth
         model_draft = $entry.DraftFile
+        mmproj      = $entry.MmprojFile   # vision projector in user_data\mmproj, or 'None'
     }
     $modelConfigs += [ordered]@{ file = $entry.ModelFile; settings = $settings }
 }
@@ -1081,6 +1178,7 @@ $stateOut = [ordered]@{
     port           = $WebPort
     local_only     = $IsLocalOnly
     open_browser   = $DoOpenBrowser
+    vision         = $UseVision
     firewall_rule  = $firewallRule
     installed      = @()
 }
@@ -1096,6 +1194,7 @@ foreach ($e in $installedList) {
             mtp_mode       = $e.MtpMode
             draft_file     = $e.DraftFile
             context_length = $e.ContextLength
+            mmproj_file    = $e.MmprojFile
         })
 }
 Write-Utf8NoBom $StatePath ($stateOut | ConvertTo-Json -Depth 10)
@@ -1116,6 +1215,8 @@ foreach ($entry in $installedList) {
     $cfg = ($modelConfigs | Where-Object { $_.file -eq $entry.ModelFile } | Select-Object -First 1).settings
     Write-Host ("   {0,-5} {1}" -f $entry.Profile.ToUpper(), $entry.ModelFile)
     Write-Host ("         context {0:N0} tokens, KV cache {1}, MTP {2} (depth {3}), expected {4}" -f $cfg.ctx_size, $cfg.cache_type, $entry.MtpMode, $cfg.draft_max, $spec.Speed)
+    if ($entry.MmprojFile -ne 'None') { Write-Host "         vision on: attach images in the chat ($($entry.MmprojFile))" }
+    else { Write-Host '         vision off (text only)' }
 }
 Write-Host ''
 Write-Host "   Start:    $InstallDir\START.bat  (or the desktop shortcut). Keep its window open."

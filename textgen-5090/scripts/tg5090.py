@@ -5,9 +5,11 @@ needs nothing extra installed. The PowerShell installer calls it to:
 
   probe <file.gguf> [<part2.gguf> ...]
       Read GGUF metadata (works on a partial download too) and print JSON:
-      architecture, context length, layers, and whether the file carries
-      Qwen's built-in MTP head (blk.*.nextn.* tensors), which llama.cpp
-      uses for draft-mtp speculative decoding.
+      architecture, context length, layers, hidden size, and whether the
+      file carries Qwen's built-in MTP head (blk.*.nextn.* tensors), which
+      llama.cpp uses for draft-mtp speculative decoding. For a vision
+      projector (mmproj, architecture "clip") it also reports the size it
+      projects to, which must equal the language model's hidden size.
 
   configure <config.json>
       Write user_data/CMD_FLAGS.txt, merge per-model loader settings into
@@ -160,14 +162,18 @@ def probe(paths):
     else:
         has_mtp = True
 
+    arch = kv.get("general.architecture")
     return {
         "ok": True,
         "metadata_complete": first["kv_complete"],
-        "architecture": kv.get("general.architecture"),
+        "architecture": arch,
         "name": kv.get("general.name"),
         "file_type": kv.get("general.file_type"),
         "context_length": _find_suffix(kv, ".context_length"),
         "block_count": _find_suffix(kv, ".block_count"),
+        "embedding_length": kv.get(f"{arch}.embedding_length") if arch else None,
+        "projection_dim": kv.get("clip.vision.projection_dim"),
+        "projector_type": kv.get("clip.projector_type") or kv.get("clip.vision.projector_type"),
         "nextn_predict_layers": nextn_layers,
         "nextn_tensors": nextn_tensors,
         "tensors_complete": all_tensors_read,
