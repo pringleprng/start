@@ -35,8 +35,10 @@ import java.util.WeakHashMap;
  * streams arrive (continuation), the last line is filled up and new lines are added below it.<br/>
  * Loading more: SmartTube's rows only continue at the end of a row, so selecting a card on the last line
  * of a category asks the presenter for more (once per category size).<br/>
- * Categories are matched by title: LIVE! sends "Live now" a second time when later feed pages had more
- * live streams; those are added to the category already on screen. A replaced category keeps its place.<br/>
+ * Categories are matched by title. Rows of the same LIVE! load add their new videos to the category on screen;
+ * a row of a newer load (after the remembered result was shown) leaves it alone when nothing changed and
+ * rebuilds it in place otherwise. After the last row of a load, categories that load didn't have go away.
+ * New categories go in LIVE!'s order (Live now, Upcoming, Past live streams). See LiveSection.mergeAction.<br/>
  * The lines are not registered in MultipleRowsFragment's group adapter map on purpose: SmartTube's own
  * "scroll end" logic would otherwise fire on every short line.<br/><br/>
  * Upstream hooks: MultipleRowsFragment.update() and its ItemViewSelectedListener (1 line each).
@@ -50,12 +52,16 @@ public final class LiveGridRows {
 
     private static final class Category {
         final VideoGroup group;
+        final int rank;
         final List<ListRow> lines = new ArrayList<>();
+        int loadId;
         int placed;
         int requestedAtSize = -1;
 
-        Category(VideoGroup group) {
+        Category(VideoGroup group, int loadId, int rank) {
             this.group = group;
+            this.loadId = loadId;
+            this.rank = rank;
         }
     }
 
@@ -100,27 +106,37 @@ public final class LiveGridRows {
         String key = categoryKey(group);
         Category category = state.categories.get(key);
         boolean shown = category != null && !category.lines.isEmpty() && rowsAdapter.indexOf(category.lines.get(0)) != -1;
-        int firstLineAt = -1; // where a new category's first line goes (-1: at the end)
+        MediaGroup incoming = group.getMediaGroup();
+        int loadId = LiveSection.loadIdOf(incoming);
+        int firstLineAt = -1; // where a new category's first line goes (-1: by rank)
 
         if (shown && category.group != group && action != VideoGroup.ACTION_REPLACE) {
-            // The same category again with more items (later feed pages): add the new ones to the shown one
-            for (Video video : videos) {
-                category.group.add(video); // skips the ones already there
+            int merge = LiveSection.mergeAction(category.loadId, ids(category.group.getVideos()), loadId, ids(videos));
+
+            if (merge == LiveSection.MERGE_REPLACE) {
+                firstLineAt = rowsAdapter.indexOf(category.lines.get(0));
+                removeCategory(rowsAdapter, state, key);
+                category = null;
+            } else {
+                // Adds the videos that aren't shown yet (the same objects, so DeArrow etc. still update them) and
+                // takes over the row's source, which carries "load more"
+                VideoGroup.from(category.group, group);
+                category.loadId = loadId;
+                group = category.group;
+                videos = group.getVideos();
             }
-            group = category.group;
-            videos = group.getVideos();
         } else if (category != null && (!shown || action == VideoGroup.ACTION_REPLACE || category.group != group)) {
             // Rows adapter was cleared (refresh) or the category is replaced: start it over, in the same place
             firstLineAt = shown ? rowsAdapter.indexOf(category.lines.get(0)) : -1;
-            for (ListRow line : category.lines) {
-                rowsAdapter.remove(line);
-            }
-            state.categories.remove(key);
+            removeCategory(rowsAdapter, state, key);
             category = null;
         }
 
         if (category == null) {
-            category = new Category(group);
+            category = new Category(group, loadId, LiveSection.rankOf(incoming));
+            if (firstLineAt < 0) {
+                firstLineAt = positionByRank(rowsAdapter, state, category.rank);
+            }
             state.categories.put(key, category);
         }
 
@@ -165,7 +181,62 @@ public final class LiveGridRows {
 
         category.placed = size;
 
+        if (LiveSection.isFinalRow(incoming)) {
+            dropOtherLoads(rowsAdapter, state, loadId);
+        }
+
         return true;
+    }
+
+    private static List<String> ids(@Nullable List<Video> videos) {
+        List<String> ids = new ArrayList<>();
+        if (videos != null) {
+            for (Video video : videos) {
+                ids.add(video.videoId);
+            }
+        }
+        return ids;
+    }
+
+    private static void removeCategory(ArrayObjectAdapter rowsAdapter, State state, String key) {
+        Category category = state.categories.remove(key);
+        if (category != null) {
+            for (ListRow line : category.lines) {
+                rowsAdapter.remove(line);
+            }
+        }
+    }
+
+    /**
+     * Before the first category that comes later in LIVE!'s order; -1 (the end) if there is none.
+     */
+    private static int positionByRank(ArrayObjectAdapter rowsAdapter, State state, int rank) {
+        int position = -1;
+        for (Category other : state.categories.values()) {
+            if (other.rank > rank && !other.lines.isEmpty()) {
+                int index = rowsAdapter.indexOf(other.lines.get(0));
+                if (index != -1 && (position == -1 || index < position)) {
+                    position = index;
+                }
+            }
+        }
+        return position;
+    }
+
+    /**
+     * The last row of a load is in: categories from other loads (the remembered result) that this load didn't
+     * send are stale.
+     */
+    private static void dropOtherLoads(ArrayObjectAdapter rowsAdapter, State state, int loadId) {
+        List<String> stale = new ArrayList<>();
+        for (Map.Entry<String, Category> entry : state.categories.entrySet()) {
+            if (entry.getValue().loadId != loadId) {
+                stale.add(entry.getKey());
+            }
+        }
+        for (String key : stale) {
+            removeCategory(rowsAdapter, state, key);
+        }
     }
 
     /**
