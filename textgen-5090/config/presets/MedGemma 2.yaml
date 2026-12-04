@@ -1,0 +1,8 @@
+# MedGemma 2: Google's recommended sampling (the Gemma 4 defaults).
+# Works with "Enable thinking" on (best for hard cases) or off (quick answers).
+temperature: 1.0
+top_p: 0.95
+top_k: 64
+min_p: 0.0
+presence_penalty: 0.0
+repetition_penalty: 1.0

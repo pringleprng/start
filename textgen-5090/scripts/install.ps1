@@ -1,11 +1,13 @@
 <#
 .SYNOPSIS
-    One-click TextGen + abliterated Qwen build, tuned for an RTX 5090 (32 GB) on Windows 11.
+    One-click TextGen + abliterated Qwen (and optionally Google's MedGemma 2) build,
+    tuned for an RTX 5090 (32 GB) on Windows 11.
 
 .DESCRIPTION
     1. Checks the GPU, driver and disk.
     2. Downloads the newest TextGen portable build for CUDA 13.1 (native Blackwell kernels).
-    3. Downloads the abliterated Qwen GGUF that fits the 5090 best, straight from Hugging Face.
+    3. Downloads the abliterated Qwen GGUF that fits the 5090 best, straight from Hugging Face
+       (or MedGemma 2, Google's medical model, if you pick it).
     4. Detects Qwen's built-in MTP head and switches on draft-mtp speculative decoding
        (about 2x faster on a 5090); pairs a separate MTP head file if the GGUF lacks one.
     5. Downloads the vision projector (mmproj) so the model can read images.
@@ -19,6 +21,7 @@
 .EXAMPLE
     .\install.ps1                       # interactive menu
     .\install.ps1 -Model best -Yes      # no questions
+    .\install.ps1 -Model medgemma       # add MedGemma 2 next to what is installed
     .\install.ps1 -Update               # newest TextGen, keep models and settings
     .\install.ps1 -LocalOnly            # this PC only, no network access
 #>
@@ -26,7 +29,9 @@
 param(
     [string]$InstallDir = 'E:\Software\TextGen5090',
 
-    [ValidateSet('ask', 'best', 'fast', 'both')]
+    # best / fast: abliterated Qwen. medgemma: Google's MedGemma 2 (medical).
+    # both = best + fast. all = best + fast + medgemma. Installed models are kept.
+    [ValidateSet('ask', 'best', 'fast', 'both', 'medgemma', 'all')]
     [string]$Model = 'ask',
 
     # A TextGen release tag such as v4.9, or 'latest'.
@@ -92,9 +97,32 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
-$ScriptVersion = '1.2'
+$ScriptVersion = '1.3'
 $SetupSource = Split-Path -Parent $PSScriptRoot          # the textgen-5090 folder
 $UserAgent = "textgen-5090-installer/$ScriptVersion"
+
+# ---------------------------------------------------------------------------
+# Sampling. Used for the UI default preset and as the API defaults for clients
+# that send no sampling parameters.
+# ---------------------------------------------------------------------------
+# Qwen3.8 model card, thinking mode.
+$QwenSampling = [ordered]@{
+    temperature        = 1.0
+    top_p              = 0.95
+    top_k              = 20
+    min_p              = 0.0
+    presence_penalty   = 0.0
+    repetition_penalty = 1.0
+}
+# Google's recommended sampling for MedGemma 2 (the Gemma 4 defaults).
+$GemmaSampling = [ordered]@{
+    temperature        = 1.0
+    top_p              = 0.95
+    top_k              = 64
+    min_p              = 0.0
+    presence_penalty   = 0.0
+    repetition_penalty = 1.0
+}
 
 # ---------------------------------------------------------------------------
 # Model profiles. Every number here is chosen for 32 GB of VRAM on Windows,
@@ -111,6 +139,7 @@ $Catalog = [ordered]@{
             'mradermacher/Huihui-Qwen3.8-27B-abliterated-GGUF'
         )
         Quants       = @('Q6_K', 'Q5_K_M', 'Q5_K_S')
+        Mtp          = $true
         MtpHeadRepos = @('unsloth/Qwen3.8-27B-GGUF')
         # Vision projector (mmproj): tried in the model's own repo and the repos
         # above first, then the original Qwen conversion.
@@ -120,6 +149,9 @@ $Catalog = [ordered]@{
         CacheType    = 'q8_0'
         DraftMax     = 3
         FitTarget    = '2048'
+        Preset       = 'Qwen3.8 - Thinking'
+        Sampling     = $QwenSampling
+        Shortcut     = 'Qwen 5090 (TextGen)'
         Speed        = '~60 tok/s plain, ~120-130 tok/s with MTP (more on code)'
     }
     fast = [ordered]@{
@@ -132,6 +164,7 @@ $Catalog = [ordered]@{
             'mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF'
         )
         Quants       = @('Q5_K_M', 'Q5_K_S', 'Q5_K', 'Q4_K_M', 'Q4_K', 'Q4_K_S')
+        Mtp          = $true
         MtpHeadRepos = @('unsloth/Qwen3.6-35B-A3B-GGUF')
         VisionRepos  = @('unsloth/Qwen3.6-35B-A3B-GGUF')
         VisionTag    = 'Qwen3.6-35B-A3B'
@@ -139,20 +172,49 @@ $Catalog = [ordered]@{
         CacheType    = 'q8_0'
         DraftMax     = 2
         FitTarget    = '2048'
+        Preset       = 'Qwen3.8 - Thinking'
+        Sampling     = $QwenSampling
+        Shortcut     = 'Qwen 5090 (TextGen)'
         Speed        = '~150-200 tok/s (community figures)'
+    }
+    medgemma = [ordered]@{
+        Title        = 'MedGemma 2 26B-A4B (Google, medical; MoE, 4B active, Q6_K)'
+        Short        = 'MedGemma 2 26B-A4B'
+        # Google's own repo (google/medgemma-2-26B-A4B-it) holds safetensors only
+        # and needs a Hugging Face login; these are the llama.cpp conversions.
+        # ggml-org is the llama.cpp project's own conversion.
+        Repos        = @(
+            'ggml-org/medgemma-2-26B-A4B-it-GGUF',
+            'unsloth/medgemma-2-26B-A4B-it-GGUF',
+            'AtomicChat/medgemma-2-26B-A4B-it-GGUF'
+        )
+        # Q6_K (about 23 GB) leaves room for the vision projector and 128K context.
+        Quants       = @('Q6_K', 'UD-Q6_K_XL', 'Q5_K_M', 'UD-Q5_K_XL', 'Q4_K_M', 'UD-Q4_K_XL')
+        # llama.cpp has no MTP for Gemma 4 models yet. MedGemma 2 is a MoE with
+        # about 4B active parameters, so it is fast without it.
+        Mtp          = $false
+        MtpHeadRepos = @()
+        VisionRepos  = @()
+        VisionTag    = 'MedGemma-2-26B-A4B'
+        # 128K is the context Google validated (the architecture allows 256K).
+        CtxSize      = 131072
+        # fp16 on purpose: Gemma 4's 512-wide attention heads have no quantized
+        # flash-attention kernel on CUDA in every llama.cpp build, and a q8_0 cache
+        # can silently fall back to the CPU. Sliding-window layers keep the fp16
+        # cache small anyway (about 3 GB at 128K).
+        CacheType    = 'fp16'
+        DraftMax     = 0
+        FitTarget    = '2048'
+        Preset       = 'MedGemma 2'
+        Sampling     = $GemmaSampling
+        Shortcut     = 'MedGemma 5090 (TextGen)'
+        Speed        = '~120-170 tok/s (estimate: MoE, 4B active)'
+        Terms        = 'https://developers.google.com/health-ai-developer-foundations/terms'
     }
 }
 
-# Qwen3.8 model-card sampling, thinking mode. Used for the UI defaults and as
-# the API defaults for clients that send no sampling parameters.
-$DefaultSampling = [ordered]@{
-    temperature        = 1.0
-    top_p              = 0.95
-    top_k              = 20
-    min_p              = 0.0
-    presence_penalty   = 0.0
-    repetition_penalty = 1.0
-}
+# Which installed model START.bat loads: the first of these that is installed.
+$DefaultOrder = @('best', 'fast', 'medgemma')
 
 # ---------------------------------------------------------------------------
 # Output helpers
@@ -464,6 +526,8 @@ function Initialize-UserData([string]$TextGenDir) {
 # ---------------------------------------------------------------------------
 # Hugging Face model selection
 # ---------------------------------------------------------------------------
+$HfGated = @{}   # repo -> $true when Hugging Face asks you to accept terms first
+
 function Get-HfRepoFiles([string]$Repo) {
     $headers = @{ 'User-Agent' = $UserAgent }
     if ($env:HF_TOKEN) { $headers['Authorization'] = "Bearer $($env:HF_TOKEN)" }
@@ -473,6 +537,8 @@ function Get-HfRepoFiles([string]$Repo) {
     catch {
         return $null
     }
+    # 'gated' is false, or 'auto' / 'manual' for repos that need a login and accepted terms.
+    $HfGated[$Repo] = [bool]($info.PSObject.Properties['gated'] -and $info.gated -and "$($info.gated)" -ne 'False')
     $files = @()
     foreach ($s in @($info.siblings)) {
         $size = $null
@@ -487,6 +553,39 @@ function Get-HfRepoFiles([string]$Repo) {
         $files += [pscustomobject]@{ Path = $s.rfilename; Size = $size; Sha256 = $sha }
     }
     return $files
+}
+
+function Test-HfAccess([string]$Repo, [string]$File) {
+    # A 1-byte request tells whether this PC may download the file: gated repos
+    # answer 401/403 until you accept their terms and use a Hugging Face token.
+    if (-not $HfGated[$Repo]) { return $true }
+    $ErrorActionPreference = 'Continue'
+    $curlArgs = @('-L', '-s', '-o', 'NUL', '-w', '%{http_code}', '-r', '0-0', '--connect-timeout', '30', '-A', $UserAgent)
+    $auth = Get-HfHeaderArgs
+    if ($auth) { $curlArgs += $auth }
+    $curlArgs += (Get-HfUrl $Repo $File)
+    $code = "$(& curl.exe @curlArgs 2>$null)".Trim()
+    return ($code -eq '200' -or $code -eq '206')
+}
+
+function Request-HfToken([string[]]$Repos, [string]$Terms) {
+    # Asks for a Hugging Face access token, for this run only (it is not saved).
+    Write-Note 'These downloads need a free Hugging Face account that has accepted the model terms:'
+    foreach ($r in $Repos) { Write-Info "  https://huggingface.co/$r" }
+    if ($Terms) { Write-Info "Terms of use: $Terms" }
+    Write-Info '1. Log in on huggingface.co, open the link above and accept the terms.'
+    Write-Info '2. Create a "Read" token at https://huggingface.co/settings/tokens'
+    if ($Yes) {
+        Stop-Install 'Set the token in HF_TOKEN (for example: setx HF_TOKEN hf_...) and run the installer again.'
+    }
+    $secure = Read-Host '    3. Paste the token here (hidden; Enter alone cancels)' -AsSecureString
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    try { $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+    $plain = "$plain".Trim()
+    if (-not $plain) { return $false }
+    $env:HF_TOKEN = $plain
+    return $true
 }
 
 function Find-QuantFiles($Files, [string]$QuantName) {
@@ -563,10 +662,23 @@ function Resolve-ProfileModel([string]$Name, $Spec, [string]$Python, [string]$He
         Stop-Install ("None of these Hugging Face repos has a {0} GGUF right now: {1}. Check your internet connection, or set HF_TOKEN if Hugging Face asks you to log in." -f ($quants -join '/'), ($Spec.Repos -join ', '))
     }
 
+    # Gated repos (accept-the-terms models) only count once this PC may download them.
+    $open = @($candidates | Where-Object { Test-HfAccess $_.Repo $_.Parts[0].Path })
+    while ($open.Count -eq 0) {
+        $locked = @($candidates | ForEach-Object { $_.Repo })
+        if (-not (Request-HfToken $locked $Spec.Terms)) { Stop-Install 'No Hugging Face token was given.' }
+        $open = @($candidates | Where-Object { Test-HfAccess $_.Repo $_.Parts[0].Path })
+        if ($open.Count -eq 0) { Write-Note 'That token cannot download these files yet. Check that the terms are accepted on each page, then try again.' }
+    }
+    foreach ($c in $candidates) {
+        if ($open -notcontains $c) { Write-Info "needs a login and accepted terms, skipped: $($c.Repo)" }
+    }
+    $candidates = $open
+
     $bestRank = ($candidates | Measure-Object Rank -Minimum).Minimum
     $top = @($candidates | Where-Object { $_.Rank -eq $bestRank } | Sort-Object RepoIndex)
     $chosen = $null
-    if (-not $NoMtp) {
+    if (-not $NoMtp -and $Spec.Mtp) {
         foreach ($c in $top) {
             $probe = Get-PartialProbe $c.Repo $c.Parts[0] $Python $Helper $TempDir
             if ($probe -and $probe.ok -and $probe.has_mtp) {
@@ -658,8 +770,9 @@ function Get-PrecisionRank([string]$Name) {
 }
 
 function Get-VisionProjector($Entry, $Spec, [long]$ModelEmbd, [string]$Python, [string]$Helper, [string]$TempDir, [string]$MmprojDir) {
-    # Qwen reads images through a separate vision projector (mmproj). Abliteration
-    # only edits the language weights, so the original Qwen projector fits as well.
+    # Qwen and MedGemma read images through a separate vision projector (mmproj).
+    # Abliteration only edits the language weights, so the original Qwen projector
+    # fits as well.
     # A projector made for another model size would stop the model from loading,
     # so its header is checked against the model before anything is downloaded.
     $repos = @(@($Entry.Repo) + @($Spec.Repos) + @($Spec.VisionRepos) | Where-Object { $_ } | Select-Object -Unique)
@@ -671,6 +784,10 @@ function Get-VisionProjector($Entry, $Spec, [long]$ModelEmbd, [string]$Python, [
         if ($projs.Count -eq 0) { continue }
         $pick = $projs[0]
         $leaf = ($pick.Path -split '/')[-1]
+        if (-not (Test-HfAccess $repo $pick.Path)) {
+            Write-Info "skipping ${repo}: needs a login and accepted terms"
+            continue
+        }
         $probe = Get-PartialProbe $repo $pick $Python $Helper $TempDir
         if ($probe -and $probe.ok) {
             if ($probe.architecture -and $probe.architecture -ne 'clip') {
@@ -744,12 +861,18 @@ pause
     foreach ($entry in $Installed) {
         if ($entry.Profile -eq $DefaultProfile) { continue }
         $spec = $Catalog[$entry.Profile]
+        # This model's own sampling as the API defaults (they come after
+        # CMD_FLAGS.txt, so they win). In the web UI pick the preset named below.
+        $smp = $spec.Sampling
+        $samplingArgs = "--temperature $($smp.temperature) --top-p $($smp.top_p) --top-k $($smp.top_k) --min-p $($smp.min_p) --presence-penalty $($smp.presence_penalty)"
         $alt = @"
 @echo off
 rem Starts TextGen with $($spec.Short) instead of the default model.
+rem Only one model runs at a time: close the other TextGen window first.
+rem Sampler preset for the web UI: "$($spec.Preset)" (Parameters tab).
 title TextGen - $($spec.Short) (RTX 5090)
 cd /d "%~dp0"
-$run --model "$($entry.ModelFile)" %*
+$run --model "$($entry.ModelFile)" $samplingArgs %*
 echo.
 echo TextGen has stopped.
 pause
@@ -788,17 +911,39 @@ pause
     Write-Ascii (Join-Path $InstallDir 'INSTALL-or-change-model.bat') $reinstall
 
     if (-not $NoShortcut) {
+        # One shortcut per model family: the default model gets START.bat, a
+        # family that is not the default (e.g. MedGemma next to Qwen) gets its own.
+        $links = [ordered]@{}
+        $links[$Catalog[$DefaultProfile].Shortcut] = [pscustomobject]@{ Bat = 'START.bat'; Short = $title }
+        foreach ($entry in $Installed) {
+            $spec = $Catalog[$entry.Profile]
+            if (-not $links.Contains($spec.Shortcut)) {
+                $links[$spec.Shortcut] = [pscustomobject]@{ Bat = "START-$($entry.Profile).bat"; Short = $spec.Short }
+            }
+        }
         try {
             $shell = New-Object -ComObject WScript.Shell
             $desktopDir = [Environment]::GetFolderPath('Desktop')
             $icon = Join-Path $TextGenDir 'app\electron\electron.exe'
-            $lnk = $shell.CreateShortcut((Join-Path $desktopDir 'Qwen 5090 (TextGen).lnk'))
-            $lnk.TargetPath = Join-Path $InstallDir 'START.bat'
-            $lnk.WorkingDirectory = $InstallDir
-            $lnk.Description = "TextGen with $title, tuned for RTX 5090"
-            if (Test-Path $icon) { $lnk.IconLocation = "$icon,0" }
-            $lnk.Save()
-            Write-Good 'Desktop shortcut: "Qwen 5090 (TextGen)"'
+            foreach ($name in $links.Keys) {
+                $lnk = $shell.CreateShortcut((Join-Path $desktopDir "$name.lnk"))
+                $lnk.TargetPath = Join-Path $InstallDir $links[$name].Bat
+                $lnk.WorkingDirectory = $InstallDir
+                $lnk.Description = "TextGen with $($links[$name].Short), tuned for RTX 5090"
+                if (Test-Path $icon) { $lnk.IconLocation = "$icon,0" }
+                $lnk.Save()
+                Write-Good "Desktop shortcut: `"$name`" ($($links[$name].Bat))"
+            }
+            # Remove our shortcuts for model families that are no longer installed.
+            foreach ($name in @($Catalog.Values | ForEach-Object { $_.Shortcut } | Select-Object -Unique)) {
+                if ($links.Contains($name)) { continue }
+                $path = Join-Path $desktopDir "$name.lnk"
+                if (-not (Test-Path -LiteralPath $path)) { continue }
+                $target = $shell.CreateShortcut($path).TargetPath
+                if ($target -and $target.StartsWith($InstallDir + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
+                    Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+                }
+            }
         }
         catch {
             Write-Note "Could not create the desktop shortcut: $($_.Exception.Message)"
@@ -877,7 +1022,7 @@ function Test-NetworkProfile {
 # ---------------------------------------------------------------------------
 Write-Host ''
 Write-Host '  ================================================================' -ForegroundColor Magenta
-Write-Host '   TextGen + Qwen abliterated  |  tuned for RTX 5090 (32 GB)' -ForegroundColor Magenta
+Write-Host '   TextGen + Qwen / MedGemma 2  |  tuned for RTX 5090 (32 GB)' -ForegroundColor Magenta
 Write-Host '  ================================================================' -ForegroundColor Magenta
 Write-Host "   Install folder: $InstallDir"
 
@@ -933,15 +1078,26 @@ if ($Update) {
 elseif ($Model -eq 'ask') {
     Write-Host ''
     Write-Host '  Which model?' -ForegroundColor White
-    Write-Host "   1) BEST  - $($Catalog.best.Title)"
-    Write-Host "              $($Catalog.best.Speed), 128K context, reads images. Download ~24 GB."
-    Write-Host "   2) FAST  - $($Catalog.fast.Title)"
-    Write-Host "              $($Catalog.fast.Speed), 128K context, reads images. Download ~26 GB."
-    Write-Host '   3) BOTH  - install both, BEST starts by default (~50 GB).'
-    $choice = Read-Choice '  Choose 1, 2 or 3' @('1', '2', '3') '1'
-    $profiles = @{ '1' = @('best'); '2' = @('fast'); '3' = @('best', 'fast') }[$choice]
+    Write-Host "   1) BEST     - $($Catalog.best.Title)"
+    Write-Host "                 $($Catalog.best.Speed), 128K context, reads images. Download ~24 GB."
+    Write-Host "   2) FAST     - $($Catalog.fast.Title)"
+    Write-Host "                 $($Catalog.fast.Speed), 128K context, reads images. Download ~26 GB."
+    Write-Host '   3) BOTH     - BEST and FAST; BEST starts by default (~50 GB).'
+    Write-Host "   4) MEDGEMMA - $($Catalog.medgemma.Title)"
+    Write-Host "                 Medicine: questions, reports, X-rays, skin and pathology images."
+    Write-Host "                 $($Catalog.medgemma.Speed), 128K context. Download ~24 GB."
+    Write-Host '                 Not standalone medical advice; follows Google''s Health AI terms.'
+    Write-Host '   5) ALL      - BEST, FAST and MEDGEMMA (~75 GB).'
+    $have = @()
+    if ($state) { $have = @($state.installed | ForEach-Object { $_.profile }) }
+    if ($have.Count -gt 0) {
+        Write-Host ("   Installed already: {0}. They are kept whatever you pick." -f (($have | ForEach-Object { $_.ToUpper() }) -join ', '))
+    }
+    $choice = Read-Choice '  Choose 1-5' @('1', '2', '3', '4', '5') '1'
+    $profiles = @{ '1' = @('best'); '2' = @('fast'); '3' = @('best', 'fast'); '4' = @('medgemma'); '5' = @('best', 'fast', 'medgemma') }[$choice]
 }
 elseif ($Model -eq 'both') { $profiles = @('best', 'fast') }
+elseif ($Model -eq 'all') { $profiles = @('best', 'fast', 'medgemma') }
 else { $profiles = @($Model) }
 
 # Network settings: a value given now wins, then the one saved by the last run.
@@ -1006,7 +1162,7 @@ foreach ($name in $profiles) {
     if (-not $probe.ok) { Stop-Install "Could not read $($entry.ModelFile): $($probe.error)" }
     $mtpMode = 'off'
     $draftFile = 'None'
-    if (-not $NoMtp) {
+    if (-not $NoMtp -and $spec.Mtp) {
         if ($probe.has_mtp) {
             $mtpMode = 'built-in'
         }
@@ -1067,8 +1223,11 @@ if (-not $Update) {
 # ---------------------------------------------------------------------------
 if ($installedList.Count -eq 0) { Stop-Install 'No model is installed yet. Run INSTALL.bat and pick a model.' }
 Write-Step 'Writing the TextGen settings'
-$defaultProfile = if (($installedList | ForEach-Object { $_.Profile }) -contains 'best') { 'best' } else { $installedList[0].Profile }
+$installedNames = @($installedList | ForEach-Object { $_.Profile })
+$defaultProfile = @($DefaultOrder | Where-Object { $installedNames -contains $_ })[0]
+if (-not $defaultProfile) { $defaultProfile = $installedList[0].Profile }
 $defaultEntry = $installedList | Where-Object { $_.Profile -eq $defaultProfile } | Select-Object -First 1
+$defaultSpec = $Catalog[$defaultProfile]
 
 $modelConfigs = @()
 $maxCtx = 0
@@ -1089,35 +1248,35 @@ foreach ($entry in $installedList) {
         batch_size  = 1024
         ubatch_size = 1024
         spec_type   = $(if ($entry.MtpMode -eq 'off') { 'none' } else { 'draft-mtp' })
-        draft_max   = $depth
         model_draft = $entry.DraftFile
         mmproj      = $entry.MmprojFile   # vision projector in user_data\mmproj, or 'None'
     }
+    if ($depth -gt 0) { $settings['draft_max'] = $depth }
     $modelConfigs += [ordered]@{ file = $entry.ModelFile; settings = $settings }
 }
 
 $cmdFlags = @(
     "--model $($defaultEntry.ModelFile)",
     '',
-    '# Defaults for API clients that send no sampling settings (Qwen3.8 thinking mode).',
+    "# Defaults for API clients that send no sampling settings ($($defaultSpec.Short), preset '$($defaultSpec.Preset)').",
     '# The OpenAI/Anthropic-compatible API listens on http://127.0.0.1:5000/v1',
-    "--temperature $($DefaultSampling.temperature)",
-    "--top-p $($DefaultSampling.top_p)",
-    "--top-k $($DefaultSampling.top_k)",
-    "--min-p $($DefaultSampling.min_p)",
-    "--presence-penalty $($DefaultSampling.presence_penalty)"
+    "--temperature $($defaultSpec.Sampling.temperature)",
+    "--top-p $($defaultSpec.Sampling.top_p)",
+    "--top-k $($defaultSpec.Sampling.top_k)",
+    "--min-p $($defaultSpec.Sampling.min_p)",
+    "--presence-penalty $($defaultSpec.Sampling.presence_penalty)"
 )
 
 $uiSettings = [ordered]@{
     mode                = 'instruct'
-    preset              = 'Qwen3.8 - Thinking'
+    preset              = $defaultSpec.Preset
     enable_thinking     = $true
     auto_max_new_tokens = $true
     max_new_tokens      = 32768
     max_new_tokens_max  = [math]::Max(131072, $maxCtx)
     truncation_length   = $maxCtx
 }
-foreach ($k in $DefaultSampling.Keys) { $uiSettings[$k] = $DefaultSampling[$k] }
+foreach ($k in $defaultSpec.Sampling.Keys) { $uiSettings[$k] = $defaultSpec.Sampling[$k] }
 
 $config = [ordered]@{
     user_data_dir  = $UserData
@@ -1213,15 +1372,21 @@ Write-Host '  ================================================================' 
 foreach ($entry in $installedList) {
     $spec = $Catalog[$entry.Profile]
     $cfg = ($modelConfigs | Where-Object { $_.file -eq $entry.ModelFile } | Select-Object -First 1).settings
-    Write-Host ("   {0,-5} {1}" -f $entry.Profile.ToUpper(), $entry.ModelFile)
-    Write-Host ("         context {0:N0} tokens, KV cache {1}, MTP {2} (depth {3}), expected {4}" -f $cfg.ctx_size, $cfg.cache_type, $entry.MtpMode, $cfg.draft_max, $spec.Speed)
-    if ($entry.MmprojFile -ne 'None') { Write-Host "         vision on: attach images in the chat ($($entry.MmprojFile))" }
-    else { Write-Host '         vision off (text only)' }
+    Write-Host ("   {0,-8} {1}" -f $entry.Profile.ToUpper(), $entry.ModelFile)
+    $mtpText = if ($entry.MtpMode -ne 'off') { "MTP $($entry.MtpMode) (depth $($cfg.draft_max))" } elseif ($spec.Mtp) { 'MTP off' } else { 'no MTP (none for this model)' }
+    Write-Host ("            context {0:N0} tokens, KV cache {1}, {2}, expected {3}" -f $cfg.ctx_size, $cfg.cache_type, $mtpText, $spec.Speed)
+    if ($entry.MmprojFile -ne 'None') { Write-Host "            vision on: attach images in the chat ($($entry.MmprojFile))" }
+    else { Write-Host '            vision off (text only)' }
+    Write-Host "            sampler preset: $($spec.Preset)"
+    if ($spec.Terms) {
+        Write-Host '            For research and development: check its answers, it is not a doctor.' -ForegroundColor Yellow
+        Write-Host "            Terms of use: $($spec.Terms)"
+    }
 }
 Write-Host ''
 Write-Host "   Start:    $InstallDir\START.bat  (or the desktop shortcut). Keep its window open."
 foreach ($entry in $installedList) {
-    if ($entry.Profile -ne $defaultProfile) { Write-Host "             START-$($entry.Profile).bat starts $($Catalog[$entry.Profile].Short)." }
+    if ($entry.Profile -ne $defaultProfile) { Write-Host "             START-$($entry.Profile).bat starts $($Catalog[$entry.Profile].Short) (one model at a time)." }
 }
 Write-Host '   Then open it in any browser (nothing opens by itself):'
 & $Python -I -X utf8 $Gate --config $GateConfig --print-urls

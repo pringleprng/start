@@ -7,6 +7,7 @@ A one-click build of [TextGen](https://github.com/oobabooga/textgen) (formerly o
 | **App** | TextGen portable build for **CUDA 13.1**, which has native Blackwell kernels. Bundles llama.cpp and its own Python, so you install nothing else. |
 | **Model (default)** | **Qwen3.8-27B abliterated** by huihui-ai, **Q6_K** (22.4 GB). This is the strongest Qwen that fits fully in 32 GB, and Q6_K is practically indistinguishable from the full model. |
 | **Model (optional)** | **Qwen3.6-35B-A3B abliterated**, a MoE with 3B active parameters, at Q5_K_M. It's the fastest option. |
+| **Medical model (optional)** | **MedGemma 2 26B-A4B**, Google's medical model, at Q6_K. It reads medical text and images and runs next to Qwen with its own launcher. See [MedGemma 2](#medgemma-2-medical-model). |
 | **Speed** | About 60 tok/s plain and **about 120-130 tok/s with MTP** (RTX 5090, Q6_K). Code gets the biggest boost. |
 | **Context** | **131,072 tokens** (128K), with a q8_0 KV cache. |
 | **Vision** | The model **reads images**: photos, screenshots, charts, handwriting and scanned pages. Attach them in the chat. The vision projector (about 1 GB) is downloaded and set up for you, and MTP stays on. |
@@ -119,7 +120,7 @@ The KV, MTP and projector figures are extrapolated from RTX 5090 community measu
   - `Qwen3.8 - Precise (code and math)`: temperature 0.6.
   - `Qwen3.8 - Creative writing`: stories and role-play, using min_p 0.05 and DRY anti-repetition. This one is a community setting, not from the model card.
 - **Thinking on/off:** use the *Enable thinking* checkbox. Thinking is slower to the first answer but much better on hard questions.
-- **Other models:** if you installed both, run `START-fast.bat`, or pick the model in the **Model** tab and click **Load**. Its tuned settings load with it.
+- **Other models:** if you installed both, run `START-fast.bat` (or `START-medgemma.bat` for MedGemma 2), or pick the model in the **Model** tab and click **Load**. Its tuned settings load with it.
 - **API:** it's OpenAI-compatible, on `127.0.0.1` only. It's not behind the web password and not reachable from other devices:
   ```bat
   curl http://127.0.0.1:5000/v1/chat/completions -H "Content-Type: application/json" -d "{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
@@ -128,13 +129,39 @@ The KV, MTP and projector figures are extrapolated from RTX 5090 community measu
 - **Phones and tablets:** the TextGen UI works in mobile browsers. Use your browser's *Add to Home screen* to get an app-like icon.
 - **Images:** drag a picture into the chat box, or use its attach button, then ask about it. Several images per message work too. Through the API, send images the usual OpenAI way: an `image_url` part with a base64 `data:` URL. To run text-only and free about 1 GB of VRAM, use `INSTALL-or-change-model.bat -NoVision`. The vision setting is also under **Model > Multimodal (vision)**.
 
+## MedGemma 2 (medical model)
+
+[MedGemma 2](https://developers.google.com/health-ai-developer-foundations/medgemma) is Google's open medical model, released on 3 December 2026 and built on Gemma 4. The 26B-A4B version is a mixture-of-experts model with about 4B active parameters, so it is quick on a 5090. It reads medical text (questions, notes, lab results, reports) and medical images (X-rays, skin, pathology and similar).
+
+**Install it:** run `INSTALL-or-change-model.bat` and choose **4 (MEDGEMMA)**, or run `INSTALL-or-change-model.bat -Model medgemma`. Your Qwen models are kept. It downloads about 24 GB: the model plus its vision projector.
+
+**Start it:** use the **"MedGemma 5090 (TextGen)"** desktop shortcut, or `START-medgemma.bat`. Only one model runs at a time, so close the Qwen window first. You can also switch in the web UI under **Model** > pick the MedGemma file > **Load**; its settings load with it. If MedGemma is the only model you installed, `START.bat` starts it.
+
+**Then:** in the **Parameters** tab, choose the preset **`MedGemma 2`**. Qwen's presets use top_k 20, while Google recommends 64 for MedGemma. `START-medgemma.bat` already sets these values as the API defaults. Keep *Enable thinking* on for hard cases, or untick it for quick answers.
+
+| Setting | Value | Why |
+|---|---|---|
+| Download | `ggml-org/medgemma-2-26B-A4B-it-GGUF` (the llama.cpp project's conversion), otherwise Unsloth's or AtomicChat's | These are GGUF builds of `google/medgemma-2-26B-A4B-it` that TextGen can load. |
+| Quant | Q6_K (about 23 GB) | Near-lossless, with room left for the vision projector and 128K context. Q8_0 wouldn't leave enough room. |
+| `ctx-size` | 131072 | That's the context Google validated. The architecture allows 256K. |
+| `cache-type` | **fp16** | Gemma 4's attention heads are 512 wide, and llama.cpp builds don't all have a quantized (q8_0) flash-attention kernel for them. Without one, the q8_0 cache quietly runs attention on the CPU. Most layers use a 1024-token sliding window, so even fp16 is only about 3 GB at 128K. |
+| MTP | off | llama.cpp has no MTP for Gemma 4 yet. The MoE design makes it fast anyway. |
+| Samplers | Google's recommendation | temperature 1.0, top_p 0.95, top_k 64 (preset `MedGemma 2`). |
+| `mmproj` | `mmproj-MedGemma-2-26B-A4B-BF16.gguf` | MedGemma's own vision projector. It's checked against the model like Qwen's. |
+
+VRAM is about 23 GB of weights, about 1 GB for the projector, about 3 GB of KV cache and about 1 GB of buffers. That's roughly 26.5 of 31.8 GiB.
+
+**Hugging Face login:** Google's own MedGemma repository needs a Hugging Face login and accepted terms. The GGUF copies the installer uses may ask for the same. If they do, the installer explains what to do: accept the terms on the model page while logged in, create a *Read* token at <https://huggingface.co/settings/tokens>, and paste it when asked. The token is used for that run only and isn't saved.
+
+**Please note:** MedGemma is made for **research and for building health apps**. It isn't a doctor and isn't cleared for diagnosis or treatment decisions. Check what it says, especially about medication and doses, and talk to a clinician about real health questions. Its use is covered by Google's [Health AI Developer Foundations terms](https://developers.google.com/health-ai-developer-foundations/terms). MedGemma is not abliterated: it keeps Google's safety behavior.
+
 ## Installer options
 
 Pass these to `INSTALL.bat`, `INSTALL-or-change-model.bat` or `UPDATE.bat`, for example `INSTALL.bat -Model both -Yes`. The port, `-LocalOnly`, `-OpenBrowser` and `-NoVision` are remembered for later runs and updates.
 
 | Option | Effect |
 |---|---|
-| `-Model best\|fast\|both` | Skip the menu. |
+| `-Model best\|fast\|both\|medgemma\|all` | Skip the menu. `medgemma` adds MedGemma 2. `all` installs all three. Models you already installed are kept. |
 | `-InstallDir D:\TextGen5090` | Install somewhere else. The default is `E:\Software\TextGen5090`. |
 | `-ContextSize 262144` | A different context length. Use 262144 with `-CacheType q4_0` for the full 256K window. |
 | `-CacheType q4_0` | A smaller KV cache, for very long contexts. |
@@ -151,7 +178,7 @@ Pass these to `INSTALL.bat`, `INSTALL-or-change-model.bat` or `UPDATE.bat`, for 
 | `-ResetSettings` | Put the UI defaults back. Your old file is kept as a backup. |
 | `-Yes` | No questions. On a first install this generates a random password and prints it. |
 
-To download through a Hugging Face account, set `HF_TOKEN` first: `set HF_TOKEN=hf_xxx` and then `INSTALL.bat`.
+To download through a Hugging Face account, set `HF_TOKEN` first: `set HF_TOKEN=hf_xxx` and then `INSTALL.bat`. If a model needs a login, the installer also asks for the token itself.
 
 ## Updating
 
@@ -168,7 +195,8 @@ To get a newer version of this installer itself, download it again and run its `
 ```
 E:\Software\TextGen5090\
   START.bat                      start TextGen (then open the printed address)
-  START-fast.bat                 only if you installed both models
+  START-fast.bat                 only if you installed both Qwen models
+  START-medgemma.bat             MedGemma 2, if installed next to Qwen
   SET-PASSWORD.bat               change the web UI password
   UPDATE.bat                     newest TextGen, keeps everything
   INSTALL-or-change-model.bat    re-run the menu: add a model, change options
@@ -200,6 +228,8 @@ To uninstall, delete `E:\Software\TextGen5090` and the desktop shortcut. Then re
 | Out of memory when you send an image | Close other GPU apps, or send a smaller image. You can also lower the context with `INSTALL-or-change-model.bat -ContextSize 65536`. `-NoVision` turns images off. |
 | Loading fails with an `mmproj` error | Run `INSTALL-or-change-model.bat -NoVision` to go text-only, then report it. The installer normally prevents this by checking the projector against the model. |
 | Download stalls or fails | Run `INSTALL.bat` again; downloads resume where they stopped. If Hugging Face asks for a login, set `HF_TOKEN` (see above). |
+| `That token cannot download these files yet` (MedGemma) | Open each listed Hugging Face page while logged in, accept the terms, wait a minute and try again. The token must belong to that same account. |
+| MedGemma is slow (far below 100 tok/s) | Check that its cache type is `fp16` (Model tab). A q8_0 cache can move Gemma 4's attention onto the CPU. Re-run `INSTALL-or-change-model.bat -Model medgemma` to restore the tuned settings. |
 | `Drive E:\ is not available on this PC` | Choose another folder: `INSTALL.bat -InstallDir D:\TextGen5090`. |
 | `Your driver supports CUDA 12.x` | Update the NVIDIA driver, or use `-Cuda 12.4`. |
 
@@ -213,4 +243,5 @@ Abliteration removes the model's refusal behavior by projecting out the "refusal
 - Abliterated models: [huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF](https://huggingface.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF) and [huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF](https://huggingface.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF), with mradermacher's quants as fallbacks.
 - Sampling: the [Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) model card.
 - Vision projector: the model's own GGUF repository when it has one, otherwise [unsloth/Qwen3.8-27B-GGUF](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) (or the Qwen3.6-35B-A3B equivalent).
+- MedGemma 2: [model card](https://developers.google.com/health-ai-developer-foundations/medgemma/model-card), with GGUFs from [ggml-org](https://huggingface.co/ggml-org/medgemma-2-26B-A4B-it-GGUF), [Unsloth](https://huggingface.co/unsloth/medgemma-2-26B-A4B-it-GGUF) and [AtomicChat](https://huggingface.co/AtomicChat/medgemma-2-26B-A4B-it-GGUF). Gemma 4 support in llama.cpp: [PR #21309](https://github.com/ggml-org/llama.cpp/pull/21309). The fp16 KV cache choice comes from [llama.cpp issue #24485](https://github.com/ggml-org/llama.cpp/issues/24485).
 - RTX 5090 MTP benchmarks and tuning (draft depth, `--parallel 1`, power, desktop VRAM spill), including runs with the vision projector loaded alongside MTP: <https://github.com/sudoingX/qwen38-mtp>.
