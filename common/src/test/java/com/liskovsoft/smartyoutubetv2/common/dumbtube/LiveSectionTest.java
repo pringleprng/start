@@ -118,22 +118,54 @@ public class LiveSectionTest {
     // ---------- Loading the section (fake feed pages) ----------
 
     @Test
-    public void liveStreamsOnLaterPagesAreFound() throws Exception {
+    public void firstPageFillsAllRowsThenOnlyNewVideosFollow() throws Exception {
         FakeFeed feed = new FakeFeed(
-                page(live("liveTop"), upload("u1"), past("p1")),
-                page(upload("u2"), upcoming("soon")),
-                page(live("liveDeep"), past("p2"))); // started hours ago: further down the feed
-        List<List<MediaGroup>> sent = load(feed);
+                page(live("liveTop"), upload("u1"), past("p1"), upcoming("soon")),
+                page(upload("u2"), past("p2")),
+                page(live("liveDeep"))); // started hours ago: further down the feed
+        List<List<MediaGroup>> sent = load(feed, false);
 
-        // "Live now" right away from the first page...
+        assertEquals(4, sent.size());
+        // after the first page: everything found so far
+        assertEquals(Arrays.asList("Live now", "Upcoming", "Past live streams"), titles(sent.get(0)));
+        // then only what each page added
+        assertEquals(Arrays.asList("Past live streams"), titles(sent.get(1)));
+        assertEquals(Arrays.asList("p2"), ids(sent.get(1).get(0)));
+        assertEquals(Arrays.asList("Live now"), titles(sent.get(2)));
+        assertEquals(Arrays.asList("liveDeep"), ids(sent.get(2).get(0)));
+        // finally every row in full; only its last row is marked final
+        List<MediaGroup> last = sent.get(3);
+        assertEquals(Arrays.asList("liveTop", "liveDeep"), ids(last.get(0)));
+        assertEquals(Arrays.asList("soon"), ids(last.get(1)));
+        assertEquals(Arrays.asList("p1", "p2"), ids(last.get(2)));
+        assertFalse(LiveSection.isFinalRow(last.get(0)));
+        assertTrue(LiveSection.isFinalRow(last.get(2)));
+        for (List<MediaGroup> rows : sent) {
+            for (MediaGroup row : rows) {
+                assertEquals(7, LiveSection.loadIdOf(row));
+            }
+        }
+    }
+
+    @Test
+    public void quietReloadSendsLiveNowEarlyAndTheRestOnce() throws Exception {
+        FakeFeed feed = new FakeFeed(page(live("l1"), past("p1")), page(past("p2")), page(live("l2")));
+        List<List<MediaGroup>> sent = load(feed, true);
+
+        assertEquals(2, sent.size());
         assertEquals(Arrays.asList("Live now"), titles(sent.get(0)));
-        assertEquals(Arrays.asList("liveTop"), ids(sent.get(0).get(0)));
+        assertEquals(Arrays.asList("Live now", "Past live streams"), titles(sent.get(1)));
+        assertEquals(Arrays.asList("l1", "l2"), ids(sent.get(1).get(0)));
+    }
 
-        // ...then everything: "Live now" again with the deeper one (LiveGridRows adds it to the shown row)
-        assertEquals(Arrays.asList("Live now", "Upcoming", "Past live streams"), titles(sent.get(1)));
-        assertEquals(Arrays.asList("liveTop", "liveDeep"), ids(sent.get(1).get(0)));
-        assertEquals(Arrays.asList("soon"), ids(sent.get(1).get(1)));
-        assertEquals(Arrays.asList("p1", "p2"), ids(sent.get(1).get(2)));
+    @Test
+    public void rowsAreInLiveOrderAndRanked() throws Exception {
+        List<List<MediaGroup>> sent = load(new FakeFeed(page(past("p1")), page(upcoming("u")), page(live("l1"))), false);
+
+        List<MediaGroup> last = sent.get(sent.size() - 1);
+        assertEquals(Arrays.asList("Live now", "Upcoming", "Past live streams"), titles(last));
+        assertTrue(LiveSection.rankOf(last.get(0)) < LiveSection.rankOf(last.get(1)));
+        assertTrue(LiveSection.rankOf(last.get(1)) < LiveSection.rankOf(last.get(2)));
     }
 
     @Test
@@ -147,51 +179,77 @@ public class LiveSectionTest {
             pages.add(items);
         }
         pages.add(page(live("liveOnLastPage")));
-        List<List<MediaGroup>> sent = load(new FakeFeed(pages));
+        List<List<MediaGroup>> sent = load(new FakeFeed(pages), false);
 
-        MediaGroup liveRow = rowOf(sent, "Live now");
-        assertEquals(Arrays.asList("liveOnLastPage"), ids(liveRow));
+        assertEquals(Arrays.asList("liveOnLastPage"), ids(rowOf(sent, "Live now")));
         assertEquals(40 * (LiveSection.FIRST_LOAD_MAX_PAGES - 1), rowOf(sent, "Past live streams").getMediaItems().size());
     }
 
     @Test
-    public void noLiveOnFirstPageStillShowsLiveFirst() throws Exception {
-        List<List<MediaGroup>> sent = load(new FakeFeed(page(past("p1")), page(live("l1"))));
+    public void duplicatesAcrossPagesAreDropped() throws Exception {
+        List<List<MediaGroup>> sent = load(new FakeFeed(page(past("p1")), page(past("p2")), page(upload("u"), past("p1"), past("p3"))), false);
 
-        assertEquals(1, sent.size()); // nothing to show early
-        assertEquals(Arrays.asList("Live now", "Past live streams"), titles(sent.get(0)));
+        assertEquals(Arrays.asList("p1", "p2", "p3"), ids(rowOf(sent, "Past live streams")));
     }
 
     @Test
-    public void duplicatesAcrossPagesAreDropped() throws Exception {
-        List<List<MediaGroup>> sent = load(new FakeFeed(page(past("p1")), page(past("p2")), page(upload("u"), past("p1"), past("p3"))));
+    public void onlyTheFinalRowsOfferLoadMore() throws Exception {
+        FakeFeed feed = new FakeFeed(pastPages(LiveSection.FIRST_LOAD_MAX_PAGES + 2));
+        List<List<MediaGroup>> sent = load(feed, false);
 
-        assertEquals(Arrays.asList("p1", "p2", "p3"), ids(rowOf(sent, "Past live streams")));
+        for (int i = 0; i < sent.size() - 1; i++) {
+            for (MediaGroup row : sent.get(i)) {
+                assertNull("no load-more while reading (SmartTube's auto-continue)", row.getNextPageKey());
+            }
+        }
+        assertNotNull(rowOf(sent, "Past live streams").getNextPageKey());
+    }
+
+    @Test
+    public void leavingTheTabStopsReading() throws Exception {
+        FakeFeed feed = new FakeFeed(pastPages(LiveSection.FIRST_LOAD_MAX_PAGES));
+        List<List<MediaGroup>> sent = new ArrayList<>();
+        boolean[] left = {false};
+        List<LiveSection.LiveGroup> result = LiveSection.loadRows(feed, TITLES, 7, false, new LiveSection.RowsCallback() {
+            @Override
+            public void onRows(List<MediaGroup> rows) {
+                sent.add(rows);
+                left[0] = true; // the user moves on right after the first rows
+            }
+
+            @Override
+            public boolean isCancelled() {
+                return left[0];
+            }
+        });
+
+        assertNull("not finished: nothing to remember", result);
+        assertEquals(1, sent.size());
+        assertEquals(2, feed.requests); // first page + the one in flight when the tab was left
     }
 
     @Test
     public void failingLaterPageKeepsWhatWasFound() throws Exception {
         FakeFeed feed = new FakeFeed(page(live("l1"), past("p1")), page(past("p2")), page(past("p3")));
         feed.failAt = 2; // third page fails
-        List<List<MediaGroup>> sent = load(feed);
+        List<List<MediaGroup>> sent = load(feed, false);
 
-        assertEquals(Arrays.asList("Live now"), titles(sent.get(0)));
         List<MediaGroup> rows = sent.get(sent.size() - 1);
-        assertEquals(Arrays.asList("Past live streams"), titles(rows)); // "Live now" already shown, nothing new
-        assertEquals(Arrays.asList("p1", "p2"), ids(rows.get(0)));
-        assertNotNull("can retry from the last good page", rows.get(0).getNextPageKey());
+        assertEquals(Arrays.asList("Live now", "Past live streams"), titles(rows));
+        assertEquals(Arrays.asList("p1", "p2"), ids(rows.get(1)));
+        assertNotNull("can retry from the last good page", rows.get(1).getNextPageKey());
     }
 
     @Test(expected = java.io.IOException.class)
     public void failingFirstPageIsReported() throws Exception {
         FakeFeed feed = new FakeFeed(page(live("l1")));
         feed.failAt = 0;
-        load(feed);
+        load(feed, false);
     }
 
     @Test
     public void endOfFeedOffersNoMore() throws Exception {
-        List<List<MediaGroup>> sent = load(new FakeFeed(page(past("p1"))));
+        List<List<MediaGroup>> sent = load(new FakeFeed(page(past("p1"))), false);
 
         assertNull(rowOf(sent, "Past live streams").getNextPageKey());
     }
@@ -199,9 +257,8 @@ public class LiveSectionTest {
     @Test
     public void loadMoreContinuesFromTheLastPage() throws Exception {
         FakeFeed feed = new FakeFeed(pastPages(LiveSection.FIRST_LOAD_MAX_PAGES + 2));
-        MediaGroup first = rowOf(load(feed), "Past live streams");
+        MediaGroup first = rowOf(load(feed, false), "Past live streams");
         assertEquals(LiveSection.FIRST_LOAD_MAX_PAGES, first.getMediaItems().size());
-        assertNotNull(first.getNextPageKey());
 
         MediaGroup more = LiveSection.loadMorePast(feed, (LiveSection.LiveGroup) first);
 
@@ -209,12 +266,33 @@ public class LiveSectionTest {
         assertEquals("Past live streams", more.getTitle());
         assertEquals(Arrays.asList("deep" + LiveSection.FIRST_LOAD_MAX_PAGES, "deep" + (LiveSection.FIRST_LOAD_MAX_PAGES + 1)), ids(more));
         assertNull("end of the feed", more.getNextPageKey());
+        assertEquals("same load: added to the row", 7, LiveSection.loadIdOf(more));
+        assertFalse(LiveSection.isFinalRow(more));
+    }
+
+    @Test
+    public void loadMoreStopsAtItsTarget() throws Exception {
+        List<List<MediaItem>> pages = new ArrayList<>(pastPages(LiveSection.FIRST_LOAD_MAX_PAGES));
+        for (int i = 0; i < 10; i++) {
+            List<MediaItem> items = new ArrayList<>();
+            for (int j = 0; j < 5; j++) items.add(past("more" + i + "_" + j));
+            pages.add(items);
+        }
+        FakeFeed feed = new FakeFeed(pages);
+        MediaGroup first = rowOf(load(feed, false), "Past live streams");
+        int before = feed.requests;
+
+        MediaGroup more = LiveSection.loadMorePast(feed, (LiveSection.LiveGroup) first);
+
+        assertTrue(more.getMediaItems().size() >= LiveSection.MORE_TARGET);
+        assertTrue("stops once it has enough", feed.requests - before <= (LiveSection.MORE_TARGET + 4) / 5);
+        assertNotNull(more.getNextPageKey());
     }
 
     @Test
     public void loadMoreKeepsWhatItFoundWhenAPageFails() throws Exception {
         FakeFeed feed = new FakeFeed(pastPages(LiveSection.FIRST_LOAD_MAX_PAGES + 3));
-        MediaGroup first = rowOf(load(feed), "Past live streams");
+        MediaGroup first = rowOf(load(feed, false), "Past live streams");
         feed.failAt = LiveSection.FIRST_LOAD_MAX_PAGES + 1;
 
         MediaGroup more = LiveSection.loadMorePast(feed, (LiveSection.LiveGroup) first);
@@ -223,9 +301,47 @@ public class LiveSectionTest {
         assertNotNull("retry from the last good page", more.getNextPageKey());
     }
 
-    private static List<List<MediaGroup>> load(FakeFeed feed) throws Exception {
+    // ---------- Remembered result and updating the screen ----------
+
+    @Test
+    public void rememberedResult() {
+        long now = 1_000_000_000L;
+        LiveSection.Cache cache = new LiveSection.Cache("acc", now, new ArrayList<>());
+
+        assertEquals(LiveSection.LOAD, LiveSection.planVisit(null, "acc", now));
+        assertEquals("other account", LiveSection.LOAD, LiveSection.planVisit(cache, "other", now + 1000));
+        assertEquals("flipping through the tabs", LiveSection.SHOW_CACHE_ONLY, LiveSection.planVisit(cache, "acc", now + 5_000));
+        assertEquals("back from a stream", LiveSection.SHOW_CACHE_AND_RELOAD, LiveSection.planVisit(cache, "acc", now + 5 * 60_000));
+        assertEquals("too old", LiveSection.LOAD, LiveSection.planVisit(cache, "acc", now + LiveSection.CACHE_SHOW_MAX_AGE_MS));
+        assertEquals("clock changed", LiveSection.LOAD, LiveSection.planVisit(cache, "acc", now - 1));
+    }
+
+    @Test
+    public void mergeKeepsAddsOrReplaces() {
+        List<String> shown = Arrays.asList("a", "b");
+
+        assertEquals("same load", LiveSection.MERGE_ADD, LiveSection.mergeAction(1, shown, 1, Arrays.asList("c")));
+        assertEquals("nothing changed", LiveSection.MERGE_KEEP, LiveSection.mergeAction(1, shown, 2, Arrays.asList("a", "b")));
+        assertEquals("only more", LiveSection.MERGE_ADD, LiveSection.mergeAction(1, shown, 2, Arrays.asList("a", "b", "c")));
+        assertEquals("a stream ended", LiveSection.MERGE_REPLACE, LiveSection.mergeAction(1, shown, 2, Arrays.asList("a")));
+        assertEquals("a new one on top", LiveSection.MERGE_REPLACE, LiveSection.mergeAction(1, shown, 2, Arrays.asList("x", "a", "b")));
+    }
+
+    private static final LiveSection.Titles TITLES = new LiveSection.Titles("Live now", "Upcoming", "Past live streams");
+
+    private static List<List<MediaGroup>> load(FakeFeed feed, boolean quiet) throws Exception {
         List<List<MediaGroup>> sent = new ArrayList<>();
-        LiveSection.loadRows(feed, "Live now", "Upcoming", "Past live streams", rows -> sent.add(new ArrayList<>(rows)));
+        LiveSection.loadRows(feed, TITLES, 7, quiet, new LiveSection.RowsCallback() {
+            @Override
+            public void onRows(List<MediaGroup> rows) {
+                sent.add(new ArrayList<>(rows));
+            }
+
+            @Override
+            public boolean isCancelled() {
+                return false;
+            }
+        });
         return sent;
     }
 
@@ -267,6 +383,7 @@ public class LiveSectionTest {
     private static final class FakeFeed implements LiveSection.Feed {
         private final List<MediaGroup> mPages = new ArrayList<>();
         int failAt = -1;
+        int requests;
 
         @SafeVarargs
         FakeFeed(List<MediaItem>... pages) {
@@ -291,6 +408,7 @@ public class LiveSectionTest {
         }
 
         private MediaGroup at(int index) throws Exception {
+            requests++;
             if (index == failAt) throw new java.io.IOException("network");
             return index < mPages.size() ? mPages.get(index) : null;
         }

@@ -346,7 +346,8 @@ by itself; use the settings.
 `[DumbTube] Subscriptions page: hide upcoming streams too`,
 `[DumbTube] LIVE!: add an Upcoming row`,
 `[DumbTube] LIVE!: grid per category, scrolling down`,
-`[DumbTube] LIVE!: find live streams on every scanned page, survive failing pages`
+`[DumbTube] LIVE!: find live streams on every scanned page, survive failing pages`,
+`[DumbTube] LIVE!: instant re-open, rows fill in page by page, stop when left`
 
 **What it does**
 - A new sidebar section **LIVE!** with its own icon (the Subscriptions stack with a broadcast symbol),
@@ -365,6 +366,22 @@ by itself; use the settings.
     6 feed pages (SmartTube's first page alone combines 60+ items), so live and upcoming streams further
     down are found too. Scrolling to the end of the row loads older feed pages, so it keeps going back
     through the whole feed; at the very end it stops asking.
+- **Speed:**
+  - **Instant re-open:** the last result is remembered (per account, in memory). Coming back within 30
+    minutes shows it at once and reads the feed again in the background: *Live now* is updated after the
+    first page, the other rows once at the end. A row is only rebuilt when its videos changed, so your place
+    isn't yanked around. Within 20 seconds (flipping through the tabs) it isn't read again at all.
+  - **Rows fill in page by page:** on a fresh load all three rows appear after the first page; each further
+    page only adds the videos it found to the end of the rows.
+  - **Leaving the tab stops the reading** (before, a left LIVE! kept loading all 6 pages in the background,
+    with SmartTube's stream filters still switched off).
+  - **Load more** in *Past live streams* stops at 12 new streams or 6 pages (was 20 / 12), so it answers sooner.
+  - Only the last rows of a load offer "load more", so SmartTube's auto-continue can't start a second reader
+    while the first is still going.
+  - How LiveGridRows treats rows: same load → add the new videos; older load (the remembered result) →
+    keep when unchanged, add when only longer, otherwise rebuild in place; after the last row of a load,
+    categories it didn't have go away; new categories go in order (Live now, Upcoming, Past)
+    (`LiveSection.mergeAction`, `planVisit`; tests in `LiveSectionTest`).
 - **Errors:** if a feed page after the first one fails (bad connection), LIVE! shows what it found
   instead of an error, and scrolling down the past row retries from the last page that loaded. Only a
   failing first page shows SmartTube's normal error.
