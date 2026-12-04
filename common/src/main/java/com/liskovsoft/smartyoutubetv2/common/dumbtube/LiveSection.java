@@ -7,6 +7,7 @@ import androidx.annotation.Nullable;
 import com.liskovsoft.mediaserviceinterfaces.ContentService;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem;
+import com.liskovsoft.mediaserviceinterfaces.oauth.Account;
 import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.BrowseSection;
@@ -22,6 +23,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import io.reactivex.Observable;
 
@@ -50,8 +52,9 @@ public final class LiveSection {
     public static final int SECTION_ID = 77;
     /** Pages of the feed scanned on open. All of them, so live and upcoming streams further down are found too. */
     static final int FIRST_LOAD_MAX_PAGES = 6;
-    static final int MORE_MAX_PAGES = 12;
-    private static final int MORE_TARGET = 20;
+    /** "Load more" of the past row: stops at {@link #MORE_TARGET} new streams or this many pages. */
+    static final int MORE_MAX_PAGES = 6;
+    static final int MORE_TARGET = 12;
     private static final String NEXT_KEY_MARKER = "dumbtube_live_more";
     private static final String KEY_HIDE_STREAMS_IN_SUBSCRIPTIONS = "subs_hide_streams";
     /** Lower case. "Streamed 2 days ago" in YouTube's UI languages (English is the tested one). */
@@ -139,20 +142,132 @@ public final class LiveSection {
     }
 
     /**
-     * Hook (BrowsePresenter.initRowAndGridMapping). Emits "Live now" as soon as the first page is in,
-     * then "Past live streams".
+     * Hook (BrowsePresenter.initRowAndGridMapping). One subscription = one visit of the tab:<br/>
+     * - the last result for this account is shown at once if it's under {@link #CACHE_SHOW_MAX_AGE_MS} old
+     *   (coming back from a stream is instant); under {@link #CACHE_NO_RELOAD_MS} that's all (fast tab flipping)<br/>
+     * - otherwise / then the feed is read again: see {@link #loadRows}. With the cache on screen it updates
+     *   quietly (Live now after the first page, the rest once at the end); without it, rows fill in page by
+     *   page.<br/>
+     * Leaving the tab stops the reading (the emitter is disposed).
      */
     public static Observable<List<MediaGroup>> rowsObserve(Context context) {
-        String liveTitle = context.getString(R.string.dumbtube_live_now);
-        String upcomingTitle = context.getString(R.string.dumbtube_live_upcoming);
-        String pastTitle = context.getString(R.string.dumbtube_live_past);
+        Titles titles = new Titles(context.getString(R.string.dumbtube_live_now),
+                context.getString(R.string.dumbtube_live_upcoming), context.getString(R.string.dumbtube_live_past));
 
-        return RxHelper.create(emitter -> withLiveStreamsVisible(() -> {
-            loadRows(subscriptionsFeed(), liveTitle, upcomingTitle, pastTitle, emitter::onNext);
+        return RxHelper.create(emitter -> {
+            String account = currentAccount();
+            Cache cache = sCache;
+            int plan = planVisit(cache, account, System.currentTimeMillis());
+
+            if (plan == SHOW_CACHE_ONLY) {
+                emitter.onNext(new ArrayList<>(cache.rows)); // with "load more" and all
+                emitter.onComplete();
+                return;
+            }
+
+            if (plan == SHOW_CACHE_AND_RELOAD) {
+                emitter.onNext(withoutMore(cache.rows));
+            }
+
+            RowsCallback callback = new RowsCallback() {
+                @Override
+                public void onRows(List<MediaGroup> rows) {
+                    if (!emitter.isDisposed()) {
+                        emitter.onNext(rows);
+                    }
+                }
+
+                @Override
+                public boolean isCancelled() {
+                    return emitter.isDisposed();
+                }
+            };
+
+            withLiveStreamsVisible(() -> {
+                List<LiveGroup> result = loadRows(subscriptionsFeed(), titles, sLoadIds.incrementAndGet(),
+                        plan == SHOW_CACHE_AND_RELOAD, callback);
+                if (result != null) { // finished (not left halfway)
+                    sCache = result.isEmpty() ? null : new Cache(account, System.currentTimeMillis(), result);
+                }
+                return null;
+            });
+
             emitter.onComplete();
-            return null;
-        }));
+        });
     }
+
+    static final class Titles {
+        final String live;
+        final String upcoming;
+        final String past;
+
+        Titles(String live, String upcoming, String past) {
+            this.live = live;
+            this.upcoming = upcoming;
+            this.past = past;
+        }
+    }
+
+    // ---------- Remembered result ----------
+
+    /** Show the remembered result at once when it's younger than this... */
+    static final long CACHE_SHOW_MAX_AGE_MS = 30 * 60_000;
+    /** ...and don't read the feed again at all when it's younger than this (flipping through the tabs). */
+    static final long CACHE_NO_RELOAD_MS = 20_000;
+    static final int LOAD = 0;
+    static final int SHOW_CACHE_AND_RELOAD = 1;
+    static final int SHOW_CACHE_ONLY = 2;
+    private static final AtomicInteger sLoadIds = new AtomicInteger();
+    private static volatile Cache sCache;
+
+    static final class Cache {
+        final String account;
+        final long timeMs;
+        final List<LiveGroup> rows;
+
+        Cache(String account, long timeMs, List<LiveGroup> rows) {
+            this.account = account;
+            this.timeMs = timeMs;
+            this.rows = Collections.unmodifiableList(new ArrayList<>(rows));
+        }
+    }
+
+    static int planVisit(@Nullable Cache cache, String account, long nowMs) {
+        if (cache == null || !cache.account.equals(account)) {
+            return LOAD;
+        }
+
+        long age = nowMs - cache.timeMs;
+
+        if (age < 0 || age >= CACHE_SHOW_MAX_AGE_MS) {
+            return LOAD;
+        }
+
+        return age < CACHE_NO_RELOAD_MS ? SHOW_CACHE_ONLY : SHOW_CACHE_AND_RELOAD;
+    }
+
+    /**
+     * Remembered rows while the feed is read again: no "load more" (that comes with the fresh rows), and not
+     * final, so they don't remove anything.
+     */
+    private static List<MediaGroup> withoutMore(List<LiveGroup> rows) {
+        List<MediaGroup> result = new ArrayList<>();
+        for (LiveGroup row : rows) {
+            result.add(new LiveGroup(row.mTitle, row.mItems, null, row.mLoadId, row.mRank, false));
+        }
+        return result;
+    }
+
+    private static String currentAccount() {
+        try {
+            Account account = YouTubeServiceManager.instance().getSignInService().getSelectedAccount();
+            return account != null ? account.getId() + ":" + account.getName() : "-";
+        } catch (RuntimeException e) {
+            return "-";
+        }
+    }
+
+    // ---------- Reading the feed ----------
 
     /**
      * The Subscriptions feed, page by page.
@@ -168,6 +283,9 @@ public final class LiveSection {
 
     interface RowsCallback {
         void onRows(List<MediaGroup> rows);
+
+        /** The tab was left: stop reading. */
+        boolean isCancelled();
     }
 
     private static Feed subscriptionsFeed() {
@@ -187,12 +305,19 @@ public final class LiveSection {
     }
 
     /**
-     * First load of the section: "Live now" from the first page right away, then all of
-     * {@link #FIRST_LOAD_MAX_PAGES} pages are scanned and the rows sent: "Live now" again if later pages had
-     * more live streams (LiveGridRows adds them to the shown row), "Upcoming", "Past live streams".<br/>
-     * An error on the first page is passed on (shown as usual); on a later page it just ends the scan.
+     * Reads up to {@link #FIRST_LOAD_MAX_PAGES} pages and sends the rows. Every row carries this load's id;
+     * LiveGridRows adds rows of the same load to what's shown and replaces rows of an older load (unless
+     * nothing changed).<br/>
+     * - normal: after the first page all rows found so far, then after each page only the new videos;<br/>
+     * - quiet (the remembered result is on screen): "Live now" after the first page, nothing in between;<br/>
+     * - both end with every row in full, marked final (LiveGridRows then drops rows this load didn't have),
+     *   "Past live streams" with "load more". Only the final rows offer "load more", so SmartTube's
+     *   auto-continue can't start a second reader halfway.<br/>
+     * An error on the first page is passed on (shown as usual); on a later page it ends the scan with what was
+     * found. Returns the final rows, or null when the tab was left before the end.
      */
-    static void loadRows(Feed feed, String liveTitle, String upcomingTitle, String pastTitle, RowsCallback callback)
+    @Nullable
+    static List<LiveGroup> loadRows(Feed feed, Titles titles, int loadId, boolean quiet, RowsCallback callback)
             throws Exception {
         MediaGroup page = feed.first();
         Set<String> seen = new HashSet<>();
@@ -202,44 +327,132 @@ public final class LiveSection {
 
         collect(page, live, upcoming, past, seen);
 
-        // Live streams are what this section is for: show the first page's right away
-        int liveShown = live.size();
-        if (liveShown > 0) {
-            callback.onRows(Collections.singletonList(new LiveGroup(liveTitle, new ArrayList<>(live), null)));
+        if (callback.isCancelled()) {
+            return null;
         }
 
+        if (quiet) {
+            if (!live.isEmpty()) {
+                callback.onRows(Collections.singletonList(row(titles.live, live, 0, null, loadId, RANK_LIVE, false)));
+            }
+        } else {
+            sendIfAny(callback, rows(titles, live, upcoming, past, 0, 0, 0, null, loadId, false));
+        }
+
+        int liveSent = live.size();
+        int upcomingSent = upcoming.size();
+        int pastSent = past.size();
         MediaGroup last = page; // last page that loaded: where "Past live streams" continues from
+
         for (int pages = 1; hasNextPage(last) && pages < FIRST_LOAD_MAX_PAGES; pages++) {
             MediaGroup next;
             try {
                 next = feed.next(last);
             } catch (Exception e) {
-                break; // keep what was found; scrolling down the past row retries from here
+                break; // keep what was found; "load more" retries from here
+            }
+            if (callback.isCancelled()) {
+                return null;
             }
             if (next == null) {
                 break;
             }
             collect(next, live, upcoming, past, seen);
             last = next;
+
+            if (!quiet) { // only the videos this page added
+                sendIfAny(callback, rows(titles, live, upcoming, past, liveSent, upcomingSent, pastSent, null, loadId, false));
+                liveSent = live.size();
+                upcomingSent = upcoming.size();
+                pastSent = past.size();
+            }
         }
 
-        List<MediaGroup> rows = new ArrayList<>();
-        if (live.size() > liveShown) {
-            rows.add(new LiveGroup(liveTitle, live, null));
+        List<LiveGroup> result = rows(titles, live, upcoming, past, 0, 0, 0, last, loadId, true);
+        sendIfAny(callback, result);
+        return result;
+    }
+
+    static final int RANK_LIVE = 0;
+    static final int RANK_UPCOMING = 1;
+    static final int RANK_PAST = 2;
+
+    /**
+     * Rows with the items from the given index on (0 = whole row). Empty rows are left out.
+     */
+    private static List<LiveGroup> rows(Titles titles, List<MediaItem> live, List<MediaItem> upcoming, List<MediaItem> past,
+                                        int liveFrom, int upcomingFrom, int pastFrom, @Nullable MediaGroup cursor, int loadId,
+                                        boolean isFinal) {
+        List<LiveGroup> rows = new ArrayList<>();
+        addRow(rows, row(titles.live, live, liveFrom, null, loadId, RANK_LIVE, false));
+        addRow(rows, row(titles.upcoming, upcoming, upcomingFrom, null, loadId, RANK_UPCOMING, false));
+        addRow(rows, row(titles.past, past, pastFrom, cursor, loadId, RANK_PAST, false));
+        if (isFinal && !rows.isEmpty()) {
+            // Only the last one: LiveGridRows handles rows one by one and drops stale ones after this row,
+            // when all rows of the load are in
+            rows.get(rows.size() - 1).mFinal = true;
         }
-        if (!upcoming.isEmpty()) {
-            rows.add(new LiveGroup(upcomingTitle, upcoming, null));
+        return rows;
+    }
+
+    private static LiveGroup row(String title, List<MediaItem> items, int from, @Nullable MediaGroup cursor, int loadId,
+                                 int rank, boolean isFinal) {
+        return new LiveGroup(title, new ArrayList<>(items.subList(Math.min(from, items.size()), items.size())), cursor,
+                loadId, rank, isFinal);
+    }
+
+    private static void addRow(List<LiveGroup> rows, LiveGroup row) {
+        if (!row.isEmpty()) {
+            rows.add(row);
         }
-        if (!past.isEmpty()) {
-            rows.add(new LiveGroup(pastTitle, past, last));
-        }
+    }
+
+    private static void sendIfAny(RowsCallback callback, List<LiveGroup> rows) {
         if (!rows.isEmpty()) {
-            callback.onRows(rows);
+            callback.onRows(new ArrayList<>(rows));
         }
     }
 
     private static boolean hasNextPage(@Nullable MediaGroup page) {
         return page != null && page.getNextPageKey() != null;
+    }
+
+    // ---------- Shown rows (used by LiveGridRows) ----------
+
+    /** What LiveGridRows does with a row that arrives for a category already on screen. */
+    public static final int MERGE_ADD = 0;      // same load: add the videos that aren't there yet
+    public static final int MERGE_KEEP = 1;     // older load, same videos: leave the screen alone
+    public static final int MERGE_REPLACE = 2;  // older load, different videos: rebuild the category in place
+
+    /**
+     * Same load: add. Another load: keep when the shown videos are the same (or the new row just continues
+     * them), otherwise replace. Ids in screen order.
+     */
+    public static int mergeAction(int shownLoadId, List<String> shownIds, int newLoadId, List<String> newIds) {
+        if (shownLoadId == newLoadId) {
+            return MERGE_ADD;
+        }
+
+        if (newIds.size() >= shownIds.size() && newIds.subList(0, shownIds.size()).equals(shownIds)) {
+            return newIds.size() == shownIds.size() ? MERGE_KEEP : MERGE_ADD;
+        }
+
+        return MERGE_REPLACE;
+    }
+
+    /** Load id of a LIVE! row; -1 for anything else. */
+    public static int loadIdOf(@Nullable MediaGroup group) {
+        return group instanceof LiveGroup ? ((LiveGroup) group).mLoadId : -1;
+    }
+
+    /** Position of a LIVE! row: Live now, Upcoming, Past live streams. */
+    public static int rankOf(@Nullable MediaGroup group) {
+        return group instanceof LiveGroup ? ((LiveGroup) group).mRank : Integer.MAX_VALUE;
+    }
+
+    /** True for the last row a load sends: rows from other loads still on screen are stale after it. */
+    public static boolean isFinalRow(@Nullable MediaGroup group) {
+        return group instanceof LiveGroup && ((LiveGroup) group).mFinal;
     }
 
     /**
@@ -297,7 +510,7 @@ public final class LiveSection {
             return null;
         }
 
-        LiveGroup more = new LiveGroup(group.mTitle, past, last);
+        LiveGroup more = new LiveGroup(group.mTitle, past, last, group.mLoadId, group.mRank, false);
         more.mSeen.addAll(seen);
         return more;
     }
@@ -503,11 +716,17 @@ public final class LiveSection {
         @Nullable
         private final MediaGroup mCursor;
         private final Set<String> mSeen = new HashSet<>();
+        private final int mLoadId;
+        private final int mRank;
+        private boolean mFinal;
 
-        LiveGroup(String title, List<MediaItem> items, @Nullable MediaGroup cursor) {
+        LiveGroup(String title, List<MediaItem> items, @Nullable MediaGroup cursor, int loadId, int rank, boolean isFinal) {
             mTitle = title;
             mItems = items;
             mCursor = cursor;
+            mLoadId = loadId;
+            mRank = rank;
+            mFinal = isFinal;
             for (MediaItem item : items) {
                 mSeen.add(item.getVideoId());
             }
