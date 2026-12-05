@@ -962,6 +962,44 @@ function Remove-OldVersions([string]$Current) {
 }
 
 # ---------------------------------------------------------------------------
+# MiniMax H3 prompt tab (a TextGen extension)
+# ---------------------------------------------------------------------------
+$H3GuideBase = 'https://raw.githubusercontent.com/MiniMax-AI/MiniMax-H3/main/skills/h3-prompt-writing/'
+$H3GuideFiles = [ordered]@{ 'SKILL.md' = 'SKILL.md'; 'base-en.txt' = 'references/base-en.txt'; 'ref-en.txt' = 'references/ref-en.txt' }
+
+function Install-H3Tab([string]$UserData) {
+    # Copies the tab into user_data\extensions (TextGen loads it with
+    # --extensions h3_prompts) and fetches MiniMax's official prompt guide.
+    # Both are optional extras: a failure here never stops the install.
+    $src = Join-Path $SetupDir 'extensions\h3_prompts'
+    $dst = Join-Path $UserData 'extensions\h3_prompts'
+    if (-not (Test-Path (Join-Path $src 'script.py'))) { Write-Note 'The MiniMax H3 tab files are missing from setup; skipping it.'; return $false }
+    New-Item -ItemType Directory -Force -Path $dst | Out-Null
+    & robocopy.exe $src $dst /E /NFL /NDL /NJH /NJS /NP /XD guide __pycache__ | Out-Null
+    if ($LASTEXITCODE -ge 8) { Write-Note "Could not copy the MiniMax H3 tab (robocopy exit code $LASTEXITCODE)."; return $false }
+
+    $guideDir = Join-Path $dst 'guide'
+    New-Item -ItemType Directory -Force -Path $guideDir | Out-Null
+    $ErrorActionPreference = 'Continue'
+    $ok = $true
+    foreach ($name in $H3GuideFiles.Keys) {
+        $tmp = Join-Path $guideDir "$name.download"
+        & curl.exe -L -s --fail --connect-timeout 20 --max-time 120 --max-filesize 1000000 -A $UserAgent -o $tmp ($H3GuideBase + $H3GuideFiles[$name]) 2>$null
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $tmp) -and (Get-Item $tmp).Length -gt 0) {
+            Move-Item $tmp (Join-Path $guideDir $name) -Force
+        }
+        else {
+            Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+            $ok = $false
+        }
+    }
+    if ($ok) { Write-Good "MiniMax H3 tab installed, with MiniMax's official prompt guide" }
+    elseif (Test-Path (Join-Path $guideDir 'base-en.txt')) { Write-Good 'MiniMax H3 tab installed (kept the guide downloaded earlier)' }
+    else { Write-Note 'MiniMax H3 tab installed, but the official guide could not be downloaded; the tab has a button to fetch it later.' }
+    return $true
+}
+
+# ---------------------------------------------------------------------------
 # Network access
 # ---------------------------------------------------------------------------
 function Get-SavedSetting([string]$Name) {
@@ -1255,6 +1293,8 @@ foreach ($entry in $installedList) {
     $modelConfigs += [ordered]@{ file = $entry.ModelFile; settings = $settings }
 }
 
+$h3Tab = Install-H3Tab $UserData
+
 $cmdFlags = @(
     "--model $($defaultEntry.ModelFile)",
     '',
@@ -1266,6 +1306,9 @@ $cmdFlags = @(
     "--min-p $($defaultSpec.Sampling.min_p)",
     "--presence-penalty $($defaultSpec.Sampling.presence_penalty)"
 )
+if ($h3Tab) {
+    $cmdFlags += @('', '# The MiniMax H3 tab (user_data\extensions\h3_prompts): writes MiniMax H3 video prompts.', '--extensions h3_prompts')
+}
 
 $uiSettings = [ordered]@{
     mode                = 'instruct'
@@ -1395,6 +1438,7 @@ if ($GeneratedPassword) { Write-Host "             Yours is: $GeneratedPassword"
 Write-Host "             SET-PASSWORD.bat changes it. Sign a browser out: <address>/__tg5090/logout"
 Write-Host "   Update:   $InstallDir\UPDATE.bat"
 Write-Host '   API:      http://127.0.0.1:5000/v1  (OpenAI-compatible, this PC only)'
+if ($h3Tab) { Write-Host '   H3 tab:   the "MiniMax H3" tab writes MiniMax H3 video prompts with the loaded model.' }
 Write-Host ''
 Write-Host '   For full speed, set NVIDIA Control Panel > Manage 3D settings >' -ForegroundColor Yellow
 Write-Host '   "CUDA - Sysmem Fallback Policy" to "Prefer No Sysmem Fallback" (see README).' -ForegroundColor Yellow

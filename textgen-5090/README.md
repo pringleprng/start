@@ -12,7 +12,7 @@ A one-click build of [TextGen](https://github.com/oobabooga/textgen) (formerly o
 | **Context** | **131,072 tokens** (128K), with a q8_0 KV cache. |
 | **Vision** | The model **reads images**: photos, screenshots, charts, handwriting and scanned pages. Attach them in the chat. The vision projector (about 1 GB) is downloaded and set up for you, and MTP stays on. |
 | **Access** | Any browser on your home network, such as a phone, laptop or this PC, at `http://<this PC's IP>:7860`. It's **password-protected**, and **"Remember me"** signs that browser in automatically from then on. Nothing opens by itself. |
-| **Extras** | OpenAI-compatible API on `http://127.0.0.1:5000/v1` (this PC only), Qwen's official sampler presets, a desktop shortcut, and one-click updates. |
+| **Extras** | A **MiniMax H3** tab that writes video prompts for MiniMax H3 (see [below](#minimax-h3-prompt-tab)), an OpenAI-compatible API on `http://127.0.0.1:5000/v1` (this PC only), Qwen's official sampler presets, a desktop shortcut, and one-click updates. |
 
 ## Install
 
@@ -155,6 +155,31 @@ VRAM is about 23 GB of weights, about 1 GB for the projector, about 3 GB of KV c
 
 **Please note:** MedGemma is made for **research and for building health apps**. It isn't a doctor and isn't cleared for diagnosis or treatment decisions. Check what it says, especially about medication and doses, and talk to a clinician about real health questions. Its use is covered by Google's [Health AI Developer Foundations terms](https://developers.google.com/health-ai-developer-foundations/terms). MedGemma is not abliterated: it keeps Google's safety behavior.
 
+## MiniMax H3 prompt tab
+
+[MiniMax H3](https://github.com/MiniMax-AI/MiniMax-H3) (Hailuo 3) is a video model that makes clips of 4–15 seconds with sound. It follows prompts best when they are written in the special format of its own prompt rewriter, H3-Context-IR. MiniMax doesn't release that rewriter, but it does publish the [guide](https://github.com/MiniMax-AI/MiniMax-H3/tree/main/skills/h3-prompt-writing) for writing prompts in that format. The **MiniMax H3** tab gives that guide to your Qwen model and lets it do the rewriting.
+
+1. Open the **MiniMax H3** tab. It's next to Chat, Notebook and the other tabs.
+2. Describe the video in plain words, for example: *A fisherman pulls a glowing jellyfish out of the sea at night; he whispers "You again?"*. Pick the **video length** (4–15 seconds).
+3. Optional: attach **pictures**. They become `<Picture 1>`, `<Picture 2>` and so on, in upload order. Qwen looks at them, so the prompt describes the same people, clothes and setting. Pick a **Mode** to say what they are:
+
+   | Mode | What it does |
+   |---|---|
+   | Auto | Lets the model decide from what you give it. |
+   | T2VA | Text to video. |
+   | I2VA | Picture 1 is the first frame. |
+   | FL2VA | Picture 1 is the first frame and Picture 2 the last. |
+   | L2VA | Picture 1 is the last frame. |
+   | Ref2VA | Pictures, videos or audio are references for characters, places, motion, voice or music. Describe any videos or audio in the *Reference videos or audio* box, because the model can't watch or hear them. |
+
+4. Click **Write the H3 prompt**. Copy the result with the button at the top right of the box and paste it into H3. Set H3's own length to the same number of seconds.
+5. To adjust the prompt, type what to change in **Change something** (for example *make it 10 seconds and add a shot from above*) and click **Revise the prompt**.
+6. Choose the **Ask a question about H3 prompting** mode to ask about the format itself, for example *how do I make a voice-over?*
+
+*Let the model think first* is on by default. It's slower but follows the guide's exact format more reliably. The model's reasoning is under *The model's thinking*.
+
+The tab uses whichever model is loaded, through TextGen's own API on this PC. The installer downloads MiniMax's official guide into `user_data\extensions\h3_prompts\guide`. When MiniMax updates the guide, click **Download the official guide** in the tab, or run `UPDATE.bat`. Without the official guide, the tab uses a short built-in summary.
+
 ## Installer options
 
 Pass these to `INSTALL.bat`, `INSTALL-or-change-model.bat` or `UPDATE.bat`, for example `INSTALL.bat -Model both -Yes`. The port, `-LocalOnly`, `-OpenBrowser` and `-NoVision` are remembered for later runs and updates.
@@ -206,6 +231,7 @@ E:\Software\TextGen5090\
     settings.yaml                UI defaults
     models\config-user.yaml      per-model loader settings
     mmproj\                      vision projectors (let the models read images)
+    extensions\h3_prompts\       the MiniMax H3 tab and MiniMax's prompt guide
     lan-gate.json                port, password hash, sign-in key
   setup\                         a copy of this installer, used by UPDATE.bat
     scripts\lan_gate.py          the password gate
@@ -226,6 +252,8 @@ To uninstall, delete `E:\Software\TextGen5090` and the desktop shortcut. Then re
 | `Cannot listen on port 7860` | TextGen is already running in another window, or another app uses the port. Close it, or pick another port with `-Port 8080`. |
 | `CMD_FLAGS.txt contains --listen` | Remove `--listen`, `--share` or `--public-api` from `user_data\CMD_FLAGS.txt`. They would put TextGen on the network without the password, so the gate refuses to start. |
 | Out of memory when you send an image | Close other GPU apps, or send a smaller image. You can also lower the context with `INSTALL-or-change-model.bat -ContextSize 65536`. `-NoVision` turns images off. |
+| The MiniMax H3 tab says it can't reach TextGen's API | Start TextGen with `START.bat`, which turns the API on, and load a model. Don't remove `--api` from the command line. |
+| The MiniMax H3 tab is missing | Run `INSTALL-or-change-model.bat` again. It puts `--extensions h3_prompts` back into `user_data\CMD_FLAGS.txt`. |
 | Loading fails with an `mmproj` error | Run `INSTALL-or-change-model.bat -NoVision` to go text-only, then report it. The installer normally prevents this by checking the projector against the model. |
 | Download stalls or fails | Run `INSTALL.bat` again; downloads resume where they stopped. If Hugging Face asks for a login, set `HF_TOKEN` (see above). |
 | `That token cannot download these files yet` (MedGemma) | Open each listed Hugging Face page while logged in, accept the terms, wait a minute and try again. The token must belong to that same account. |
@@ -244,4 +272,5 @@ Abliteration removes the model's refusal behavior by projecting out the "refusal
 - Sampling: the [Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) model card.
 - Vision projector: the model's own GGUF repository when it has one, otherwise [unsloth/Qwen3.8-27B-GGUF](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) (or the Qwen3.6-35B-A3B equivalent).
 - MedGemma 2: [model card](https://developers.google.com/health-ai-developer-foundations/medgemma/model-card), with GGUFs from [ggml-org](https://huggingface.co/ggml-org/medgemma-2-26B-A4B-it-GGUF), [Unsloth](https://huggingface.co/unsloth/medgemma-2-26B-A4B-it-GGUF) and [AtomicChat](https://huggingface.co/AtomicChat/medgemma-2-26B-A4B-it-GGUF). Gemma 4 support in llama.cpp: [PR #21309](https://github.com/ggml-org/llama.cpp/pull/21309). The fp16 KV cache choice comes from [llama.cpp issue #24485](https://github.com/ggml-org/llama.cpp/issues/24485).
+- MiniMax H3 prompt format: MiniMax's [h3-prompt-writing guide](https://github.com/MiniMax-AI/MiniMax-H3/tree/main/skills/h3-prompt-writing) (downloaded at install time, not copied into this repository).
 - RTX 5090 MTP benchmarks and tuning (draft depth, `--parallel 1`, power, desktop VRAM spill), including runs with the vision projector loaded alongside MTP: <https://github.com/sudoingX/qwen38-mtp>.
