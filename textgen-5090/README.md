@@ -8,11 +8,13 @@ A one-click build of [TextGen](https://github.com/oobabooga/textgen) (formerly o
 | **Model (default)** | **Qwen3.8-27B abliterated** by huihui-ai, **Q6_K** (22.4 GB). This is the strongest Qwen that fits fully in 32 GB, and Q6_K is practically indistinguishable from the full model. |
 | **Model (optional)** | **Qwen3.6-35B-A3B abliterated**, a MoE with 3B active parameters, at Q5_K_M. It's the fastest option. |
 | **Medical model (optional)** | **MedGemma 2 26B-A4B**, Google's medical model, at Q6_K. It reads medical text and images and runs next to Qwen with its own launcher. See [MedGemma 2](#medgemma-2-medical-model). |
+| **Qwen4 (optional)** | **Qwen4-35B-A3B abliterated** at UD-Q4_K_XL, about 200-250 tok/s with MTP. TextGen can't load Qwen4 yet, so it gets its own launcher on the official **llama.cpp** server, behind the same password. See [Qwen4](#qwen4-llamacpp-launcher). |
 | **Speed** | About 60 tok/s plain and **about 120-130 tok/s with MTP** (RTX 5090, Q6_K). Code gets the biggest boost. |
 | **Context** | **131,072 tokens** (128K), with a q8_0 KV cache. |
 | **Vision** | The model **reads images**: photos, screenshots, charts, handwriting and scanned pages. Attach them in the chat. The vision projector (about 1 GB) is downloaded and set up for you, and MTP stays on. |
 | **Access** | Any browser on your home network, such as a phone, laptop or this PC, at `http://<this PC's IP>:7860`. It's **password-protected**, and **"Remember me"** signs that browser in automatically from then on. Nothing opens by itself. |
-| **Extras** | A **MiniMax H3** tab that writes video prompts for MiniMax H3 (see [below](#minimax-h3-prompt-tab)), an OpenAI-compatible API on `http://127.0.0.1:5000/v1` (this PC only), Qwen's official sampler presets, a desktop shortcut, and one-click updates. |
+| **API** | OpenAI-compatible, at `http://<this PC's IP>:7860/v1` for every device on your network, **with no password** (loading or unloading models still needs it). See [the API](#the-api-from-other-devices). `-NoOpenApi` puts it behind the password. |
+| **Extras** | A **MiniMax H3** tab that writes video prompts for MiniMax H3 (see [below](#minimax-h3-prompt-tab)), Qwen's official sampler presets, desktop shortcuts, and one-click updates. |
 
 ## Install
 
@@ -40,12 +42,26 @@ If Windows SmartScreen says "Windows protected your PC", click **More info > Run
 
 The installer puts a small password gate (`setup\scripts\lan_gate.py`) in front of TextGen:
 
-- **Network access.** The gate listens on port **7860** on all of the PC's network adapters. TextGen itself runs behind it on `127.0.0.1:7861`, so every device on your network has to go through the password. The API (`127.0.0.1:5000`) also stays on this PC only.
+- **Network access.** The gate listens on port **7860** on all of the PC's network adapters. TextGen itself runs behind it on `127.0.0.1:7861`, so every device on your network has to go through the password. The API is the one exception, see [below](#the-api-from-other-devices).
 - **No browser pops up.** Starting TextGen only starts the server. Open the address in whatever browser you like, on this PC or another device. Bookmark it, or add it to your phone's home screen. Use `INSTALL-or-change-model.bat -OpenBrowser` if you'd like this PC's browser to open by itself.
 - **Password.** You choose it during install. Change it any time with **`SET-PASSWORD.bat`**, even while TextGen is running. Changing it takes effect at once and signs out every remembered browser.
 - **Remember me.** This box is ticked by default. That browser then keeps a signed sign-in cookie for **one year** and opens TextGen without asking. The cookie holds a signature, never the password. Untick the box on a borrowed device: you stay signed in only until the browser is closed, for 7 days at most. The sign-in form also works with your browser's password manager if you'd like it to remember the password itself.
 - **Sign out** of a browser: open `http://<address>:7860/__tg5090/logout`.
 - **Safety.** Only a salted PBKDF2 hash of the password is stored, in `user_data\lan-gate.json`. Five wrong passwords lock that device out for 30 seconds. Each further wrong try doubles the wait, up to 15 minutes. The connection is plain HTTP, like most home-network apps, so use it on a network you trust. **Don't forward port 7860 on your router**: it's meant for your local network, not the internet.
+
+### The API from other devices
+
+The OpenAI-compatible API is on the same address and port as the web UI, under `/v1`, for example `http://192.168.1.20:7860/v1`. It needs **no password**, so apps on your other devices (SillyTavern, Open WebUI, Continue, a Python script...) can use it. Use any API key, or none; the model name doesn't matter either.
+
+```bat
+curl http://192.168.1.20:7860/v1/chat/completions -H "Content-Type: application/json" -d "{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
+```
+
+- **What still needs the password:** loading and unloading models and LoRAs (`/v1/internal/model/load`, `/unload`, `/v1/internal/lora/...`). A signed-in browser can still use these.
+- **Who can use it:** anyone on your network who knows the address, and only there: the firewall rule is for private networks, and the port isn't forwarded to the internet.
+- **To close it:** run `INSTALL-or-change-model.bat -NoOpenApi`. The API then works only for signed-in browsers and for programs on this PC. `-OpenApi` opens it again. The setting is remembered.
+- **On this PC**, TextGen also answers directly at `http://127.0.0.1:5000/v1`, as before. The MiniMax H3 tab uses that address. Change the port with `-ApiPort`.
+- The [Qwen4 launcher](#qwen4-llamacpp-launcher) serves its API at the same address, under the same rules.
 
 ### Firewall and network type
 
@@ -121,11 +137,7 @@ The KV, MTP and projector figures are extrapolated from RTX 5090 community measu
   - `Qwen3.8 - Creative writing`: stories and role-play, using min_p 0.05 and DRY anti-repetition. This one is a community setting, not from the model card.
 - **Thinking on/off:** use the *Enable thinking* checkbox. Thinking is slower to the first answer but much better on hard questions.
 - **Other models:** if you installed both, run `START-fast.bat` (or `START-medgemma.bat` for MedGemma 2), or pick the model in the **Model** tab and click **Load**. Its tuned settings load with it.
-- **API:** it's OpenAI-compatible, on `127.0.0.1` only. It's not behind the web password and not reachable from other devices:
-  ```bat
-  curl http://127.0.0.1:5000/v1/chat/completions -H "Content-Type: application/json" -d "{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}"
-  ```
-  Clients that send no sampling settings get the Qwen3.8 thinking-mode defaults.
+- **API:** OpenAI-compatible, at `http://<this PC's IP>:7860/v1` from any device on your network without a password, and at `http://127.0.0.1:5000/v1` on this PC. See [the API](#the-api-from-other-devices). Clients that send no sampling settings get the Qwen3.8 thinking-mode defaults.
 - **Phones and tablets:** the TextGen UI works in mobile browsers. Use your browser's *Add to Home screen* to get an app-like icon.
 - **Images:** drag a picture into the chat box, or use its attach button, then ask about it. Several images per message work too. Through the API, send images the usual OpenAI way: an `image_url` part with a base64 `data:` URL. To run text-only and free about 1 GB of VRAM, use `INSTALL-or-change-model.bat -NoVision`. The vision setting is also under **Model > Multimodal (vision)**.
 
@@ -155,6 +167,45 @@ VRAM is about 23 GB of weights, about 1 GB for the projector, about 3 GB of KV c
 
 **Please note:** MedGemma is made for **research and for building health apps**. It isn't a doctor and isn't cleared for diagnosis or treatment decisions. Check what it says, especially about medication and doses, and talk to a clinician about real health questions. Its use is covered by Google's [Health AI Developer Foundations terms](https://developers.google.com/health-ai-developer-foundations/terms). MedGemma is not abliterated: it keeps Google's safety behavior.
 
+## Qwen4 (llama.cpp launcher)
+
+[Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) came out on 3 December 2026. It's a mixture-of-experts model with about 3B active parameters, a built-in MTP head and a 1M-token native context, and it reads images. This build uses huihui-ai's abliterated version.
+
+TextGen's newest release (4.9) bundles a llama.cpp from before Qwen4. Qwen4 needs llama.cpp **b12973 or newer** (architecture `qwen4exp`). So Qwen4 gets its own launcher, which runs the **official llama.cpp server** (`llama-server`) instead of TextGen, behind the same password gate.
+
+**Install it:** run `INSTALL-or-change-model.bat` and choose **5 (QWEN4)**, or run `INSTALL-or-change-model.bat -Model qwen4`. Your other models are kept. It downloads about 37 GB (the model and its vision projector), plus about 0.7 GB of llama.cpp into `llama.cpp\`.
+
+**Start it:** use the **"Qwen4 5090 (llama.cpp)"** desktop shortcut, or `START-qwen4.bat`. Only one model runs at a time, so close the TextGen window first. It uses the same addresses, password and *Remember me* as TextGen, so your bookmarks keep working. When the model is loaded, the window prints:
+
+```
+Qwen4-35B-A3B abliterated is ready. Open it in a browser:
+On this PC:        http://127.0.0.1:7860
+On your network:   http://192.168.1.20:7860   (phone, laptop, tablet...)
+API, no password:  http://192.168.1.20:7860/v1   (OpenAI-compatible; any API key works)
+```
+
+**The chat page is llama.cpp's own**, not TextGen's: a clean chat with image upload, the thinking shown in a fold-out, and settings behind the gear icon. TextGen's tabs, presets and the MiniMax H3 tab are only in TextGen.
+
+- **Thinking** is on by default. To answer without thinking, start it as `START-qwen4.bat --reasoning off`. Through the API, send `"chat_template_kwargs": {"enable_thinking": false}`. For non-thinking answers Qwen recommends temperature 0.7, top_p 0.8 and presence penalty 1.5.
+- **Extra llama-server flags** go after the launcher name and win over the defaults, for example `START-qwen4.bat -c 65536`.
+- **In TextGen**, the Qwen4 file shows up in the Model tab but doesn't load yet (`unknown model architecture: 'qwen4exp'`). That changes once TextGen ships a newer llama.cpp.
+
+| Setting | Value | Why |
+|---|---|---|
+| Download | `huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF`; otherwise mradermacher's, prithivMLmods' or eightman999's copies | The abliterated Qwen4 builds. huihui-ai's are made from Unsloth's quants. |
+| Quant | **UD-Q4_K_XL** (about 36 GB on disk), otherwise Q4_K_M, then IQ4_XS | About 24.7 GB of it goes to the GPU. The rest is an 11 GB n-gram table that stays in system RAM: llama.cpp reads a few rows of it per token, so it costs no speed. Unsloth measured about the same accuracy for every quant from IQ3 up. |
+| Context | 131,072 tokens, **f16** KV cache | The fastest setup measured with MTP. Larger windows need a q8_0 or q4_0 cache (`-ContextSize 262144 -CacheType q8_0`). |
+| MTP | built-in head, `--spec-type draft-mtp --spec-draft-n-max 2` | +45-65% tok/s measured on an RTX 5090 laptop and a 3090. A depth of 2 beat 3 and 4 on both cards. |
+| `-bs` | sampling on the GPU | Another 5-10%. It's still marked experimental, so if llama-server won't start with it, the launcher tries again without it. |
+| `--fit on --fit-target 1536` | keep 1.5 GB of VRAM free | If something else holds VRAM (a game, many browser tabs), llama.cpp moves a few experts to the CPU instead of failing. It changes nothing when everything fits. |
+| Samplers | temperature 1.0, top_p 0.95, top_k 20, min_p 0 | Qwen's thinking-mode settings, as the server defaults. The chat page and API clients can override them. |
+| Vision | `mmproj-Qwen4-35B-A3B-BF16.gguf` from `unsloth/Qwen4-35B-A3B-GGUF` | Checked against the model before it's downloaded, like Qwen's. |
+| llama.cpp | newest official Windows build for CUDA 13 (`llama.cpp\`) | `UPDATE.bat` and every installer run fetch a newer build when there is one. To pin a build, use `-LlamaCppVersion b13171`. |
+
+**System RAM:** 32 GB is the comfortable minimum, because of the n-gram table. The installer warns if the PC has less.
+
+**If it runs out of VRAM while loading,** the launcher halves the context (down to 16K tokens), tries again and tells you. To keep a smaller context, use `START-qwen4.bat -c 65536` or `INSTALL-or-change-model.bat -Model qwen4 -ContextSize 65536`.
+
 ## MiniMax H3 prompt tab
 
 [MiniMax H3](https://github.com/MiniMax-AI/MiniMax-H3) (Hailuo 3) is a video model that makes clips of 4–15 seconds with sound. It follows prompts best when they are written in the special format of its own prompt rewriter, H3-Context-IR. MiniMax doesn't release that rewriter, but it does publish the [guide](https://github.com/MiniMax-AI/MiniMax-H3/tree/main/skills/h3-prompt-writing) for writing prompts in that format. The **MiniMax H3** tab gives that guide to your Qwen model and lets it do the rewriting.
@@ -178,15 +229,15 @@ VRAM is about 23 GB of weights, about 1 GB for the projector, about 3 GB of KV c
 
 *Let the model think first* is on by default. It's slower but follows the guide's exact format more reliably. The model's reasoning is under *The model's thinking*.
 
-The tab uses whichever model is loaded, through TextGen's own API on this PC. The installer downloads MiniMax's official guide into `user_data\extensions\h3_prompts\guide`. When MiniMax updates the guide, click **Download the official guide** in the tab, or run `UPDATE.bat`. Without the official guide, the tab uses a short built-in summary.
+The tab uses whichever model is loaded in TextGen, through TextGen's own API on this PC. It isn't part of the Qwen4 launcher, whose chat page is llama.cpp's. The installer downloads MiniMax's official guide into `user_data\extensions\h3_prompts\guide`. When MiniMax updates the guide, click **Download the official guide** in the tab, or run `UPDATE.bat`. Without the official guide, the tab uses a short built-in summary.
 
 ## Installer options
 
-Pass these to `INSTALL.bat`, `INSTALL-or-change-model.bat` or `UPDATE.bat`, for example `INSTALL.bat -Model both -Yes`. The port, `-LocalOnly`, `-OpenBrowser` and `-NoVision` are remembered for later runs and updates.
+Pass these to `INSTALL.bat`, `INSTALL-or-change-model.bat` or `UPDATE.bat`, for example `INSTALL.bat -Model both -Yes`. The port, `-LocalOnly`, `-OpenBrowser`, `-NoVision` and `-NoOpenApi` are remembered for later runs and updates. `-ContextSize`, `-CacheType`, `-Quant` and `-DraftMax` apply to the models picked in that run.
 
 | Option | Effect |
 |---|---|
-| `-Model best\|fast\|both\|medgemma\|all` | Skip the menu. `medgemma` adds MedGemma 2. `all` installs all three. Models you already installed are kept. |
+| `-Model best\|fast\|both\|medgemma\|qwen4\|all` | Skip the menu. `medgemma` adds MedGemma 2, `qwen4` adds the Qwen4 launcher. `all` installs every model. Models you already installed are kept. |
 | `-InstallDir D:\TextGen5090` | Install somewhere else. The default is `E:\Software\TextGen5090`. |
 | `-ContextSize 262144` | A different context length. Use 262144 with `-CacheType q4_0` for the full 256K window. |
 | `-CacheType q4_0` | A smaller KV cache, for very long contexts. |
@@ -194,7 +245,10 @@ Pass these to `INSTALL.bat`, `INSTALL-or-change-model.bat` or `UPDATE.bat`, for 
 | `-DraftMax 4` | A deeper MTP draft. Try 4 for mostly-code work. |
 | `-NoMtp` | Turn MTP speculative decoding off. |
 | `-NoVision` / `-Vision` | Leave out the vision projector (text only, about 1 GB less VRAM), or put it back (the default). |
-| `-Cuda 12.4` | The older CUDA build, for drivers without CUDA 13. It's slower. |
+| `-Cuda 12.4` | The older CUDA build, for drivers without CUDA 13. It's slower. Applies to llama.cpp for Qwen4 too. |
+| `-LlamaCppVersion b13171` | Pin the llama.cpp build for Qwen4 instead of the newest (`latest`). |
+| `-OpenApi` / `-NoOpenApi` | The API at `/v1` works without the password (the default), or needs it too. |
+| `-ApiPort 5001` | TextGen's own API port on this PC (default 5000). Other devices keep using the web UI port. |
 | `-Port 8080` | A different port for the web UI. TextGen itself then uses the next one, 8081. |
 | `-LocalOnly` / `-Lan` | Only this PC, or back to your whole network (the default). |
 | `-OpenBrowser` / `-NoOpenBrowser` | Open this PC's browser by itself when TextGen is ready, or not (the default). |
@@ -207,7 +261,7 @@ To download through a Hugging Face account, set `HF_TOKEN` first: `set HF_TOKEN=
 
 ## Updating
 
-Run **`E:\Software\TextGen5090\UPDATE.bat`**. It installs the newest TextGen release and removes the old app folder. It keeps:
+Run **`E:\Software\TextGen5090\UPDATE.bat`**. It installs the newest TextGen release and removes the old app folder. If Qwen4 is installed, it also fetches the newest llama.cpp build. It keeps:
 
 - your models, chats and settings,
 - any loader values you changed in the UI,
@@ -222,19 +276,21 @@ E:\Software\TextGen5090\
   START.bat                      start TextGen (then open the printed address)
   START-fast.bat                 only if you installed both Qwen models
   START-medgemma.bat             MedGemma 2, if installed next to Qwen
+  START-qwen4.bat                Qwen4 on llama.cpp's own server, if installed
   SET-PASSWORD.bat               change the web UI password
   UPDATE.bat                     newest TextGen, keeps everything
   INSTALL-or-change-model.bat    re-run the menu: add a model, change options
   textgen-<version>\             the app (replaced on update)
+  llama.cpp\                     llama-server for Qwen4 (replaced on update)
   user_data\                     yours: models, chats, presets, settings (kept forever)
     CMD_FLAGS.txt                startup flags (written by the installer)
     settings.yaml                UI defaults
     models\config-user.yaml      per-model loader settings
     mmproj\                      vision projectors (let the models read images)
     extensions\h3_prompts\       the MiniMax H3 tab and MiniMax's prompt guide
-    lan-gate.json                port, password hash, sign-in key
+    lan-gate.json                ports, password hash, sign-in key, open API on/off
   setup\                         a copy of this installer, used by UPDATE.bat
-    scripts\lan_gate.py          the password gate
+    scripts\lan_gate.py          the password gate (for TextGen and for llama-server)
 ```
 
 To uninstall, delete `E:\Software\TextGen5090` and the desktop shortcut. Then remove the firewall rule: run `netsh advfirewall firewall delete rule name=TextGen5090-LAN` in a terminal opened as administrator. Nothing else is written anywhere.
@@ -258,6 +314,10 @@ To uninstall, delete `E:\Software\TextGen5090` and the desktop shortcut. Then re
 | Download stalls or fails | Run `INSTALL.bat` again; downloads resume where they stopped. If Hugging Face asks for a login, set `HF_TOKEN` (see above). |
 | `That token cannot download these files yet` (MedGemma) | Open each listed Hugging Face page while logged in, accept the terms, wait a minute and try again. The token must belong to that same account. |
 | MedGemma is slow (far below 100 tok/s) | Check that its cache type is `fp16` (Model tab). A q8_0 cache can move Gemma 4's attention onto the CPU. Re-run `INSTALL-or-change-model.bat -Model medgemma` to restore the tuned settings. |
+| Qwen4: `llama-server stopped while loading the model` | Read the lines above it in the window. Out of memory: close other GPU apps, or start with `START-qwen4.bat -c 65536`. `unknown model architecture` means llama.cpp is too old: run `UPDATE.bat`. |
+| Qwen4 in TextGen's Model tab: `unknown model architecture: 'qwen4exp'` | Expected until TextGen updates its llama.cpp. Use `START-qwen4.bat`. |
+| An app on another device gets `401` from the API | The API is closed: run `INSTALL-or-change-model.bat -OpenApi`. Loading or unloading models always needs the password; load the model in the web UI instead. |
+| `Port 5000 is in use by another program` | Some other app uses port 5000. TextGen's API then moves to a free port on this PC; other devices aren't affected. To pick one yourself, use `-ApiPort 5001`. |
 | `Drive E:\ is not available on this PC` | Choose another folder: `INSTALL.bat -InstallDir D:\TextGen5090`. |
 | `Your driver supports CUDA 12.x` | Update the NVIDIA driver, or use `-Cuda 12.4`. |
 
@@ -274,3 +334,4 @@ Abliteration removes the model's refusal behavior by projecting out the "refusal
 - MedGemma 2: [model card](https://developers.google.com/health-ai-developer-foundations/medgemma/model-card), with GGUFs from [ggml-org](https://huggingface.co/ggml-org/medgemma-2-26B-A4B-it-GGUF), [Unsloth](https://huggingface.co/unsloth/medgemma-2-26B-A4B-it-GGUF) and [AtomicChat](https://huggingface.co/AtomicChat/medgemma-2-26B-A4B-it-GGUF). Gemma 4 support in llama.cpp: [PR #21309](https://github.com/ggml-org/llama.cpp/pull/21309). The fp16 KV cache choice comes from [llama.cpp issue #24485](https://github.com/ggml-org/llama.cpp/issues/24485).
 - MiniMax H3 prompt format: MiniMax's [h3-prompt-writing guide](https://github.com/MiniMax-AI/MiniMax-H3/tree/main/skills/h3-prompt-writing) (downloaded at install time, not copied into this repository).
 - RTX 5090 MTP benchmarks and tuning (draft depth, `--parallel 1`, power, desktop VRAM spill), including runs with the vision projector loaded alongside MTP: <https://github.com/sudoingX/qwen38-mtp>.
+- Qwen4: [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B), abliterated by [huihui-ai](https://huggingface.co/huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF), quants and vision projector from [Unsloth](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF). MTP, `-bs` and context measurements: <https://github.com/sudoingX/qwen4-35b-mtp>. llama.cpp's Windows builds and flags were read from its release workflow and `common/arg.cpp` (<https://github.com/ggml-org/llama.cpp>).

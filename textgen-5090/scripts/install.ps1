@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
     One-click TextGen + abliterated Qwen (and optionally Google's MedGemma 2) build,
-    tuned for an RTX 5090 (32 GB) on Windows 11.
+    plus an abliterated Qwen4 launcher on llama.cpp's own server, tuned for an
+    RTX 5090 (32 GB) on Windows 11.
 
 .DESCRIPTION
     1. Checks the GPU, driver and disk.
@@ -14,6 +15,11 @@
     6. Writes the loader settings, sampler presets and UI defaults, and creates launchers.
     7. Puts the web UI on your local network behind a password (lan_gate.py), with a
        "Remember me" option, and adds a Windows Firewall rule for private networks.
+       The OpenAI-compatible API is served on the same port under /v1, without the
+       password unless -NoOpenApi is given.
+    8. Qwen4 (optional): TextGen's bundled llama.cpp is too old for Qwen4, so the
+       official llama.cpp Windows CUDA build is downloaded next to it and
+       START-qwen4.bat runs llama-server behind the same password gate.
 
     Models and settings live in <InstallDir>\user_data, shared by every TextGen version,
     so updating TextGen never touches them.
@@ -22,6 +28,8 @@
     .\install.ps1                       # interactive menu
     .\install.ps1 -Model best -Yes      # no questions
     .\install.ps1 -Model medgemma       # add MedGemma 2 next to what is installed
+    .\install.ps1 -Model qwen4          # add Qwen4 (llama.cpp launcher) next to what is installed
+    .\install.ps1 -NoOpenApi            # the API needs the password too
     .\install.ps1 -Update               # newest TextGen, keep models and settings
     .\install.ps1 -LocalOnly            # this PC only, no network access
 #>
@@ -30,8 +38,9 @@ param(
     [string]$InstallDir = 'E:\Software\TextGen5090',
 
     # best / fast: abliterated Qwen. medgemma: Google's MedGemma 2 (medical).
-    # both = best + fast. all = best + fast + medgemma. Installed models are kept.
-    [ValidateSet('ask', 'best', 'fast', 'both', 'medgemma', 'all')]
+    # qwen4: abliterated Qwen4-35B-A3B on llama.cpp's own server (START-qwen4.bat).
+    # both = best + fast. all = every model. Installed models are kept.
+    [ValidateSet('ask', 'best', 'fast', 'both', 'medgemma', 'qwen4', 'all')]
     [string]$Model = 'ask',
 
     # A TextGen release tag such as v4.9, or 'latest'.
@@ -40,6 +49,9 @@ param(
     # 13.1 is native for Blackwell. 12.4 only for drivers that cannot run CUDA 13.
     [ValidateSet('13.1', '12.4')]
     [string]$Cuda = '13.1',
+
+    # llama.cpp release for the Qwen4 launcher: 'latest' or a tag such as b13171.
+    [string]$LlamaCppVersion = 'latest',
 
     # Override the profile's context length (tokens).
     [int]$ContextSize = 0,
@@ -79,6 +91,18 @@ param(
 
     # Ask for a new web UI password even though one is set.
     [switch]$ChangePassword,
+
+    # The API (http://<this PC>:7860/v1) works without the password (default):
+    # for apps such as SillyTavern or Open WebUI on other devices. Loading and
+    # unloading models still needs it. -NoOpenApi puts the API behind the
+    # password too. Remembered for later runs.
+    [switch]$OpenApi,
+    [switch]$NoOpenApi,
+
+    # TextGen's own API port on 127.0.0.1 (default 5000). Other devices use the
+    # web UI port with /v1; this one is for programs on this PC.
+    [ValidateRange(1024, 65535)]
+    [int]$ApiPort = 0,
 
     # Do not add the Windows Firewall rule for network access.
     [switch]$NoFirewallRule,
@@ -211,10 +235,57 @@ $Catalog = [ordered]@{
         Speed        = '~120-170 tok/s (estimate: MoE, 4B active)'
         Terms        = 'https://developers.google.com/health-ai-developer-foundations/terms'
     }
+    qwen4 = [ordered]@{
+        Title        = 'Qwen4-35B-A3B abliterated (MoE, 3B active, Q4_K_XL) - newest, on llama.cpp'
+        Short        = 'Qwen4-35B-A3B abliterated'
+        # TextGen's bundled llama.cpp cannot load Qwen4 yet (architecture
+        # qwen4exp, llama.cpp b12973 and later), so this one runs on the
+        # official llama.cpp server: START-qwen4.bat.
+        Engine       = 'llama.cpp'
+        Repos        = @(
+            'huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF',
+            'mradermacher/Huihui-Qwen4-35B-A3B-abliterated-i1-GGUF',
+            'mradermacher/Huihui-Qwen4-35B-A3B-abliterated-GGUF',
+            'prithivMLmods/Huihui-Qwen4-35B-A3B-abliterated-GGUF',
+            'eightman999/Huihui-Qwen4-35B-A3B-abliterated-GGUF'
+        )
+        # huihui-ai also ships per-layer patch files; only whole models count.
+        SkipPaths    = '(?i)patch'
+        # UD-Q4_K_XL: about 24.7 GB on the GPU. Its 11 GB n-gram table stays in
+        # system RAM (llama.cpp reads a few rows per token), so it leaves room for
+        # the vision projector, MTP and a 128K f16 cache on 32 GB.
+        Quants       = @('UD-Q4_K_XL', 'Q4_K_XL', 'Q4_K_M', 'UD-IQ4_XS', 'IQ4_XS', 'Q4_K_S')
+        Mtp          = $true
+        MtpHeadRepos = @('unsloth/Qwen4-35B-A3B-GGUF')
+        VisionRepos  = @('unsloth/Qwen4-35B-A3B-GGUF')
+        VisionTag    = 'Qwen4-35B-A3B'
+        Alias        = 'Qwen4-35B-A3B-abliterated'
+        CtxSize      = 131072
+        CacheType    = 'fp16'
+        # 2 drafted tokens per step measured best on RTX 5090/3090 (3 is slower).
+        DraftMax     = 2
+        # --fit keeps this much VRAM free and moves a few experts to the CPU only
+        # if the model would not fit otherwise (e.g. a game holds VRAM).
+        FitTarget    = '1536'
+        # Sampling on the GPU (-bs): about +5-10%. Dropped automatically if it fails.
+        BackendSampling = $true
+        Preset       = 'llama.cpp server defaults (Qwen4 thinking mode)'
+        Sampling     = $QwenSampling
+        Shortcut     = 'Qwen4 5090 (llama.cpp)'
+        Speed        = '~200-250 tok/s with MTP (a 24 GB RTX 5090 laptop: 241 tok/s)'
+    }
 }
 
 # Which installed model START.bat loads: the first of these that is installed.
+# Qwen4 has its own launcher (START-qwen4.bat); START.bat runs it only when no
+# TextGen model is installed.
 $DefaultOrder = @('best', 'fast', 'medgemma')
+
+# llama.cpp for the Qwen4 launcher: the official Windows CUDA release.
+$LlamaCppMinBuild = 12973      # first build that runs Qwen4 (architecture qwen4exp)
+$LlamaCppKnownGood = 'b13171'  # used when GitHub's API cannot be reached
+
+function Test-LlamaProfile([string]$Name) { return ($Catalog[$Name].Engine -eq 'llama.cpp') }
 
 # ---------------------------------------------------------------------------
 # Output helpers
@@ -524,6 +595,151 @@ function Initialize-UserData([string]$TextGenDir) {
 }
 
 # ---------------------------------------------------------------------------
+# llama.cpp (for the Qwen4 launcher)
+# ---------------------------------------------------------------------------
+function Get-LlamaCppRelease {
+    # Nightly builds are tagged b<number> and marked as pre-releases on GitHub;
+    # the newest one with Windows CUDA files is used.
+    $headers = @{ 'User-Agent' = $UserAgent; 'Accept' = 'application/vnd.github+json' }
+    if ($LlamaCppVersion -eq 'latest') {
+        $releases = Invoke-RestMethod -Uri 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=40' -Headers $headers -TimeoutSec 60
+    }
+    else {
+        $releases = @(Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/$LlamaCppVersion" -Headers $headers -TimeoutSec 60)
+    }
+    $major = if ($Cuda -eq '12.4') { '12' } else { '13' }
+    foreach ($release in @($releases)) {
+        if ($release.draft) { continue }
+        $tag = "$($release.tag_name)"
+        if ($tag -notmatch '^b(\d+)$') { continue }
+        if ([int]$Matches[1] -lt $LlamaCppMinBuild) { continue }
+        $pattern = '^llama-' + [regex]::Escape($tag) + '-bin-win-cuda-(' + $major + '\.\d+)-x64\.zip$'
+        $builds = @($release.assets | Where-Object { $_.name -match $pattern } |
+            Sort-Object { [version](($_.name -replace '^.*-cuda-', '') -replace '-x64\.zip$', '') } -Descending)
+        foreach ($build in $builds) {
+            $cudaVersion = ($build.name -replace '^.*-cuda-', '') -replace '-x64\.zip$', ''
+            $runtime = @($release.assets | Where-Object { $_.name -eq "cudart-llama-bin-win-cuda-$cudaVersion-x64.zip" }) | Select-Object -First 1
+            if (-not $runtime) { continue }
+            return [pscustomobject]@{
+                Tag = $tag; CudaVersion = $cudaVersion
+                Name = $build.name; Url = $build.browser_download_url; Size = [Nullable[long]][long]$build.size
+                RuntimeName = $runtime.name; RuntimeUrl = $runtime.browser_download_url; RuntimeSize = [Nullable[long]][long]$runtime.size
+            }
+        }
+    }
+    return $null
+}
+
+function Get-LlamaCppReleaseFallback {
+    # Without the API (rate limit): a build known to run Qwen4, named the way
+    # llama.cpp names its Windows files.
+    $tag = if ($LlamaCppVersion -ne 'latest') { $LlamaCppVersion } else { $LlamaCppKnownGood }
+    $cudaVersion = if ($Cuda -eq '12.4') { '12.4' } else { '13.5' }
+    $base = "https://github.com/ggml-org/llama.cpp/releases/download/$tag"
+    $name = "llama-$tag-bin-win-cuda-$cudaVersion-x64.zip"
+    $runtime = "cudart-llama-bin-win-cuda-$cudaVersion-x64.zip"
+    return [pscustomobject]@{
+        Tag = $tag; CudaVersion = $cudaVersion
+        Name = $name; Url = "$base/$name"; Size = $null
+        RuntimeName = $runtime; RuntimeUrl = "$base/$runtime"; RuntimeSize = $null
+    }
+}
+
+function Install-LlamaCpp {
+    # The official llama.cpp build for Windows + CUDA, in <InstallDir>\llama.cpp.
+    # Refreshed to the newest build on every run; models are not touched.
+    Write-Step 'Getting llama.cpp for Qwen4 (official Windows CUDA build)'
+    $dir = Join-Path $InstallDir 'llama.cpp'
+    $marker = Join-Path $dir 'textgen-5090-version.txt'
+    $have = $null
+    if ((Test-Path (Join-Path $dir 'llama-server.exe')) -and (Test-Path $marker)) { $have = "$(Get-Content $marker -Raw)".Trim() }
+
+    $release = $null
+    try { $release = Get-LlamaCppRelease } catch { Write-Note "GitHub lookup failed: $($_.Exception.Message)" }
+    if (-not $release) {
+        if ($have) {
+            Write-Note "Could not look up the newest llama.cpp; keeping $have."
+            return ($have -split ' ')[0]
+        }
+        $release = Get-LlamaCppReleaseFallback
+        Write-Note "Using llama.cpp $($release.Tag), a build known to run Qwen4."
+    }
+    $wanted = "$($release.Tag) cuda-$($release.CudaVersion)"
+    if ($have -eq $wanted) {
+        Write-Good "llama.cpp $($release.Tag) (CUDA $($release.CudaVersion)) is up to date."
+        return $release.Tag
+    }
+
+    Write-Info "Release $($release.Tag): $($release.Name) + CUDA $($release.CudaVersion) runtime"
+    Test-FreeSpace $InstallDir 3GB
+    $downloads = Join-Path $InstallDir 'downloads'
+    New-Item -ItemType Directory -Force -Path $downloads | Out-Null
+    $zip = Join-Path $downloads $release.Name
+    $runtimeZip = Join-Path $downloads $release.RuntimeName
+    Invoke-Download -Url $release.Url -Destination $zip -ExpectedSize $release.Size
+    Invoke-Download -Url $release.RuntimeUrl -Destination $runtimeZip -ExpectedSize $release.RuntimeSize
+
+    Write-Info 'Extracting...'
+    $staging = Join-Path $InstallDir '_extract-llama.cpp'
+    if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $staging | Out-Null
+    foreach ($archive in $zip, $runtimeZip) {
+        & tar.exe -xf $archive -C $staging
+        if ($LASTEXITCODE -ne 0) { Expand-Archive -Path $archive -DestinationPath $staging -Force }
+    }
+    $server = Get-ChildItem -Path $staging -Filter 'llama-server.exe' -Recurse -Depth 2 | Select-Object -First 1
+    if (-not $server) { Stop-Install "The archive $($release.Name) does not contain llama-server.exe. llama.cpp's layout may have changed." }
+    $root = $server.DirectoryName
+    if ($root -ne $staging) {
+        # Keep the CUDA runtime DLLs next to llama-server.exe.
+        Get-ChildItem -Path $staging -Filter '*.dll' -File | ForEach-Object { Move-Item $_.FullName $root -Force }
+    }
+    if (-not (Get-ChildItem -Path $root -Filter 'cudart64_*.dll' -File)) {
+        Stop-Install "The CUDA runtime ($($release.RuntimeName)) is missing its DLLs."
+    }
+    Set-Content -Path (Join-Path $root 'textgen-5090-version.txt') -Value $wanted -Encoding ASCII
+
+    if (Test-Path $dir) {
+        $old = Join-Path $InstallDir '_old-llama.cpp'
+        if (Test-Path $old) { Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue }
+        try { Rename-Item -Path $dir -NewName '_old-llama.cpp' -ErrorAction Stop }
+        catch { Stop-Install 'llama.cpp is in use. Close the Qwen4 window (START-qwen4.bat) and run the installer again.' }
+        Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Move-Item $root $dir
+    Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item $zip, $runtimeZip -Force -ErrorAction SilentlyContinue
+    Write-Good "llama.cpp $($release.Tag) (CUDA $($release.CudaVersion)) installed in $dir"
+    return $release.Tag
+}
+
+function Get-LlamaServerArgs($Entry, $Spec) {
+    # llama-server flags for a Qwen4 entry. Paths are relative to the .bat file.
+    # -ContextSize, -CacheType and -DraftMax apply to the models picked in this run.
+    $picked = $profiles -contains $Entry.Profile
+    $ctx = if ($picked -and $ContextSize -gt 0) { $ContextSize } else { $Spec.CtxSize }
+    if ($Entry.ContextLength -and [long]$Entry.ContextLength -gt 0 -and $ctx -gt [long]$Entry.ContextLength) { $ctx = [int]$Entry.ContextLength }
+    $cache = if ($picked -and $CacheType) { $CacheType } else { $Spec.CacheType }
+    if ($cache -eq 'fp16') { $cache = 'f16' }
+    $depth = if ($picked -and $DraftMax -gt 0) { $DraftMax } else { $Spec.DraftMax }
+    $smp = $Spec.Sampling
+    $a = @("-m `"%~dp0user_data\models\$($Entry.ModelFile)`"")
+    if ($Entry.MmprojFile -and $Entry.MmprojFile -ne 'None') { $a += "--mmproj `"%~dp0user_data\mmproj\$($Entry.MmprojFile)`"" }
+    $a += "--alias $($Spec.Alias)"
+    $a += "-fa on -c $ctx --parallel 1"
+    if ($cache -ne 'f16') { $a += "-ctk $cache -ctv $cache" }
+    $a += "--fit on --fit-target $($Spec.FitTarget)"
+    $mtp = $Entry.MtpMode -and $Entry.MtpMode -ne 'off'
+    if ($mtp) {
+        $a += "--spec-type draft-mtp --spec-draft-n-max $depth"
+        if ($Entry.DraftFile -and $Entry.DraftFile -ne 'None') { $a += "-md `"%~dp0user_data\models\$($Entry.DraftFile)`"" }
+    }
+    if ($Spec.BackendSampling) { $a += '-bs' }
+    $a += "--jinja --temp $($smp.temperature) --top-p $($smp.top_p) --top-k $($smp.top_k) --min-p $($smp.min_p) --presence-penalty $($smp.presence_penalty)"
+    return [pscustomobject]@{ Args = ($a -join ' '); Ctx = $ctx; Cache = $cache; Depth = $(if ($mtp) { $depth } else { 0 }) }
+}
+
+# ---------------------------------------------------------------------------
 # Hugging Face model selection
 # ---------------------------------------------------------------------------
 $HfGated = @{}   # repo -> $true when Hugging Face asks you to accept terms first
@@ -640,6 +856,7 @@ function Resolve-ProfileModel([string]$Name, $Spec, [string]$Python, [string]$He
     $repoIndex = 0
     foreach ($repo in $Spec.Repos) {
         $files = Get-HfRepoFiles $repo
+        if ($files -and $Spec.SkipPaths) { $files = @($files | Where-Object { $_.Path -notmatch $Spec.SkipPaths }) }
         if (-not $files) { Write-Info "not available: $repo"; $repoIndex++; continue }
         for ($i = 0; $i -lt $quants.Count; $i++) {
             $parts = Find-QuantFiles $files $quants[$i]
@@ -838,7 +1055,34 @@ function Write-Launchers([string]$TextGenDir, [string]$AppDir, $Installed, [stri
     $gate = "`"%~dp0$app\portable_env\python.exe`" -I -X utf8 `"%~dp0setup\scripts\lan_gate.py`" --config `"%~dp0user_data\lan-gate.json`""
     $run = "$gate --app `"%~dp0$app`"$openFlag -- --user-data-dir `"%~dp0user_data`""
 
-    $start = @"
+    # Qwen4: the same gate (password, Remember me, open API) in front of the
+    # official llama.cpp server instead of TextGen.
+    $makeLlamaBat = {
+        param($entry)
+        $spec = $Catalog[$entry.Profile]
+        return @"
+@echo off
+rem Starts $($spec.Short) on llama.cpp's own server, which is newer than
+rem the one inside TextGen. Keep this window open while you use it.
+rem Only one model runs at a time: close the TextGen window first.
+rem Same addresses and password as TextGen; the chat page is llama.cpp's own.
+rem Extra llama-server flags go at the end, e.g.  START-$($entry.Profile).bat -c 65536
+title $($spec.Short) - llama.cpp (RTX 5090)
+cd /d "%~dp0"
+$gate --llama-server "%~dp0llama.cpp\llama-server.exe" --name "$($spec.Short)"$openFlag -- $($entry.ServerArgs) %*
+echo.
+echo llama.cpp has stopped.
+pause
+"@
+    }
+
+    if (Test-LlamaProfile $DefaultProfile) {
+        # No TextGen model is installed: START.bat starts Qwen4.
+        $defaultEntry = $Installed | Where-Object { $_.Profile -eq $DefaultProfile } | Select-Object -First 1
+        $start = & $makeLlamaBat $defaultEntry
+    }
+    else {
+        $start = @"
 @echo off
 rem Starts TextGen with $title. Keep this window open while you use it.
 rem Then open the address it prints in any browser, on this PC or another device.
@@ -850,6 +1094,7 @@ echo.
 echo TextGen has stopped.
 pause
 "@
+    }
     Write-Ascii (Join-Path $InstallDir 'START.bat') $start
 
     # Remove old launchers: START-desktop-app.bat of earlier versions (its window
@@ -859,6 +1104,10 @@ pause
     }
 
     foreach ($entry in $Installed) {
+        if (Test-LlamaProfile $entry.Profile) {
+            Write-Ascii (Join-Path $InstallDir "START-$($entry.Profile).bat") (& $makeLlamaBat $entry)
+            continue
+        }
         if ($entry.Profile -eq $DefaultProfile) { continue }
         $spec = $Catalog[$entry.Profile]
         # This model's own sampling as the API defaults (they come after
@@ -892,7 +1141,8 @@ pause
 
     $update = @"
 @echo off
-rem Updates TextGen to the newest release. Models, chats and settings are kept.
+rem Updates TextGen (and llama.cpp for Qwen4) to the newest release.
+rem Models, chats and settings are kept.
 set "HERE=%~dp0"
 set "HERE=%HERE:~0,-1%"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%HERE%\setup\scripts\install.ps1" -InstallDir "%HERE%" -Update %*
@@ -929,7 +1179,7 @@ pause
                 $lnk = $shell.CreateShortcut((Join-Path $desktopDir "$name.lnk"))
                 $lnk.TargetPath = Join-Path $InstallDir $links[$name].Bat
                 $lnk.WorkingDirectory = $InstallDir
-                $lnk.Description = "TextGen with $($links[$name].Short), tuned for RTX 5090"
+                $lnk.Description = "$($links[$name].Short), tuned for RTX 5090"
                 if (Test-Path $icon) { $lnk.IconLocation = "$icon,0" }
                 $lnk.Save()
                 Write-Good "Desktop shortcut: `"$name`" ($($links[$name].Bat))"
@@ -1009,8 +1259,8 @@ function Get-SavedSetting([string]$Name) {
 
 function Set-FirewallRule([string]$PythonExe, [int]$LocalPort) {
     # Allows inbound connections to the gate only: this python.exe, this port, and
-    # only on private and domain networks (never on public Wi-Fi). TextGen itself
-    # and the API stay on 127.0.0.1 and are not reachable from other devices.
+    # only on private and domain networks (never on public Wi-Fi). TextGen, its API
+    # and llama-server stay on 127.0.0.1; other devices reach them through the gate.
     $ruleName = 'TextGen5090-LAN'
     $wanted = "$PythonExe|$LocalPort"
     if ((Get-SavedSetting 'firewall_rule') -eq $wanted) {
@@ -1060,7 +1310,7 @@ function Test-NetworkProfile {
 # ---------------------------------------------------------------------------
 Write-Host ''
 Write-Host '  ================================================================' -ForegroundColor Magenta
-Write-Host '   TextGen + Qwen / MedGemma 2  |  tuned for RTX 5090 (32 GB)' -ForegroundColor Magenta
+Write-Host '   TextGen + Qwen / MedGemma 2 / Qwen4  |  tuned for RTX 5090 (32 GB)' -ForegroundColor Magenta
 Write-Host '  ================================================================' -ForegroundColor Magenta
 Write-Host "   Install folder: $InstallDir"
 
@@ -1125,17 +1375,21 @@ elseif ($Model -eq 'ask') {
     Write-Host "                 Medicine: questions, reports, X-rays, skin and pathology images."
     Write-Host "                 $($Catalog.medgemma.Speed), 128K context. Download ~24 GB."
     Write-Host '                 Not standalone medical advice; follows Google''s Health AI terms.'
-    Write-Host '   5) ALL      - BEST, FAST and MEDGEMMA (~75 GB).'
+    Write-Host "   5) QWEN4    - $($Catalog.qwen4.Title)"
+    Write-Host "                 $($Catalog.qwen4.Speed), 128K context, reads images."
+    Write-Host '                 Own launcher (START-qwen4.bat) on the official llama.cpp server, because'
+    Write-Host '                 TextGen cannot load Qwen4 yet. Download ~37 GB; needs 32 GB of system RAM.'
+    Write-Host '   6) ALL      - every model above (~110 GB).'
     $have = @()
     if ($state) { $have = @($state.installed | ForEach-Object { $_.profile }) }
     if ($have.Count -gt 0) {
         Write-Host ("   Installed already: {0}. They are kept whatever you pick." -f (($have | ForEach-Object { $_.ToUpper() }) -join ', '))
     }
-    $choice = Read-Choice '  Choose 1-5' @('1', '2', '3', '4', '5') '1'
-    $profiles = @{ '1' = @('best'); '2' = @('fast'); '3' = @('best', 'fast'); '4' = @('medgemma'); '5' = @('best', 'fast', 'medgemma') }[$choice]
+    $choice = Read-Choice '  Choose 1-6' @('1', '2', '3', '4', '5', '6') '1'
+    $profiles = @{ '1' = @('best'); '2' = @('fast'); '3' = @('best', 'fast'); '4' = @('medgemma'); '5' = @('qwen4'); '6' = @('best', 'fast', 'medgemma', 'qwen4') }[$choice]
 }
 elseif ($Model -eq 'both') { $profiles = @('best', 'fast') }
-elseif ($Model -eq 'all') { $profiles = @('best', 'fast', 'medgemma') }
+elseif ($Model -eq 'all') { $profiles = @('best', 'fast', 'medgemma', 'qwen4') }
 else { $profiles = @($Model) }
 
 # Network settings: a value given now wins, then the one saved by the last run.
@@ -1143,8 +1397,20 @@ $WebPort = if ($Port -gt 0) { $Port } elseif (Get-SavedSetting 'port') { [int](G
 $IsLocalOnly = if ($LocalOnly) { $true } elseif ($Lan) { $false } else { [bool](Get-SavedSetting 'local_only') }
 $DoOpenBrowser = if ($OpenBrowser) { $true } elseif ($NoOpenBrowser) { $false } else { [bool](Get-SavedSetting 'open_browser') }
 $UseVision = if ($NoVision) { $false } elseif ($Vision) { $true } elseif ($null -ne (Get-SavedSetting 'vision')) { [bool](Get-SavedSetting 'vision') } else { $true }
+$UseOpenApi = if ($NoOpenApi) { $false } elseif ($OpenApi) { $true } elseif ($null -ne (Get-SavedSetting 'open_api')) { [bool](Get-SavedSetting 'open_api') } else { $true }
+$TextGenApiPort = if ($ApiPort -gt 0) { $ApiPort } elseif (Get-SavedSetting 'api_port') { [int](Get-SavedSetting 'api_port') } else { 5000 }
+if ($TextGenApiPort -eq $WebPort -or $TextGenApiPort -eq $WebPort + 1) {
+    Stop-Install "The API port $TextGenApiPort clashes with the web UI ports $WebPort and $($WebPort + 1). Pick another with -ApiPort."
+}
 
 $gpu = Test-Prerequisites
+if ($profiles -contains 'qwen4') {
+    # Qwen4 keeps its n-gram table (about 11 GB) in system RAM.
+    $ramBytes = [double](Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
+    if ($ramBytes -lt 30GB) {
+        Write-Note ("This PC has {0} of RAM. Qwen4 keeps about 11 GB in RAM besides the GPU; 32 GB is the comfortable minimum." -f (Format-Size $ramBytes))
+    }
+}
 
 # Keep a copy of this setup next to the install so UPDATE.bat works even if
 # the downloaded folder is deleted.
@@ -1257,25 +1523,46 @@ if (-not $Update) {
 }
 
 # ---------------------------------------------------------------------------
-# Settings
+# llama.cpp for Qwen4
 # ---------------------------------------------------------------------------
 if ($installedList.Count -eq 0) { Stop-Install 'No model is installed yet. Run INSTALL.bat and pick a model.' }
+$llamaList = @($installedList | Where-Object { Test-LlamaProfile $_.Profile })
+$textgenList = @($installedList | Where-Object { -not (Test-LlamaProfile $_.Profile) })
+$LlamaCppTag = $null
+if ($llamaList.Count -gt 0) {
+    $LlamaCppTag = Install-LlamaCpp
+    foreach ($entry in $llamaList) {
+        $server = Get-LlamaServerArgs $entry $Catalog[$entry.Profile]
+        $entry | Add-Member -NotePropertyName ServerArgs -NotePropertyValue $server.Args -Force
+        $entry | Add-Member -NotePropertyName Server -NotePropertyValue $server -Force
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Settings
+# ---------------------------------------------------------------------------
 Write-Step 'Writing the TextGen settings'
-$installedNames = @($installedList | ForEach-Object { $_.Profile })
-$defaultProfile = @($DefaultOrder | Where-Object { $installedNames -contains $_ })[0]
-if (-not $defaultProfile) { $defaultProfile = $installedList[0].Profile }
-$defaultEntry = $installedList | Where-Object { $_.Profile -eq $defaultProfile } | Select-Object -First 1
-$defaultSpec = $Catalog[$defaultProfile]
+$textgenNames = @($textgenList | ForEach-Object { $_.Profile })
+$defaultProfile = @($DefaultOrder | Where-Object { $textgenNames -contains $_ })[0]
+if (-not $defaultProfile -and $textgenList.Count -gt 0) { $defaultProfile = $textgenList[0].Profile }
+# TextGen's own default model and sampling. With only Qwen4 installed, TextGen
+# has no model of its own and START.bat starts Qwen4.
+$textgenDefault = $defaultProfile
+if (-not $defaultProfile) { $defaultProfile = $llamaList[0].Profile }
+$defaultEntry = $installedList | Where-Object { $_.Profile -eq $textgenDefault } | Select-Object -First 1
+$defaultSpec = if ($textgenDefault) { $Catalog[$textgenDefault] } else { $Catalog['best'] }
 
 $modelConfigs = @()
 $maxCtx = 0
-foreach ($entry in $installedList) {
+foreach ($entry in $textgenList) {
     $spec = $Catalog[$entry.Profile]
-    $ctx = if ($ContextSize -gt 0) { $ContextSize } else { $spec.CtxSize }
+    # -ContextSize, -CacheType and -DraftMax apply to the models picked in this run.
+    $picked = $profiles -contains $entry.Profile
+    $ctx = if ($picked -and $ContextSize -gt 0) { $ContextSize } else { $spec.CtxSize }
     if ($entry.ContextLength -and [int]$entry.ContextLength -gt 0 -and $ctx -gt [int]$entry.ContextLength) { $ctx = [int]$entry.ContextLength }
     if ($ctx -gt $maxCtx) { $maxCtx = $ctx }
-    $cache = if ($CacheType) { $CacheType } else { $spec.CacheType }
-    $depth = if ($DraftMax -gt 0) { $DraftMax } else { $spec.DraftMax }
+    $cache = if ($picked -and $CacheType) { $CacheType } else { $spec.CacheType }
+    $depth = if ($picked -and $DraftMax -gt 0) { $DraftMax } else { $spec.DraftMax }
     $settings = [ordered]@{
         loader      = 'llama.cpp'
         gpu_layers  = -1          # auto: all layers on the GPU when they fit
@@ -1295,11 +1582,13 @@ foreach ($entry in $installedList) {
 
 $h3Tab = Install-H3Tab $UserData
 
-$cmdFlags = @(
-    "--model $($defaultEntry.ModelFile)",
-    '',
+if ($maxCtx -eq 0) { $maxCtx = 131072 }
+$cmdFlags = @()
+if ($defaultEntry) { $cmdFlags += @("--model $($defaultEntry.ModelFile)", '') }
+$cmdFlags += @(
     "# Defaults for API clients that send no sampling settings ($($defaultSpec.Short), preset '$($defaultSpec.Preset)').",
-    '# The OpenAI/Anthropic-compatible API listens on http://127.0.0.1:5000/v1',
+    "# The OpenAI/Anthropic-compatible API: http://127.0.0.1:$TextGenApiPort/v1 on this PC, and /v1 on the web UI",
+    '# address for other devices (no password unless the installer ran with -NoOpenApi). START.bat sets the port.',
     "--temperature $($defaultSpec.Sampling.temperature)",
     "--top-p $($defaultSpec.Sampling.top_p)",
     "--top-k $($defaultSpec.Sampling.top_k)",
@@ -1342,8 +1631,11 @@ $Gate = Join-Path $SetupDir 'scripts\lan_gate.py'
 $GateConfig = Join-Path $UserData 'lan-gate.json'
 $listenHost = if ($IsLocalOnly) { '127.0.0.1' } else { '0.0.0.0' }
 $upstreamPort = $WebPort + 1
-& $Python -I -X utf8 $Gate --config $GateConfig --init --listen-host $listenHost --listen-port $WebPort --upstream-port $upstreamPort
+$openApiFlag = if ($UseOpenApi) { 'on' } else { 'off' }
+& $Python -I -X utf8 $Gate --config $GateConfig --init --listen-host $listenHost --listen-port $WebPort --upstream-port $upstreamPort --api-port $TextGenApiPort --open-api $openApiFlag
 if ($LASTEXITCODE -ne 0) { Stop-Install "Could not write $GateConfig." }
+if ($UseOpenApi) { Write-Good 'API open without the password (loading/unloading models still needs it). -NoOpenApi closes it.' }
+else { Write-Good 'API behind the password (-OpenApi opens it for apps on other devices).' }
 
 $GeneratedPassword = $null
 & $Python -I -X utf8 $Gate --config $GateConfig --has-password
@@ -1381,6 +1673,9 @@ $stateOut = [ordered]@{
     local_only     = $IsLocalOnly
     open_browser   = $DoOpenBrowser
     vision         = $UseVision
+    open_api       = $UseOpenApi
+    api_port       = $TextGenApiPort
+    llama_cpp      = $LlamaCppTag
     firewall_rule  = $firewallRule
     installed      = @()
 }
@@ -1412,7 +1707,17 @@ Write-Host ''
 Write-Host '  ================================================================' -ForegroundColor Green
 Write-Host '   Done.' -ForegroundColor Green
 Write-Host '  ================================================================' -ForegroundColor Green
-foreach ($entry in $installedList) {
+foreach ($entry in $llamaList) {
+    $spec = $Catalog[$entry.Profile]
+    $srv = $entry.Server
+    Write-Host ("   {0,-8} {1}" -f $entry.Profile.ToUpper(), $entry.ModelFile)
+    $mtpText = if ($srv.Depth -gt 0) { "MTP $($entry.MtpMode) (depth $($srv.Depth))" } else { 'MTP off' }
+    Write-Host ("            llama.cpp {0}, context {1:N0} tokens, KV cache {2}, {3}, expected {4}" -f $LlamaCppTag, $srv.Ctx, $srv.Cache, $mtpText, $spec.Speed)
+    if ($entry.MmprojFile -ne 'None') { Write-Host "            vision on: attach images in the chat ($($entry.MmprojFile))" }
+    else { Write-Host '            vision off (text only)' }
+    Write-Host "            start it with START-$($entry.Profile).bat; its chat page is llama.cpp's own"
+}
+foreach ($entry in $textgenList) {
     $spec = $Catalog[$entry.Profile]
     $cfg = ($modelConfigs | Where-Object { $_.file -eq $entry.ModelFile } | Select-Object -First 1).settings
     Write-Host ("   {0,-8} {1}" -f $entry.Profile.ToUpper(), $entry.ModelFile)
@@ -1429,7 +1734,7 @@ foreach ($entry in $installedList) {
 Write-Host ''
 Write-Host "   Start:    $InstallDir\START.bat  (or the desktop shortcut). Keep its window open."
 foreach ($entry in $installedList) {
-    if ($entry.Profile -ne $defaultProfile) { Write-Host "             START-$($entry.Profile).bat starts $($Catalog[$entry.Profile].Short) (one model at a time)." }
+    if ($entry.Profile -ne $defaultProfile -or (Test-LlamaProfile $entry.Profile)) { Write-Host "             START-$($entry.Profile).bat starts $($Catalog[$entry.Profile].Short) (one model at a time)." }
 }
 Write-Host '   Then open it in any browser (nothing opens by itself):'
 & $Python -I -X utf8 $Gate --config $GateConfig --print-urls
@@ -1437,7 +1742,13 @@ Write-Host "   Password: asked once per browser; tick 'Remember me' to skip it a
 if ($GeneratedPassword) { Write-Host "             Yours is: $GeneratedPassword" -ForegroundColor Yellow }
 Write-Host "             SET-PASSWORD.bat changes it. Sign a browser out: <address>/__tg5090/logout"
 Write-Host "   Update:   $InstallDir\UPDATE.bat"
-Write-Host '   API:      http://127.0.0.1:5000/v1  (OpenAI-compatible, this PC only)'
+if ($UseOpenApi) {
+    Write-Host '   API:      the "API, no password" address above works from any device on your network'
+    Write-Host "             (any API key is accepted). On this PC TextGen also answers on http://127.0.0.1:$TextGenApiPort/v1"
+}
+else {
+    Write-Host "   API:      http://127.0.0.1:$TextGenApiPort/v1 on this PC; other devices need the password (-OpenApi opens it)."
+}
 if ($h3Tab) { Write-Host '   H3 tab:   the "MiniMax H3" tab writes MiniMax H3 video prompts with the loaded model.' }
 Write-Host ''
 Write-Host '   For full speed, set NVIDIA Control Panel > Manage 3D settings >' -ForegroundColor Yellow
