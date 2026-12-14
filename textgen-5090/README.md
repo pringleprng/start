@@ -8,7 +8,7 @@ A one-click build of [TextGen](https://github.com/oobabooga/textgen) (formerly o
 | **Model (default)** | **Qwen3.8-27B abliterated** by huihui-ai, **Q6_K** (22.4 GB). This is the strongest Qwen that fits fully in 32 GB, and Q6_K is practically indistinguishable from the full model. |
 | **Model (optional)** | **Qwen3.6-35B-A3B abliterated**, a MoE with 3B active parameters, at Q5_K_M. It's the fastest option. |
 | **Medical model (optional)** | **MedGemma 2 26B-A4B**, Google's medical model, at Q6_K. It reads medical text and images and runs next to Qwen with its own launcher. See [MedGemma 2](#medgemma-2-medical-model). |
-| **Qwen4 (optional)** | **Qwen4-35B-A3B abliterated** at UD-Q4_K_XL, about 200-250 tok/s with MTP. TextGen can't load Qwen4 yet, so it gets its own launcher on the official **llama.cpp** server, behind the same password. See [Qwen4](#qwen4-llamacpp-launcher). |
+| **Qwen4 (optional)** | **Qwen4-35B-A3B abliterated** at UD-Q4_K_XL, about 200-250 tok/s with MTP. It has its own launcher on the newest official **llama.cpp** server, behind the same password, and TextGen gets that same llama.cpp so it loads Qwen4 too. See [Qwen4](#qwen4-llamacpp-launcher). |
 | **Speed** | About 60 tok/s plain and **about 120-130 tok/s with MTP** (RTX 5090, Q6_K). Code gets the biggest boost. |
 | **Context** | **131,072 tokens** (128K), with a q8_0 KV cache. |
 | **Vision** | The model **reads images**: photos, screenshots, charts, handwriting and scanned pages. Attach them in the chat. The vision projector (about 1 GB) is downloaded and set up for you, and MTP stays on. |
@@ -171,9 +171,12 @@ VRAM is about 23 GB of weights, about 1 GB for the projector, about 3 GB of KV c
 
 [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) came out on 3 December 2026. It's a mixture-of-experts model with about 3B active parameters, a built-in MTP head and a 1M-token native context, and it reads images. This build uses huihui-ai's abliterated version.
 
-TextGen's newest release (4.9) bundles a llama.cpp from before Qwen4. Qwen4 needs llama.cpp **b12973 or newer** (architecture `qwen4exp`). So Qwen4 gets its own launcher, which runs the **official llama.cpp server** (`llama-server`) instead of TextGen, behind the same password gate.
+TextGen's newest release (4.9) bundles a llama.cpp from before Qwen4. Qwen4 needs llama.cpp **b12973 or newer** (architecture `qwen4exp`). So the installer downloads the newest **official llama.cpp** build and uses it two ways:
 
-**Install it:** run `INSTALL-or-change-model.bat` and choose **5 (QWEN4)**, or run `INSTALL-or-change-model.bat -Model qwen4`. Your other models are kept. It downloads about 37 GB (the model and its vision projector), plus about 0.7 GB of llama.cpp into `llama.cpp\`.
+- **`START-qwen4.bat`** runs llama.cpp's own server (`llama-server`) with Qwen4, behind the same password gate. This is the fastest way to run it.
+- **TextGen** gets the same build in place of its bundled one, so Qwen4 also loads from TextGen's Model tab, with the MiniMax H3 tab and the rest of TextGen.
+
+**Install it:** run `INSTALL-or-change-model.bat` and choose **5 (QWEN4)**, or run `INSTALL-or-change-model.bat -Model qwen4`. Your other models are kept. It downloads about 37 GB (the model and its vision projector), plus about 0.7 GB of llama.cpp into `llama.cpp\` (and a copy of it for TextGen).
 
 **Start it:** use the **"Qwen4 5090 (llama.cpp)"** desktop shortcut, or `START-qwen4.bat`. Only one model runs at a time, so close the TextGen window first. It uses the same addresses, password and *Remember me* as TextGen, so your bookmarks keep working. When the model is loaded, the window prints:
 
@@ -188,7 +191,9 @@ API, no password:  http://192.168.1.20:7860/v1   (OpenAI-compatible; any API key
 
 - **Thinking** is on by default. To answer without thinking, start it as `START-qwen4.bat --reasoning off`. Through the API, send `"chat_template_kwargs": {"enable_thinking": false}`. For non-thinking answers Qwen recommends temperature 0.7, top_p 0.8 and presence penalty 1.5.
 - **Extra llama-server flags** go after the launcher name and win over the defaults, for example `START-qwen4.bat -c 65536`.
-- **Its files are kept apart from TextGen's** (in `user_data\llama.cpp-models\`), so TextGen's Model tab doesn't offer Qwen4: TextGen's llama.cpp can't load it yet (`unknown model architecture: 'qwen4exp'`). An install from the first Qwen4 launcher kept Qwen4 in `user_data\models\`; the next run of `INSTALL-or-change-model.bat` or `UPDATE.bat` moves it, without downloading it again.
+- **In TextGen**, pick the Qwen4 file (`...-00001-of-00002.gguf`) in the Model tab and click **Load**. The installer has already set its context, KV cache, MTP and vision projector. It's a little slower than `START-qwen4.bat`, which also samples on the GPU (`-bs`).
+- TextGen's own llama.cpp is kept next to the new one, in the app folder's `llama_cpp_binaries\bin-textgen`. To go back to it, run `INSTALL-or-change-model.bat -TextGenLlamaCpp own`; TextGen then can't load Qwen4, but `START-qwen4.bat` still can. `-TextGenLlamaCpp new` switches TextGen to the newer build again.
+- The newer llama.cpp dropped two Model-tab checkboxes, **no-mmap** and **mlock**: leave them off, or the model won't load.
 
 | Setting | Value | Why |
 |---|---|---|
@@ -229,7 +234,7 @@ API, no password:  http://192.168.1.20:7860/v1   (OpenAI-compatible; any API key
 
 *Let the model think first* is on by default. It's slower but follows the guide's exact format more reliably. The model's reasoning is under *The model's thinking*.
 
-The tab uses whichever model is loaded in TextGen, through TextGen's own API on this PC. It isn't part of the Qwen4 launcher, whose chat page is llama.cpp's. The installer downloads MiniMax's official guide into `user_data\extensions\h3_prompts\guide`. When MiniMax updates the guide, click **Download the official guide** in the tab, or run `UPDATE.bat`. Without the official guide, the tab uses a short built-in summary.
+The tab uses whichever model is loaded in TextGen, through TextGen's own API on this PC. It isn't part of the Qwen4 launcher, whose chat page is llama.cpp's: to use the tab with Qwen4, load Qwen4 in TextGen instead. The installer downloads MiniMax's official guide into `user_data\extensions\h3_prompts\guide`. When MiniMax updates the guide, click **Download the official guide** in the tab, or run `UPDATE.bat`. Without the official guide, the tab uses a short built-in summary.
 
 ## Installer options
 
@@ -247,6 +252,7 @@ Pass these to `INSTALL.bat`, `INSTALL-or-change-model.bat` or `UPDATE.bat`, for 
 | `-NoVision` / `-Vision` | Leave out the vision projector (text only, about 1 GB less VRAM), or put it back (the default). |
 | `-Cuda 12.4` | The older CUDA build, for drivers without CUDA 13. It's slower. Applies to llama.cpp for Qwen4 too. |
 | `-LlamaCppVersion b13171` | Pin the llama.cpp build for Qwen4 instead of the newest (`latest`). |
+| `-TextGenLlamaCpp own\|new` | Which llama.cpp TextGen runs when Qwen4 is installed. `new` (default) is the same build as `START-qwen4.bat`, so TextGen loads Qwen4 too. `own` keeps or puts back TextGen's bundled build, which can't load Qwen4. Remembered. |
 | `-OpenApi` / `-NoOpenApi` | The API at `/v1` works without the password (the default), or needs it too. |
 | `-ApiPort 5001` | TextGen's own API port on this PC (default 5000). Other devices keep using the web UI port. |
 | `-Port 8080` | A different port for the web UI. TextGen itself then uses the next one, 8081. |
@@ -261,7 +267,7 @@ To download through a Hugging Face account, set `HF_TOKEN` first: `set HF_TOKEN=
 
 ## Updating
 
-Run **`E:\Software\TextGen5090\UPDATE.bat`**. It installs the newest TextGen release and removes the old app folder. If Qwen4 is installed, it also fetches the newest llama.cpp build. It keeps:
+Run **`E:\Software\TextGen5090\UPDATE.bat`**. It installs the newest TextGen release and removes the old app folder. If Qwen4 is installed, it also fetches the newest llama.cpp build, for `START-qwen4.bat` and for TextGen. It keeps:
 
 - your models, chats and settings,
 - any loader values you changed in the UI,
@@ -287,7 +293,6 @@ E:\Software\TextGen5090\
     settings.yaml                UI defaults
     models\config-user.yaml      per-model loader settings
     mmproj\                      vision projectors (let the models read images)
-    llama.cpp-models\            Qwen4's model, projector and MTP head (TextGen can't load them)
     extensions\h3_prompts\       the MiniMax H3 tab and MiniMax's prompt guide
     lan-gate.json                ports, password hash, sign-in key, open API on/off
   setup\                         a copy of this installer, used by UPDATE.bat
@@ -316,7 +321,8 @@ To uninstall, delete `E:\Software\TextGen5090` and the desktop shortcut. Then re
 | `That token cannot download these files yet` (MedGemma) | Open each listed Hugging Face page while logged in, accept the terms, wait a minute and try again. The token must belong to that same account. |
 | MedGemma is slow (far below 100 tok/s) | Check that its cache type is `fp16` (Model tab). A q8_0 cache can move Gemma 4's attention onto the CPU. Re-run `INSTALL-or-change-model.bat -Model medgemma` to restore the tuned settings. |
 | Qwen4: `llama-server stopped while loading the model` | Read the lines above it in the window. Out of memory: close other GPU apps, or start with `START-qwen4.bat -c 65536`. `unknown model architecture` means llama.cpp is too old: run `UPDATE.bat`. |
-| Qwen4 in TextGen's Model tab: `unknown model architecture: 'qwen4exp'` | TextGen's llama.cpp is too old for Qwen4. Close TextGen and use `START-qwen4.bat`. Run the installer from the newest zip once, with the same choices, to move Qwen4 out of TextGen's model list; nothing is downloaded again. |
+| Qwen4 in TextGen's Model tab: `unknown model architecture: 'qwen4exp'` | TextGen still has its own, older llama.cpp. Close TextGen, then run `INSTALL.bat` from the newest zip with the same choices: it gives TextGen the newer llama.cpp and downloads no model again. Or use `START-qwen4.bat`. |
+| A model won't load in TextGen after installing Qwen4 (`invalid argument: --no-mmap` or `--mlock`) | Untick **no-mmap** and **mlock** in the Model tab: the newer llama.cpp doesn't have them. If something else breaks, run `INSTALL-or-change-model.bat -TextGenLlamaCpp own` to put TextGen's own llama.cpp back. |
 | An app on another device gets `401` from the API | The API is closed: run `INSTALL-or-change-model.bat -OpenApi`. Loading or unloading models always needs the password; load the model in the web UI instead. |
 | `Port 5000 is in use by another program` | Some other app uses port 5000. TextGen's API then moves to a free port on this PC; other devices aren't affected. To pick one yourself, use `-ApiPort 5001`. |
 | `Drive E:\ is not available on this PC` | Choose another folder: `INSTALL.bat -InstallDir D:\TextGen5090`. |

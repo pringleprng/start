@@ -19,7 +19,9 @@
        password unless -NoOpenApi is given.
     8. Qwen4 (optional): TextGen's bundled llama.cpp is too old for Qwen4, so the
        official llama.cpp Windows CUDA build is downloaded next to it and
-       START-qwen4.bat runs llama-server behind the same password gate.
+       START-qwen4.bat runs llama-server behind the same password gate. The same
+       build replaces TextGen's own, so Qwen4 also loads from TextGen's Model tab
+       (-TextGenLlamaCpp own keeps or restores TextGen's own build).
 
     Models and settings live in <InstallDir>\user_data, shared by every TextGen version,
     so updating TextGen never touches them.
@@ -52,6 +54,13 @@ param(
 
     # llama.cpp release for the Qwen4 launcher: 'latest' or a tag such as b13171.
     [string]$LlamaCppVersion = 'latest',
+
+    # Which llama.cpp TextGen runs when Qwen4 is installed: 'new' (default) gives it
+    # the same newer build as START-qwen4.bat, so TextGen loads Qwen4 too. 'own'
+    # keeps (or puts back) TextGen's bundled build; TextGen then can't load Qwen4.
+    # Remembered for later runs.
+    [ValidateSet('', 'new', 'own')]
+    [string]$TextGenLlamaCpp = '',
 
     # Override the profile's context length (tokens).
     [int]$ContextSize = 0,
@@ -238,9 +247,10 @@ $Catalog = [ordered]@{
     qwen4 = [ordered]@{
         Title        = 'Qwen4-35B-A3B abliterated (MoE, 3B active, Q4_K_XL) - newest, on llama.cpp'
         Short        = 'Qwen4-35B-A3B abliterated'
-        # TextGen's bundled llama.cpp cannot load Qwen4 yet (architecture
-        # qwen4exp, llama.cpp b12973 and later), so this one runs on the
-        # official llama.cpp server: START-qwen4.bat.
+        # TextGen's bundled llama.cpp cannot load Qwen4 (architecture qwen4exp,
+        # llama.cpp b12973 and later). It gets its own launcher on the official
+        # llama.cpp server (START-qwen4.bat), and the same build replaces
+        # TextGen's, so TextGen's Model tab loads it too.
         Engine       = 'llama.cpp'
         Repos        = @(
             'huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF',
@@ -713,6 +723,63 @@ function Install-LlamaCpp {
     return $release.Tag
 }
 
+# TextGen starts llama.cpp's llama-server from its llama_cpp_binaries package.
+# Its bundled build predates Qwen4, so the newer build from <InstallDir>\llama.cpp
+# goes in its place (TextGen passes flags this build accepts). TextGen's own build
+# is kept in bin-textgen next to it, and -TextGenLlamaCpp own puts it back.
+function Get-TextGenLlamaPackage([string]$AppDir) {
+    $pkg = Join-Path $AppDir 'portable_env\Lib\site-packages\llama_cpp_binaries'
+    if (Test-Path (Join-Path $pkg '__init__.py')) { return $pkg }
+    return $null
+}
+
+function Set-TextGenLlamaCpp([string]$AppDir) {
+    $src = Join-Path $InstallDir 'llama.cpp'
+    $pkg = Get-TextGenLlamaPackage $AppDir
+    if (-not $pkg -or -not (Test-Path (Join-Path $pkg 'bin\llama-server.exe'))) {
+        Write-Note "TextGen's llama.cpp was not found, so TextGen keeps its own and runs Qwen4 only through START-qwen4.bat."
+        return $false
+    }
+    $bin = Join-Path $pkg 'bin'
+    $want = "$(Get-Content (Join-Path $src 'textgen-5090-version.txt') -Raw)".Trim()
+    $marker = Join-Path $bin 'textgen-5090-version.txt'
+    if ((Test-Path $marker) -and "$(Get-Content $marker -Raw)".Trim() -eq $want) {
+        Write-Good "TextGen uses llama.cpp $(($want -split ' ')[0]) as well, so it loads Qwen4."
+        return $true
+    }
+    Test-FreeSpace $InstallDir 2GB
+    $staging = Join-Path $pkg 'bin-new'
+    $old = Join-Path $pkg 'bin-old'
+    foreach ($d in $staging, $old) { if (Test-Path $d) { Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue } }
+    Copy-Item -Path $src -Destination $staging -Recurse -Force
+    New-Item -ItemType File -Force -Path (Join-Path $staging '__init__.py') | Out-Null
+    # A folder can't be renamed while llama-server.exe runs from it.
+    $keepAs = if (Test-Path (Join-Path $pkg 'bin-textgen')) { 'bin-old' } else { 'bin-textgen' }
+    try { Rename-Item -Path $bin -NewName $keepAs -ErrorAction Stop }
+    catch {
+        Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
+        Stop-Install 'TextGen is running. Close the TextGen window and run the installer again.'
+    }
+    Rename-Item -Path $staging -NewName 'bin'
+    Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Good "TextGen now runs llama.cpp $(($want -split ' ')[0]) too, so Qwen4 also loads from its Model tab."
+    return $true
+}
+
+function Restore-TextGenLlamaCpp([string]$AppDir) {
+    $pkg = Get-TextGenLlamaPackage $AppDir
+    if (-not $pkg) { return }
+    $orig = Join-Path $pkg 'bin-textgen'
+    if (-not (Test-Path (Join-Path $orig 'llama-server.exe'))) { return }
+    $old = Join-Path $pkg 'bin-old'
+    if (Test-Path $old) { Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue }
+    try { Rename-Item -Path (Join-Path $pkg 'bin') -NewName 'bin-old' -ErrorAction Stop }
+    catch { Stop-Install 'TextGen is running. Close the TextGen window and run the installer again.' }
+    Rename-Item -Path $orig -NewName 'bin'
+    Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Good "TextGen's own llama.cpp is back (-TextGenLlamaCpp own). Qwen4 runs only through START-qwen4.bat."
+}
+
 function Get-LlamaServerArgs($Entry, $Spec) {
     # llama-server flags for a Qwen4 entry. Paths are relative to the .bat file.
     # -ContextSize, -CacheType and -DraftMax apply to the models picked in this run.
@@ -723,9 +790,8 @@ function Get-LlamaServerArgs($Entry, $Spec) {
     if ($cache -eq 'fp16') { $cache = 'f16' }
     $depth = if ($picked -and $DraftMax -gt 0) { $DraftMax } else { $Spec.DraftMax }
     $smp = $Spec.Sampling
-    $dir = '%~dp0user_data\llama.cpp-models'
-    $a = @("-m `"$dir\$($Entry.ModelFile)`"")
-    if ($Entry.MmprojFile -and $Entry.MmprojFile -ne 'None') { $a += "--mmproj `"$dir\$($Entry.MmprojFile)`"" }
+    $a = @("-m `"%~dp0user_data\models\$($Entry.ModelFile)`"")
+    if ($Entry.MmprojFile -and $Entry.MmprojFile -ne 'None') { $a += "--mmproj `"%~dp0user_data\mmproj\$($Entry.MmprojFile)`"" }
     $a += "--alias $($Spec.Alias)"
     $a += "-fa on -c $ctx --parallel 1"
     if ($cache -ne 'f16') { $a += "-ctk $cache -ctv $cache" }
@@ -733,7 +799,7 @@ function Get-LlamaServerArgs($Entry, $Spec) {
     $mtp = $Entry.MtpMode -and $Entry.MtpMode -ne 'off'
     if ($mtp) {
         $a += "--spec-type draft-mtp --spec-draft-n-max $depth"
-        if ($Entry.DraftFile -and $Entry.DraftFile -ne 'None') { $a += "-md `"$dir\$($Entry.DraftFile)`"" }
+        if ($Entry.DraftFile -and $Entry.DraftFile -ne 'None') { $a += "-md `"%~dp0user_data\models\$($Entry.DraftFile)`"" }
     }
     if ($Spec.BackendSampling) { $a += '-bs' }
     $a += "--jinja --temp $($smp.temperature) --top-p $($smp.top_p) --top-k $($smp.top_k) --min-p $($smp.min_p) --presence-penalty $($smp.presence_penalty)"
@@ -914,26 +980,7 @@ function Resolve-ProfileModel([string]$Name, $Spec, [string]$Python, [string]$He
     return $chosen
 }
 
-function Move-IntoFolder([string[]]$Names, [string]$From, [string]$To) {
-    # Moves already downloaded files (and unfinished .part files) to another
-    # folder of the same install, so nothing is downloaded twice.
-    if (-not $From -or $From -eq $To) { return }
-    foreach ($n in @($Names | Where-Object { $_ -and $_ -ne 'None' })) {
-        foreach ($suffix in '', '.part') {
-            $src = Join-Path $From "$n$suffix"
-            $dst = Join-Path $To "$n$suffix"
-            if (-not (Test-Path -LiteralPath $src) -or (Test-Path -LiteralPath $dst)) { continue }
-            New-Item -ItemType Directory -Force -Path $To | Out-Null
-            try { Move-Item -LiteralPath $src -Destination $dst -ErrorAction Stop }
-            catch { Stop-Install "Could not move $n to $To. Close TextGen and the Qwen4 window, then run the installer again." }
-            if (-not $suffix) { Write-Info "moved $n to $To" }
-        }
-    }
-}
-
-function Save-ModelFiles($Candidate, [string]$ModelsDir, [string]$OldDir = '') {
-    # Files from an earlier version of this installer that kept them in $OldDir.
-    Move-IntoFolder @($Candidate.Parts | ForEach-Object { ($_.Path -split '/')[-1] }) $OldDir $ModelsDir
+function Save-ModelFiles($Candidate, [string]$ModelsDir) {
     $needed = 0L
     foreach ($p in $Candidate.Parts) {
         $dest = Join-Path $ModelsDir (($p.Path -split '/')[-1])
@@ -974,7 +1021,7 @@ function Save-ModelFiles($Candidate, [string]$ModelsDir, [string]$OldDir = '') {
     return $local
 }
 
-function Get-MtpHead($Spec, [string]$ModelsDir, [string]$OldDir = '') {
+function Get-MtpHead($Spec, [string]$ModelsDir) {
     foreach ($repo in $Spec.MtpHeadRepos) {
         $files = Get-HfRepoFiles $repo
         if (-not $files) { continue }
@@ -989,7 +1036,6 @@ function Get-MtpHead($Spec, [string]$ModelsDir, [string]$OldDir = '') {
         $leaf = ($pick.Path -split '/')[-1]
         $sizeText = ''
         if ($pick.Size) { $sizeText = ' (' + (Format-Size $pick.Size) + ')' }
-        Move-IntoFolder @($leaf) $OldDir $ModelsDir
         Write-Info "Downloading the separate MTP head $leaf from $repo$sizeText"
         $dest = Join-Path $ModelsDir $leaf
         Invoke-Download -Url (Get-HfUrl $repo $pick.Path) -Destination $dest -ExpectedSize $pick.Size -ExtraArgs @(Get-HfHeaderArgs)
@@ -1007,7 +1053,7 @@ function Get-PrecisionRank([string]$Name) {
     return $VisionPrecisions.Count
 }
 
-function Get-VisionProjector($Entry, $Spec, [long]$ModelEmbd, [string]$Python, [string]$Helper, [string]$TempDir, [string]$MmprojDir, [string]$OldDir = '') {
+function Get-VisionProjector($Entry, $Spec, [long]$ModelEmbd, [string]$Python, [string]$Helper, [string]$TempDir, [string]$MmprojDir) {
     # Qwen and MedGemma read images through a separate vision projector (mmproj).
     # Abliteration only edits the language weights, so the original Qwen projector
     # fits as well.
@@ -1042,7 +1088,6 @@ function Get-VisionProjector($Entry, $Spec, [long]$ModelEmbd, [string]$Python, [
         # A name of our own, so the projectors of different models never collide
         # (Unsloth calls every one of them mmproj-BF16.gguf).
         $destName = "mmproj-$($Spec.VisionTag)-$tag.gguf"
-        Move-IntoFolder @($destName) $OldDir $MmprojDir
         $dest = Join-Path $MmprojDir $destName
         $fresh = -not ((Test-Path $dest) -and $pick.Size -and ((Get-Item $dest).Length -eq $pick.Size))
         if ($fresh -and $pick.Size) { Test-FreeSpace $MmprojDir ([double]$pick.Size + 1GB) }
@@ -1399,8 +1444,8 @@ elseif ($Model -eq 'ask') {
     Write-Host '                 Not standalone medical advice; follows Google''s Health AI terms.'
     Write-Host "   5) QWEN4    - $($Catalog.qwen4.Title)"
     Write-Host "                 $($Catalog.qwen4.Speed), 128K context, reads images."
-    Write-Host '                 Own launcher (START-qwen4.bat) on the official llama.cpp server, because'
-    Write-Host '                 TextGen cannot load Qwen4 yet. Download ~37 GB; needs 32 GB of system RAM.'
+    Write-Host '                 Own launcher (START-qwen4.bat) on the newest llama.cpp, which TextGen'
+    Write-Host '                 gets as well. Download ~37 GB; needs 32 GB of system RAM.'
     Write-Host '   6) ALL      - every model above (~110 GB).'
     $have = @()
     if ($state) { $have = @($state.installed | ForEach-Object { $_.profile }) }
@@ -1420,6 +1465,7 @@ $IsLocalOnly = if ($LocalOnly) { $true } elseif ($Lan) { $false } else { [bool](
 $DoOpenBrowser = if ($OpenBrowser) { $true } elseif ($NoOpenBrowser) { $false } else { [bool](Get-SavedSetting 'open_browser') }
 $UseVision = if ($NoVision) { $false } elseif ($Vision) { $true } elseif ($null -ne (Get-SavedSetting 'vision')) { [bool](Get-SavedSetting 'vision') } else { $true }
 $UseOpenApi = if ($NoOpenApi) { $false } elseif ($OpenApi) { $true } elseif ($null -ne (Get-SavedSetting 'open_api')) { [bool](Get-SavedSetting 'open_api') } else { $true }
+$TextGenLlama = if ($TextGenLlamaCpp) { $TextGenLlamaCpp } elseif (Get-SavedSetting 'textgen_llama_cpp') { [string](Get-SavedSetting 'textgen_llama_cpp') } else { 'new' }
 $TextGenApiPort = if ($ApiPort -gt 0) { $ApiPort } elseif (Get-SavedSetting 'api_port') { [int](Get-SavedSetting 'api_port') } else { 5000 }
 if ($TextGenApiPort -eq $WebPort -or $TextGenApiPort -eq $WebPort + 1) {
     Stop-Install "The API port $TextGenApiPort clashes with the web UI ports $WebPort and $($WebPort + 1). Pick another with -ApiPort."
@@ -1450,50 +1496,49 @@ $Python = Join-Path $AppDir 'portable_env\python.exe'
 $UserData = Initialize-UserData $TextGenDir
 $ModelsDir = Join-Path $UserData 'models'
 $MmprojDir = Join-Path $UserData 'mmproj'
-# Qwen4's files (model, projector, MTP head) live apart from TextGen's models
-# folder, so TextGen's Model tab doesn't offer a model its llama.cpp can't load.
-$LlamaModelsDir = Join-Path $UserData 'llama.cpp-models'
-New-Item -ItemType Directory -Force -Path $LlamaModelsDir | Out-Null
 $TempDir = Join-Path $InstallDir 'downloads'
 New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
 
-function Get-ModelFolder([string]$Name) { if (Test-LlamaProfile $Name) { return $LlamaModelsDir } return $ModelsDir }
-function Get-ProjectorFolder([string]$Name) { if (Test-LlamaProfile $Name) { return $LlamaModelsDir } return $MmprojDir }
+# One earlier version kept Qwen4 in user_data\llama.cpp-models. TextGen loads
+# Qwen4 now, so its files go back to models and mmproj (moved, not downloaded).
+$oldQwen4Dir = Join-Path $UserData 'llama.cpp-models'
+if (Test-Path -LiteralPath $oldQwen4Dir) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $oldQwen4Dir -File -ErrorAction SilentlyContinue)) {
+        $to = if ($f.Name -like 'mmproj-*') { $MmprojDir } else { $ModelsDir }
+        $dest = Join-Path $to $f.Name
+        if (Test-Path -LiteralPath $dest) { continue }
+        New-Item -ItemType Directory -Force -Path $to | Out-Null
+        try { Move-Item -LiteralPath $f.FullName -Destination $dest -ErrorAction Stop }
+        catch { Stop-Install "Could not move $($f.Name) to $to. Close TextGen and the Qwen4 window, then run the installer again." }
+        Write-Info "moved $($f.Name) to $to"
+    }
+    if (-not (Get-ChildItem -LiteralPath $oldQwen4Dir -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $oldQwen4Dir -Force }
+}
 
 # Models from an earlier run, keyed by profile.
 $previous = @{}
 if ($state) { foreach ($e in @($state.installed)) { $previous[$e.profile] = $e } }
 
-# The first Qwen4 launcher kept Qwen4 in TextGen's own folders: move it out.
-foreach ($prev in $previous.Values) {
-    if (-not (Test-LlamaProfile $prev.profile)) { continue }
-    Move-IntoFolder (@($prev.model_parts) + @($prev.draft_file)) $ModelsDir $LlamaModelsDir
-    if ($prev.PSObject.Properties['mmproj_file']) { Move-IntoFolder @($prev.mmproj_file) $MmprojDir $LlamaModelsDir }
-}
-
 $installedList = @()
 foreach ($name in $profiles) {
     $spec = $Catalog[$name]
     $entry = $null
-    $modelDir = Get-ModelFolder $name
-    $projDir = Get-ProjectorFolder $name
 
     $reuse = $Update -or $SkipModelDownload
     if ($reuse -and $previous.ContainsKey($name)) {
         $prev = $previous[$name]
-        $first = Join-Path $modelDir $prev.model_file
+        $first = Join-Path $ModelsDir $prev.model_file
         if (Test-Path $first) {
-            $files = @($prev.model_parts | ForEach-Object { Join-Path $modelDir $_ })
+            $files = @($prev.model_parts | ForEach-Object { Join-Path $ModelsDir $_ })
             $entry = [pscustomobject]@{ Profile = $name; ModelFile = $prev.model_file; LocalParts = $files; Repo = $prev.repo; Quant = $prev.quant }
             Write-Step "Keeping the downloaded $($spec.Short) ($($prev.model_file))"
         }
     }
     if (-not $entry) {
-        if ($SkipModelDownload) { Stop-Install "-SkipModelDownload was given but no downloaded $($spec.Short) was found in $modelDir." }
+        if ($SkipModelDownload) { Stop-Install "-SkipModelDownload was given but no downloaded $($spec.Short) was found in $ModelsDir." }
         $candidate = Resolve-ProfileModel $name $spec $Python $Helper $TempDir
         Write-Step "Downloading $($spec.Short) $($candidate.Quant)"
-        $oldDir = if ($modelDir -ne $ModelsDir) { $ModelsDir } else { '' }
-        $local = @(Save-ModelFiles $candidate $modelDir $oldDir)
+        $local = @(Save-ModelFiles $candidate $ModelsDir)
         $entry = [pscustomobject]@{
             Profile = $name; ModelFile = (Split-Path $local[0] -Leaf); LocalParts = $local
             Repo = $candidate.Repo; Quant = $candidate.Quant
@@ -1511,7 +1556,7 @@ foreach ($name in $profiles) {
         }
         else {
             Write-Note 'This GGUF has no MTP head; fetching the separate head file so MTP still works.'
-            $head = Get-MtpHead $spec $modelDir $(if ($modelDir -ne $ModelsDir) { $ModelsDir } else { '' })
+            $head = Get-MtpHead $spec $ModelsDir
             if ($head) { $mtpMode = 'separate head'; $draftFile = $head }
             else { Write-Note 'No separate MTP head was found; running without MTP (about half the speed).' }
         }
@@ -1522,14 +1567,14 @@ foreach ($name in $profiles) {
     if ($UseVision) {
         $prevProj = $null
         if ($previous.ContainsKey($name) -and $previous[$name].PSObject.Properties['mmproj_file']) { $prevProj = $previous[$name].mmproj_file }
-        if ($prevProj -and $prevProj -ne 'None' -and (Test-Path (Join-Path $projDir $prevProj))) {
+        if ($prevProj -and $prevProj -ne 'None' -and (Test-Path (Join-Path $MmprojDir $prevProj))) {
             $mmprojFile = $prevProj
         }
         elseif (-not $SkipModelDownload) {
             Write-Step "Finding the vision projector for $($spec.Short)"
             $embd = 0L
             if ($probe.embedding_length) { $embd = [long]$probe.embedding_length }
-            $found = @(Get-VisionProjector $entry $spec $embd $Python $Helper $TempDir $projDir $(if ($projDir -ne $MmprojDir) { $MmprojDir } else { '' })) | Select-Object -Last 1
+            $found = @(Get-VisionProjector $entry $spec $embd $Python $Helper $TempDir $MmprojDir) | Select-Object -Last 1
             if ($found) { $mmprojFile = $found }
             else { Write-Note "No vision projector was found for $($spec.Short); it runs text-only." }
         }
@@ -1549,11 +1594,10 @@ if (-not $Update) {
     foreach ($key in $previous.Keys) {
         if ($profiles -contains $key) { continue }
         $prev = $previous[$key]
-        $keptDir = Get-ModelFolder $key
-        if (Test-Path (Join-Path $keptDir $prev.model_file)) {
+        if (Test-Path (Join-Path $ModelsDir $prev.model_file)) {
             $installedList += [pscustomobject]@{
                 Profile = $key; ModelFile = $prev.model_file
-                LocalParts = @($prev.model_parts | ForEach-Object { Join-Path $keptDir $_ })
+                LocalParts = @($prev.model_parts | ForEach-Object { Join-Path $ModelsDir $_ })
                 Repo = $prev.repo; Quant = $prev.quant; MtpMode = $prev.mtp_mode; DraftFile = $prev.draft_file
                 ContextLength = $prev.context_length
                 MmprojFile = $(if ($UseVision -and $prev.PSObject.Properties['mmproj_file'] -and $prev.mmproj_file) { $prev.mmproj_file } else { 'None' })
@@ -1569,14 +1613,18 @@ if ($installedList.Count -eq 0) { Stop-Install 'No model is installed yet. Run I
 $llamaList = @($installedList | Where-Object { Test-LlamaProfile $_.Profile })
 $textgenList = @($installedList | Where-Object { -not (Test-LlamaProfile $_.Profile) })
 $LlamaCppTag = $null
+$TextGenRunsQwen4 = $false
 if ($llamaList.Count -gt 0) {
     $LlamaCppTag = Install-LlamaCpp
+    if ($TextGenLlama -eq 'own') { Restore-TextGenLlamaCpp $AppDir }
+    else { $TextGenRunsQwen4 = Set-TextGenLlamaCpp $AppDir }
     foreach ($entry in $llamaList) {
         $server = Get-LlamaServerArgs $entry $Catalog[$entry.Profile]
         $entry | Add-Member -NotePropertyName ServerArgs -NotePropertyValue $server.Args -Force
         $entry | Add-Member -NotePropertyName Server -NotePropertyValue $server -Force
     }
 }
+elseif ($TextGenLlama -eq 'own') { Restore-TextGenLlamaCpp $AppDir }
 
 # ---------------------------------------------------------------------------
 # Settings
@@ -1594,7 +1642,10 @@ $defaultSpec = if ($textgenDefault) { $Catalog[$textgenDefault] } else { $Catalo
 
 $modelConfigs = @()
 $maxCtx = 0
-foreach ($entry in $textgenList) {
+# Tuned Model-tab settings for every model TextGen can load (Qwen4 too once it
+# runs the newer llama.cpp). Qwen4's -bs is left out: TextGen can't retry without it.
+$tgModelList = if ($TextGenRunsQwen4) { $installedList } else { $textgenList }
+foreach ($entry in $tgModelList) {
     $spec = $Catalog[$entry.Profile]
     # -ContextSize, -CacheType and -DraftMax apply to the models picked in this run.
     $picked = $profiles -contains $entry.Profile
@@ -1714,6 +1765,7 @@ $stateOut = [ordered]@{
     open_browser   = $DoOpenBrowser
     vision         = $UseVision
     open_api       = $UseOpenApi
+    textgen_llama_cpp = $TextGenLlama
     api_port       = $TextGenApiPort
     llama_cpp      = $LlamaCppTag
     firewall_rule  = $firewallRule
@@ -1756,6 +1808,7 @@ foreach ($entry in $llamaList) {
     if ($entry.MmprojFile -ne 'None') { Write-Host "            vision on: attach images in the chat ($($entry.MmprojFile))" }
     else { Write-Host '            vision off (text only)' }
     Write-Host "            start it with START-$($entry.Profile).bat; its chat page is llama.cpp's own"
+    if ($TextGenRunsQwen4) { Write-Host "            or load $($entry.ModelFile) in TextGen's Model tab (settings already tuned)" }
 }
 foreach ($entry in $textgenList) {
     $spec = $Catalog[$entry.Profile]
