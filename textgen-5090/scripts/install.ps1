@@ -277,8 +277,20 @@ $Catalog = [ordered]@{
         # --fit keeps this much VRAM free and moves a few experts to the CPU only
         # if the model would not fit otherwise (e.g. a game holds VRAM).
         FitTarget    = '1536'
-        # Sampling on the GPU (-bs): about +5-10%. Dropped automatically if it fails.
-        BackendSampling = $true
+        # Sampling on the GPU (-bs) is off: llama.cpp turns it off anyway for
+        # every request that has a thinking budget (below).
+        BackendSampling = $false
+        # Long replies (webpages, code) can stop half-written: Qwen4 lists two
+        # end tokens, and deep into a reply it picks <|endoftext|> (248044)
+        # instead of ending its turn with <|im_end|>. Block that one; the turn
+        # still ends on <|im_end|>. (QwenLM/Qwen4 issue 26, jundot/omlx issue 6141.)
+        # TextGen gets the same through the template_compat extension.
+        LogitBias    = '248044-inf'
+        # Past about 20K tokens of thinking Qwen4 can loop, or end its turn
+        # while still thinking (no answer). Cap the thinking and close it with
+        # this sentence, so the model writes its answer.
+        ReasoningBudget  = 16384
+        ReasoningMessage = ' Considering the limited time by the user, I have to give the solution based on the thinking directly now.'
         # In TextGen: Qwen4's <think> and </think> are control tokens, which
         # llama-server leaves out of the text it returns unless --special is set.
         # Without them TextGen never sees the thinking end. The end-of-turn
@@ -807,6 +819,8 @@ function Get-LlamaServerArgs($Entry, $Spec) {
         if ($Entry.DraftFile -and $Entry.DraftFile -ne 'None') { $a += "-md `"%~dp0user_data\models\$($Entry.DraftFile)`"" }
     }
     if ($Spec.BackendSampling) { $a += '-bs' }
+    if ($Spec.LogitBias) { $a += "--logit-bias $($Spec.LogitBias)" }
+    if ($Spec.ReasoningBudget) { $a += "--reasoning-budget $($Spec.ReasoningBudget) --reasoning-budget-message `"$($Spec.ReasoningMessage)`"" }
     $a += "--jinja --temp $($smp.temperature) --top-p $($smp.top_p) --top-k $($smp.top_k) --min-p $($smp.min_p) --presence-penalty $($smp.presence_penalty)"
     return [pscustomobject]@{ Args = ($a -join ' '); Ctx = $ctx; Cache = $cache; Depth = $(if ($mtp) { $depth } else { 0 }) }
 }
@@ -1707,7 +1721,8 @@ $cmdFlags += @(
 )
 $extensions = @()
 if ($templateCompat) {
-    $cmdFlags += @('', '# template_compat (user_data\extensions\template_compat): lets TextGen use Qwen4''s chat template.')
+    $cmdFlags += @('', '# template_compat (user_data\extensions\template_compat): lets TextGen use Qwen4''s chat template,',
+        '# stops Qwen4 ending long replies early and caps its thinking (template_compat-thinking_budget in settings.yaml).')
     $extensions += 'template_compat'
 }
 if ($h3Tab) {
@@ -1726,6 +1741,9 @@ $uiSettings = [ordered]@{
     truncation_length   = $maxCtx
 }
 foreach ($k in $defaultSpec.Sampling.Keys) { $uiSettings[$k] = $defaultSpec.Sampling[$k] }
+# Most tokens Qwen4 may think in TextGen before template_compat closes the
+# thinking (0 = no cap). Only added when missing, so a changed value stays.
+if ($templateCompat) { $uiSettings['template_compat-thinking_budget'] = 16384 }
 
 $config = [ordered]@{
     user_data_dir  = $UserData
