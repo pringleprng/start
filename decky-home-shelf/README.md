@@ -167,6 +167,19 @@ fi
 ```
 Run the same block again to update.
 
+### If Decky itself doesn't show up
+
+Decky's v4 prereleases only work on Steam's new beta interface. On regular Steam they install but never
+appear in Game Mode. To put the stable release (v3.3.1) back exactly, keeping your plugins and
+settings, run this from an SSH session on the machine:
+```bash
+curl -fsSL https://raw.githubusercontent.com/pringleprng/start/ccr-3b2f806d-hzuobv/decky-home-shelf/tools/install-decky-stable.sh | bash
+```
+To see why Decky isn't loading (it changes nothing; run it while Steam is open in Game Mode):
+```bash
+curl -fsSL https://raw.githubusercontent.com/pringleprng/start/ccr-3b2f806d-hzuobv/decky-home-shelf/tools/decky-check.sh | bash
+```
+
 Without SSH: copy `home-shelf.zip` (prebuilt in this folder; `./install.sh --zip` rebuilds it) to the machine and use
 **Decky › ⚙ › Developer › Install Plugin from ZIP** (turn on Developer mode first).
 
