@@ -194,6 +194,7 @@ API, no password:  http://192.168.1.20:7860/v1   (OpenAI-compatible; any API key
 - **In TextGen**, pick the Qwen4 file (`...-00001-of-00002.gguf`) in the Model tab and click **Load**. The installer has already set its context, KV cache, MTP and vision projector. It's a little slower than `START-qwen4.bat`, which also samples on the GPU (`-bs`).
 - TextGen's own llama.cpp is kept next to the new one, in the app folder's `llama_cpp_binaries\bin-textgen`. To go back to it, run `INSTALL-or-change-model.bat -TextGenLlamaCpp own`; TextGen then can't load Qwen4, but `START-qwen4.bat` still can. `-TextGenLlamaCpp new` switches TextGen to the newer build again.
 - The newer llama.cpp dropped two Model-tab checkboxes, **no-mmap** and **mlock**: leave them off, or the model won't load.
+- Qwen4's chat template uses two things TextGen doesn't handle on its own: a `{% generation %}` tag and a strict list of reasoning efforts. A small extension the installer adds, `template_compat`, handles both. TextGen's **Reasoning effort** maps to Qwen4's like this: *low* is low, while *medium* and *high* both give Qwen4's default, high. With thinking off, the effort is off.
 
 | Setting | Value | Why |
 |---|---|---|
@@ -294,6 +295,7 @@ E:\Software\TextGen5090\
     models\config-user.yaml      per-model loader settings
     mmproj\                      vision projectors (let the models read images)
     extensions\h3_prompts\       the MiniMax H3 tab and MiniMax's prompt guide
+    extensions\template_compat\  lets TextGen use Qwen4's chat template
     lan-gate.json                ports, password hash, sign-in key, open API on/off
   setup\                         a copy of this installer, used by UPDATE.bat
     scripts\lan_gate.py          the password gate (for TextGen and for llama-server)
@@ -322,6 +324,7 @@ To uninstall, delete `E:\Software\TextGen5090` and the desktop shortcut. Then re
 | MedGemma is slow (far below 100 tok/s) | Check that its cache type is `fp16` (Model tab). A q8_0 cache can move Gemma 4's attention onto the CPU. Re-run `INSTALL-or-change-model.bat -Model medgemma` to restore the tuned settings. |
 | Qwen4: `llama-server stopped while loading the model` | Read the lines above it in the window. Out of memory: close other GPU apps, or start with `START-qwen4.bat -c 65536`. `unknown model architecture` means llama.cpp is too old: run `UPDATE.bat`. |
 | Qwen4 in TextGen's Model tab: `unknown model architecture: 'qwen4exp'` | TextGen still has its own, older llama.cpp. Close TextGen, then run `INSTALL.bat` from the newest zip with the same choices: it gives TextGen the newer llama.cpp and downloads no model again. Or use `START-qwen4.bat`. |
+| Qwen4 in TextGen: `Encountered unknown tag 'generation'` or `Unexpected reasoning effort medium` | The `template_compat` extension isn't loaded. Close TextGen and run `INSTALL.bat` from the newest zip with the same choices (nothing is downloaded again), then start TextGen with `START.bat`. |
 | A model won't load in TextGen after installing Qwen4 (`invalid argument: --no-mmap` or `--mlock`) | Untick **no-mmap** and **mlock** in the Model tab: the newer llama.cpp doesn't have them. If something else breaks, run `INSTALL-or-change-model.bat -TextGenLlamaCpp own` to put TextGen's own llama.cpp back. |
 | An app on another device gets `401` from the API | The API is closed: run `INSTALL-or-change-model.bat -OpenApi`. Loading or unloading models always needs the password; load the model in the web UI instead. |
 | `Port 5000 is in use by another program` | Some other app uses port 5000. TextGen's API then moves to a free port on this PC; other devices aren't affected. To pick one yourself, use `-ApiPort 5001`. |

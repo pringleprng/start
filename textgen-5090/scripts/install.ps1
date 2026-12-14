@@ -1284,6 +1284,18 @@ function Remove-OldVersions([string]$Current) {
 $H3GuideBase = 'https://raw.githubusercontent.com/MiniMax-AI/MiniMax-H3/main/skills/h3-prompt-writing/'
 $H3GuideFiles = [ordered]@{ 'SKILL.md' = 'SKILL.md'; 'base-en.txt' = 'references/base-en.txt'; 'ref-en.txt' = 'references/ref-en.txt' }
 
+function Install-TemplateCompat([string]$UserData) {
+    # A small TextGen extension (user_data\extensions\template_compat) that lets
+    # TextGen use newer chat templates: Qwen4's {% generation %} tag and its strict
+    # reasoning-effort values. Other models' templates are not changed.
+    $src = Join-Path $SetupDir 'extensions\template_compat\script.py'
+    $dst = Join-Path $UserData 'extensions\template_compat'
+    if (-not (Test-Path $src)) { Write-Note 'The chat-template extension is missing from setup; Qwen4 may not chat in TextGen.'; return $false }
+    New-Item -ItemType Directory -Force -Path $dst | Out-Null
+    Copy-Item -Path $src -Destination $dst -Force
+    return $true
+}
+
 function Install-H3Tab([string]$UserData) {
     # Copies the tab into user_data\extensions (TextGen loads it with
     # --extensions h3_prompts) and fetches MiniMax's official prompt guide.
@@ -1671,6 +1683,7 @@ foreach ($entry in $tgModelList) {
     $modelConfigs += [ordered]@{ file = $entry.ModelFile; settings = $settings }
 }
 
+$templateCompat = Install-TemplateCompat $UserData
 $h3Tab = Install-H3Tab $UserData
 
 if ($maxCtx -eq 0) { $maxCtx = 131072 }
@@ -1686,9 +1699,16 @@ $cmdFlags += @(
     "--min-p $($defaultSpec.Sampling.min_p)",
     "--presence-penalty $($defaultSpec.Sampling.presence_penalty)"
 )
-if ($h3Tab) {
-    $cmdFlags += @('', '# The MiniMax H3 tab (user_data\extensions\h3_prompts): writes MiniMax H3 video prompts.', '--extensions h3_prompts')
+$extensions = @()
+if ($templateCompat) {
+    $cmdFlags += @('', '# template_compat (user_data\extensions\template_compat): lets TextGen use Qwen4''s chat template.')
+    $extensions += 'template_compat'
 }
+if ($h3Tab) {
+    $cmdFlags += @('', '# h3_prompts (user_data\extensions\h3_prompts): the MiniMax H3 tab, writes MiniMax H3 video prompts.')
+    $extensions += 'h3_prompts'
+}
+if ($extensions.Count -gt 0) { $cmdFlags += "--extensions $($extensions -join ' ')" }
 
 $uiSettings = [ordered]@{
     mode                = 'instruct'
