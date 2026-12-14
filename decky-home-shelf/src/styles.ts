@@ -48,7 +48,8 @@ export const CSS = `
    profile, notifications, clock, battery. Icons in a dim purple, not white (OLED). */
 .hs-topbar {
   display: flex; align-items: center; gap: 4px;
-  height: 46px; padding: 4px 28px 0; box-sizing: border-box;
+  /* room above the icons: TVs crop the screen's edges (overscan) */
+  height: 58px; padding: 16px 28px 0; box-sizing: border-box;
   --hs-icon: #9783c4;
 }
 .hs-topbtn, .hs-search {
@@ -104,7 +105,8 @@ export const CSS = `
 .hs-recent {
   position: relative;
   overflow: hidden;
-  padding: 14px 48px 16px;
+  /* the page stops with this row at the top of the screen: room for a focused cover's ring */
+  padding: 30px 48px 16px;
 }
 .hs-recent-track {
   position: relative;
@@ -180,7 +182,7 @@ export const CSS = `
 
 /* search results: under the top bar, over black */
 .hs-results {
-  position: absolute; left: 0; right: 0; top: 50px; bottom: 0; z-index: 5;
+  position: absolute; left: 0; right: 0; top: 62px; bottom: 0; z-index: 5;
   overflow-y: auto; scrollbar-width: none;
   background: rgba(0,0,0,.96);
   animation: hs-fade .15s ease both;
