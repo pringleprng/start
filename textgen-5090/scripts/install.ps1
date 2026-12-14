@@ -279,6 +279,11 @@ $Catalog = [ordered]@{
         FitTarget    = '1536'
         # Sampling on the GPU (-bs): about +5-10%. Dropped automatically if it fails.
         BackendSampling = $true
+        # In TextGen: Qwen4's <think> and </think> are control tokens, which
+        # llama-server leaves out of the text it returns unless --special is set.
+        # Without them TextGen never sees the thinking end. The end-of-turn
+        # token that --special also returns is cut by TextGen's stop strings.
+        TextGenExtraFlags = '--special'
         Preset       = 'llama.cpp server defaults (Qwen4 thinking mode)'
         Sampling     = $QwenSampling
         Shortcut     = 'Qwen4 5090 (llama.cpp)'
@@ -1680,6 +1685,7 @@ foreach ($entry in $tgModelList) {
         mmproj      = $entry.MmprojFile   # vision projector in user_data\mmproj, or 'None'
     }
     if ($depth -gt 0) { $settings['draft_max'] = $depth }
+    if ($spec.TextGenExtraFlags) { $settings['extra_flags'] = $spec.TextGenExtraFlags }
     $modelConfigs += [ordered]@{ file = $entry.ModelFile; settings = $settings }
 }
 
