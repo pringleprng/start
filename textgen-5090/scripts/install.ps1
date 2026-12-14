@@ -723,8 +723,9 @@ function Get-LlamaServerArgs($Entry, $Spec) {
     if ($cache -eq 'fp16') { $cache = 'f16' }
     $depth = if ($picked -and $DraftMax -gt 0) { $DraftMax } else { $Spec.DraftMax }
     $smp = $Spec.Sampling
-    $a = @("-m `"%~dp0user_data\models\$($Entry.ModelFile)`"")
-    if ($Entry.MmprojFile -and $Entry.MmprojFile -ne 'None') { $a += "--mmproj `"%~dp0user_data\mmproj\$($Entry.MmprojFile)`"" }
+    $dir = '%~dp0user_data\llama.cpp-models'
+    $a = @("-m `"$dir\$($Entry.ModelFile)`"")
+    if ($Entry.MmprojFile -and $Entry.MmprojFile -ne 'None') { $a += "--mmproj `"$dir\$($Entry.MmprojFile)`"" }
     $a += "--alias $($Spec.Alias)"
     $a += "-fa on -c $ctx --parallel 1"
     if ($cache -ne 'f16') { $a += "-ctk $cache -ctv $cache" }
@@ -732,7 +733,7 @@ function Get-LlamaServerArgs($Entry, $Spec) {
     $mtp = $Entry.MtpMode -and $Entry.MtpMode -ne 'off'
     if ($mtp) {
         $a += "--spec-type draft-mtp --spec-draft-n-max $depth"
-        if ($Entry.DraftFile -and $Entry.DraftFile -ne 'None') { $a += "-md `"%~dp0user_data\models\$($Entry.DraftFile)`"" }
+        if ($Entry.DraftFile -and $Entry.DraftFile -ne 'None') { $a += "-md `"$dir\$($Entry.DraftFile)`"" }
     }
     if ($Spec.BackendSampling) { $a += '-bs' }
     $a += "--jinja --temp $($smp.temperature) --top-p $($smp.top_p) --top-k $($smp.top_k) --min-p $($smp.min_p) --presence-penalty $($smp.presence_penalty)"
@@ -913,7 +914,26 @@ function Resolve-ProfileModel([string]$Name, $Spec, [string]$Python, [string]$He
     return $chosen
 }
 
-function Save-ModelFiles($Candidate, [string]$ModelsDir) {
+function Move-IntoFolder([string[]]$Names, [string]$From, [string]$To) {
+    # Moves already downloaded files (and unfinished .part files) to another
+    # folder of the same install, so nothing is downloaded twice.
+    if (-not $From -or $From -eq $To) { return }
+    foreach ($n in @($Names | Where-Object { $_ -and $_ -ne 'None' })) {
+        foreach ($suffix in '', '.part') {
+            $src = Join-Path $From "$n$suffix"
+            $dst = Join-Path $To "$n$suffix"
+            if (-not (Test-Path -LiteralPath $src) -or (Test-Path -LiteralPath $dst)) { continue }
+            New-Item -ItemType Directory -Force -Path $To | Out-Null
+            try { Move-Item -LiteralPath $src -Destination $dst -ErrorAction Stop }
+            catch { Stop-Install "Could not move $n to $To. Close TextGen and the Qwen4 window, then run the installer again." }
+            if (-not $suffix) { Write-Info "moved $n to $To" }
+        }
+    }
+}
+
+function Save-ModelFiles($Candidate, [string]$ModelsDir, [string]$OldDir = '') {
+    # Files from an earlier version of this installer that kept them in $OldDir.
+    Move-IntoFolder @($Candidate.Parts | ForEach-Object { ($_.Path -split '/')[-1] }) $OldDir $ModelsDir
     $needed = 0L
     foreach ($p in $Candidate.Parts) {
         $dest = Join-Path $ModelsDir (($p.Path -split '/')[-1])
@@ -954,7 +974,7 @@ function Save-ModelFiles($Candidate, [string]$ModelsDir) {
     return $local
 }
 
-function Get-MtpHead($Spec, [string]$ModelsDir) {
+function Get-MtpHead($Spec, [string]$ModelsDir, [string]$OldDir = '') {
     foreach ($repo in $Spec.MtpHeadRepos) {
         $files = Get-HfRepoFiles $repo
         if (-not $files) { continue }
@@ -969,6 +989,7 @@ function Get-MtpHead($Spec, [string]$ModelsDir) {
         $leaf = ($pick.Path -split '/')[-1]
         $sizeText = ''
         if ($pick.Size) { $sizeText = ' (' + (Format-Size $pick.Size) + ')' }
+        Move-IntoFolder @($leaf) $OldDir $ModelsDir
         Write-Info "Downloading the separate MTP head $leaf from $repo$sizeText"
         $dest = Join-Path $ModelsDir $leaf
         Invoke-Download -Url (Get-HfUrl $repo $pick.Path) -Destination $dest -ExpectedSize $pick.Size -ExtraArgs @(Get-HfHeaderArgs)
@@ -986,7 +1007,7 @@ function Get-PrecisionRank([string]$Name) {
     return $VisionPrecisions.Count
 }
 
-function Get-VisionProjector($Entry, $Spec, [long]$ModelEmbd, [string]$Python, [string]$Helper, [string]$TempDir, [string]$MmprojDir) {
+function Get-VisionProjector($Entry, $Spec, [long]$ModelEmbd, [string]$Python, [string]$Helper, [string]$TempDir, [string]$MmprojDir, [string]$OldDir = '') {
     # Qwen and MedGemma read images through a separate vision projector (mmproj).
     # Abliteration only edits the language weights, so the original Qwen projector
     # fits as well.
@@ -1021,6 +1042,7 @@ function Get-VisionProjector($Entry, $Spec, [long]$ModelEmbd, [string]$Python, [
         # A name of our own, so the projectors of different models never collide
         # (Unsloth calls every one of them mmproj-BF16.gguf).
         $destName = "mmproj-$($Spec.VisionTag)-$tag.gguf"
+        Move-IntoFolder @($destName) $OldDir $MmprojDir
         $dest = Join-Path $MmprojDir $destName
         $fresh = -not ((Test-Path $dest) -and $pick.Size -and ((Get-Item $dest).Length -eq $pick.Size))
         if ($fresh -and $pick.Size) { Test-FreeSpace $MmprojDir ([double]$pick.Size + 1GB) }
@@ -1428,33 +1450,50 @@ $Python = Join-Path $AppDir 'portable_env\python.exe'
 $UserData = Initialize-UserData $TextGenDir
 $ModelsDir = Join-Path $UserData 'models'
 $MmprojDir = Join-Path $UserData 'mmproj'
+# Qwen4's files (model, projector, MTP head) live apart from TextGen's models
+# folder, so TextGen's Model tab doesn't offer a model its llama.cpp can't load.
+$LlamaModelsDir = Join-Path $UserData 'llama.cpp-models'
+New-Item -ItemType Directory -Force -Path $LlamaModelsDir | Out-Null
 $TempDir = Join-Path $InstallDir 'downloads'
 New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
+
+function Get-ModelFolder([string]$Name) { if (Test-LlamaProfile $Name) { return $LlamaModelsDir } return $ModelsDir }
+function Get-ProjectorFolder([string]$Name) { if (Test-LlamaProfile $Name) { return $LlamaModelsDir } return $MmprojDir }
 
 # Models from an earlier run, keyed by profile.
 $previous = @{}
 if ($state) { foreach ($e in @($state.installed)) { $previous[$e.profile] = $e } }
 
+# The first Qwen4 launcher kept Qwen4 in TextGen's own folders: move it out.
+foreach ($prev in $previous.Values) {
+    if (-not (Test-LlamaProfile $prev.profile)) { continue }
+    Move-IntoFolder (@($prev.model_parts) + @($prev.draft_file)) $ModelsDir $LlamaModelsDir
+    if ($prev.PSObject.Properties['mmproj_file']) { Move-IntoFolder @($prev.mmproj_file) $MmprojDir $LlamaModelsDir }
+}
+
 $installedList = @()
 foreach ($name in $profiles) {
     $spec = $Catalog[$name]
     $entry = $null
+    $modelDir = Get-ModelFolder $name
+    $projDir = Get-ProjectorFolder $name
 
     $reuse = $Update -or $SkipModelDownload
     if ($reuse -and $previous.ContainsKey($name)) {
         $prev = $previous[$name]
-        $first = Join-Path $ModelsDir $prev.model_file
+        $first = Join-Path $modelDir $prev.model_file
         if (Test-Path $first) {
-            $files = @($prev.model_parts | ForEach-Object { Join-Path $ModelsDir $_ })
+            $files = @($prev.model_parts | ForEach-Object { Join-Path $modelDir $_ })
             $entry = [pscustomobject]@{ Profile = $name; ModelFile = $prev.model_file; LocalParts = $files; Repo = $prev.repo; Quant = $prev.quant }
             Write-Step "Keeping the downloaded $($spec.Short) ($($prev.model_file))"
         }
     }
     if (-not $entry) {
-        if ($SkipModelDownload) { Stop-Install "-SkipModelDownload was given but no downloaded $($spec.Short) was found in $ModelsDir." }
+        if ($SkipModelDownload) { Stop-Install "-SkipModelDownload was given but no downloaded $($spec.Short) was found in $modelDir." }
         $candidate = Resolve-ProfileModel $name $spec $Python $Helper $TempDir
         Write-Step "Downloading $($spec.Short) $($candidate.Quant)"
-        $local = @(Save-ModelFiles $candidate $ModelsDir)
+        $oldDir = if ($modelDir -ne $ModelsDir) { $ModelsDir } else { '' }
+        $local = @(Save-ModelFiles $candidate $modelDir $oldDir)
         $entry = [pscustomobject]@{
             Profile = $name; ModelFile = (Split-Path $local[0] -Leaf); LocalParts = $local
             Repo = $candidate.Repo; Quant = $candidate.Quant
@@ -1472,7 +1511,7 @@ foreach ($name in $profiles) {
         }
         else {
             Write-Note 'This GGUF has no MTP head; fetching the separate head file so MTP still works.'
-            $head = Get-MtpHead $spec $ModelsDir
+            $head = Get-MtpHead $spec $modelDir $(if ($modelDir -ne $ModelsDir) { $ModelsDir } else { '' })
             if ($head) { $mtpMode = 'separate head'; $draftFile = $head }
             else { Write-Note 'No separate MTP head was found; running without MTP (about half the speed).' }
         }
@@ -1483,14 +1522,14 @@ foreach ($name in $profiles) {
     if ($UseVision) {
         $prevProj = $null
         if ($previous.ContainsKey($name) -and $previous[$name].PSObject.Properties['mmproj_file']) { $prevProj = $previous[$name].mmproj_file }
-        if ($prevProj -and $prevProj -ne 'None' -and (Test-Path (Join-Path $MmprojDir $prevProj))) {
+        if ($prevProj -and $prevProj -ne 'None' -and (Test-Path (Join-Path $projDir $prevProj))) {
             $mmprojFile = $prevProj
         }
         elseif (-not $SkipModelDownload) {
             Write-Step "Finding the vision projector for $($spec.Short)"
             $embd = 0L
             if ($probe.embedding_length) { $embd = [long]$probe.embedding_length }
-            $found = @(Get-VisionProjector $entry $spec $embd $Python $Helper $TempDir $MmprojDir) | Select-Object -Last 1
+            $found = @(Get-VisionProjector $entry $spec $embd $Python $Helper $TempDir $projDir $(if ($projDir -ne $MmprojDir) { $MmprojDir } else { '' })) | Select-Object -Last 1
             if ($found) { $mmprojFile = $found }
             else { Write-Note "No vision projector was found for $($spec.Short); it runs text-only." }
         }
@@ -1510,10 +1549,11 @@ if (-not $Update) {
     foreach ($key in $previous.Keys) {
         if ($profiles -contains $key) { continue }
         $prev = $previous[$key]
-        if (Test-Path (Join-Path $ModelsDir $prev.model_file)) {
+        $keptDir = Get-ModelFolder $key
+        if (Test-Path (Join-Path $keptDir $prev.model_file)) {
             $installedList += [pscustomobject]@{
                 Profile = $key; ModelFile = $prev.model_file
-                LocalParts = @($prev.model_parts | ForEach-Object { Join-Path $ModelsDir $_ })
+                LocalParts = @($prev.model_parts | ForEach-Object { Join-Path $keptDir $_ })
                 Repo = $prev.repo; Quant = $prev.quant; MtpMode = $prev.mtp_mode; DraftFile = $prev.draft_file
                 ContextLength = $prev.context_length
                 MmprojFile = $(if ($UseVision -and $prev.PSObject.Properties['mmproj_file'] -and $prev.mmproj_file) { $prev.mmproj_file } else { 'None' })

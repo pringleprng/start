@@ -188,7 +188,7 @@ API, no password:  http://192.168.1.20:7860/v1   (OpenAI-compatible; any API key
 
 - **Thinking** is on by default. To answer without thinking, start it as `START-qwen4.bat --reasoning off`. Through the API, send `"chat_template_kwargs": {"enable_thinking": false}`. For non-thinking answers Qwen recommends temperature 0.7, top_p 0.8 and presence penalty 1.5.
 - **Extra llama-server flags** go after the launcher name and win over the defaults, for example `START-qwen4.bat -c 65536`.
-- **In TextGen**, the Qwen4 file shows up in the Model tab but doesn't load yet (`unknown model architecture: 'qwen4exp'`). That changes once TextGen ships a newer llama.cpp.
+- **Its files are kept apart from TextGen's** (in `user_data\llama.cpp-models\`), so TextGen's Model tab doesn't offer Qwen4: TextGen's llama.cpp can't load it yet (`unknown model architecture: 'qwen4exp'`). An install from the first Qwen4 launcher kept Qwen4 in `user_data\models\`; the next run of `INSTALL-or-change-model.bat` or `UPDATE.bat` moves it, without downloading it again.
 
 | Setting | Value | Why |
 |---|---|---|
@@ -287,6 +287,7 @@ E:\Software\TextGen5090\
     settings.yaml                UI defaults
     models\config-user.yaml      per-model loader settings
     mmproj\                      vision projectors (let the models read images)
+    llama.cpp-models\            Qwen4's model, projector and MTP head (TextGen can't load them)
     extensions\h3_prompts\       the MiniMax H3 tab and MiniMax's prompt guide
     lan-gate.json                ports, password hash, sign-in key, open API on/off
   setup\                         a copy of this installer, used by UPDATE.bat
@@ -315,7 +316,7 @@ To uninstall, delete `E:\Software\TextGen5090` and the desktop shortcut. Then re
 | `That token cannot download these files yet` (MedGemma) | Open each listed Hugging Face page while logged in, accept the terms, wait a minute and try again. The token must belong to that same account. |
 | MedGemma is slow (far below 100 tok/s) | Check that its cache type is `fp16` (Model tab). A q8_0 cache can move Gemma 4's attention onto the CPU. Re-run `INSTALL-or-change-model.bat -Model medgemma` to restore the tuned settings. |
 | Qwen4: `llama-server stopped while loading the model` | Read the lines above it in the window. Out of memory: close other GPU apps, or start with `START-qwen4.bat -c 65536`. `unknown model architecture` means llama.cpp is too old: run `UPDATE.bat`. |
-| Qwen4 in TextGen's Model tab: `unknown model architecture: 'qwen4exp'` | Expected until TextGen updates its llama.cpp. Use `START-qwen4.bat`. |
+| Qwen4 in TextGen's Model tab: `unknown model architecture: 'qwen4exp'` | TextGen's llama.cpp is too old for Qwen4. Close TextGen and use `START-qwen4.bat`. Run the installer from the newest zip once, with the same choices, to move Qwen4 out of TextGen's model list; nothing is downloaded again. |
 | An app on another device gets `401` from the API | The API is closed: run `INSTALL-or-change-model.bat -OpenApi`. Loading or unloading models always needs the password; load the model in the web UI instead. |
 | `Port 5000 is in use by another program` | Some other app uses port 5000. TextGen's API then moves to a free port on this PC; other devices aren't affected. To pick one yourself, use `-ApiPort 5001`. |
 | `Drive E:\ is not available on this PC` | Choose another folder: `INSTALL.bat -InstallDir D:\TextGen5090`. |
