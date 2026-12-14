@@ -16,7 +16,7 @@ import {
   searchBarClasses,
   toastClasses,
 } from "@decky/ui";
-import { Mod, S, cls, findMod as find } from "./classes";
+import { Mod, S, cls, findMod as find, pick } from "./classes";
 
 /**
  * OLED theme for all of Steam's Game Mode UI: true black wherever Steam paints a background,
@@ -31,28 +31,45 @@ import { Mod, S, cls, findMod as find } from "./classes";
 
 export const ACCENT = "#a855f7";
 
+let ruleCount = 0;
 const rule = (selectors: (string | undefined)[], body: string) => {
   const ok = selectors.filter(Boolean);
-  return ok.length ? `${ok.join(",\n")} { ${body} }\n` : "";
+  if (!ok.length) return "";
+  ruleCount++;
+  return `${ok.join(",\n")} { ${body} }\n`;
 };
 
-export function buildThemeCss(): string {
-  // Modules Decky maps by name.
-  const ui = gamepadUIClasses as Mod;
-  const tabs = gamepadTabbedPageClasses as Mod;
-  const ctx = gamepadContextMenuClasses as Mod;
-  const qam = quickAccessMenuClasses as Mod;
-  const menu = mainMenuAppRunningClasses as Mod;
-  const dialog = gamepadDialogClasses as Mod;
-  const slider = gamepadSliderClasses as Mod;
-  const footer = footerClasses as Mod;
-  const lib = gamepadLibraryClasses as Mod;
-  const details = basicAppDetailsSectionStylerClasses as Mod;
-  const appDetails = appDetailsClasses as Mod;
-  const play = appActionButtonClasses as Mod;
-  const search = searchBarClasses as Mod;
-  const toast = toastClasses as Mod;
-  const asset = libraryAssetImageClasses as Mod;
+export interface ThemeBuild {
+  css: string;
+  /** How many theme rules found their Steam classes. */
+  rules: number;
+  /** Steam class lists that couldn't be found (their rules are skipped). */
+  missing: string[];
+}
+
+export function buildTheme(): ThemeBuild {
+  // Decky's class maps by name, or the same module looked up by the classes it contains
+  // (Decky versions differ in which maps they have and when they read them).
+  const ui = pick(gamepadUIClasses, (m) => m.BasicUiRoot);
+  const tabs = pick(gamepadTabbedPageClasses, (m) => m.GamepadTabbedPage);
+  const ctx = pick(gamepadContextMenuClasses, (m) => m.BasicContextMenuModal);
+  // Decky 3.3 matches Quick Access more loosely and can land on a different list with the same
+  // two names; prefer the one with the battery labels (the real panel), as older Decky did.
+  const qam =
+    find((m) => m.Title && m.QuickAccessMenu && m.BatteryDetailsLabels) ||
+    find((m) => m.QuickAccessMenu && m.Tab && m.Selected && m.Title) ||
+    pick(quickAccessMenuClasses, (m) => m.Title && m.QuickAccessMenu);
+  const menu = pick(mainMenuAppRunningClasses, (m) => m.AppRunningControls && m.OverlayAchievements);
+  const dialog = pick(gamepadDialogClasses, (m) => m.GamepadDialogContent && !m.BindingButtons);
+  const slider = pick(gamepadSliderClasses, (m) => m.SliderControlPanelGroup);
+  const footer = pick(footerClasses, (m) => m.QuickAccessFooter);
+  const lib = pick(gamepadLibraryClasses, (m) => m.GamepadLibrary);
+  const details = pick(basicAppDetailsSectionStylerClasses, (m) => m.AppDetailsRoot);
+  const appDetails = pick(appDetailsClasses, (m) => m.HeaderLoaded);
+  const play = pick(appActionButtonClasses, (m) => m.PlayButtonContainer);
+  const search = pick(searchBarClasses, (m) => m.SearchAndTitleContainer);
+  const toast = pick(toastClasses, (m) => m.StandardTemplateContainer && m.ShortTemplate);
+  const asset = pick(libraryAssetImageClasses, (m) => m.LongTitles && m.GreyBackground);
 
   // Modules found by the classes they're known to contain.
   const header = find((m) => m.Header && m.InQuickAccess);
@@ -67,6 +84,21 @@ export function buildThemeCss(): string {
   const libSettings = find((m) => m.LibrarySettings);
   const content = find((m) => m.ContentManagement);
   const basicCtx = find((m) => m !== ctx && m.contextMenuItem && m.Focused);
+
+  const core: [string, Mod][] = [
+    ["UI", ui],
+    ["tabs", tabs],
+    ["menus", ctx],
+    ["Quick Access", qam],
+    ["main menu", menu],
+    ["dialogs", dialog],
+    ["top bar", header],
+    ["footer", footer],
+    ["library", lib],
+    ["game page", details],
+  ];
+  const missing = core.filter(([, m]) => !m).map(([name]) => name);
+  ruleCount = 0;
 
   const BLACK = "background: #000";
   let css = `:root {
@@ -180,70 +212,135 @@ export function buildThemeCss(): string {
       css += `@keyframes ${name.trim().split(/\s+/)[0]} { 0% { background-color: rgba(168, 85, 247, 0.36);${color} } 100% { background-color: var(--hs-accent-soft);${color} } }\n`;
     }
   }
-  return css;
+  return { css, rules: ruleCount, missing };
 }
 
+export const buildThemeCss = () => buildTheme().css;
+
 const STYLE_ID = "home-shelf-oled-theme";
+
+export interface ThemeStatus {
+  on: boolean;
+  /** Theme rules that found their Steam classes. */
+  rules: number;
+  /** Steam windows the theme is in right now. */
+  windows: number;
+  /** Steam class lists not found (yet). */
+  missing: string[];
+  error?: string;
+}
 
 /** Puts the theme into Steam's main UI window and every Steam popup (Quick Access, menus, toasts). */
 export class OledTheme {
   private docs = new Set<Document>();
   private css = "";
+  private build?: ThemeBuild;
+  private error?: string;
+  private on = false;
+  private watchingPopups = false;
   private unsubscribe?: { Unregister(): void };
-  private retry?: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setInterval>;
+  private ticks = 0;
+  private listeners = new Set<(s: ThemeStatus) => void>();
+  private last = "";
 
   start() {
-    this.css = buildThemeCss();
-    const sweep = () => {
-      try {
-        const sp = findSP();
-        if (sp?.document) this.inject(sp.document);
-      } catch {
-        /* Steam UI not ready yet */
-      }
-      try {
-        (window as any).g_PopupManager?.GetPopups?.().forEach((p: any) => this.inject(p?.m_popup?.document));
-      } catch {
-        /* no popups */
-      }
-    };
-    sweep();
-    // Steam's UI may still be starting up when Decky loads us.
-    let tries = 0;
-    this.retry = setInterval(() => {
-      sweep();
-      if (++tries > 20) clearInterval(this.retry);
-    }, 3000);
+    if (this.on) return;
+    this.on = true;
+    this.ticks = 0;
+    this.rebuild();
+    this.sweep();
+    // Keep checking rather than giving up after a while: Steam's UI may still be starting, it
+    // loads parts of itself (and their class names) later, and it can rebuild its windows
+    // without reloading Decky's plugins.
+    this.timer = setInterval(() => this.check(), 3000);
+  }
+
+  private check() {
+    this.ticks++;
+    // Every 3 s for the first two minutes, then every 15 s.
+    if (this.ticks > 40 && this.ticks % 5) return;
+    if (!this.build || this.build.missing.length || !this.build.rules) this.rebuild();
+    this.sweep();
+  }
+
+  private rebuild() {
     try {
-      this.unsubscribe = (window as any).g_PopupManager?.AddPopupCreatedCallback?.((popup: any) => {
-        // The new window's document needs a moment to exist.
-        [0, 300, 1500].forEach((ms) => setTimeout(() => this.inject(popup?.m_popup?.document), ms));
-      });
-    } catch {
-      /* fine: main window is still themed */
+      this.build = buildTheme();
+      this.css = this.build.css;
+      this.error = undefined;
+      this.docs.forEach((doc) => this.inject(doc));
+    } catch (e) {
+      this.error = String((e as any)?.message ?? e);
+      console.error("[Home Shelf] OLED theme could not be built", e);
     }
+    this.notify();
+  }
+
+  private sweep() {
+    // Forget windows that have closed.
+    this.docs.forEach((doc) => {
+      try {
+        if (!doc.defaultView) this.docs.delete(doc);
+      } catch {
+        this.docs.delete(doc);
+      }
+    });
+    try {
+      const sp = findSP();
+      if (sp?.document) this.inject(sp.document);
+    } catch {
+      /* Steam UI not ready yet */
+    }
+    try {
+      (window as any).g_PopupManager?.GetPopups?.()?.forEach?.((p: any) => this.inject(p?.m_popup?.document));
+    } catch {
+      /* no popups */
+    }
+    if (!this.watchingPopups) {
+      try {
+        const pm = (window as any).g_PopupManager;
+        if (pm?.AddPopupCreatedCallback) {
+          this.watchingPopups = true;
+          this.unsubscribe = pm.AddPopupCreatedCallback((popup: any) => {
+            // The new window's document needs a moment to exist.
+            [0, 300, 1500].forEach((ms) => setTimeout(() => this.inject(popup?.m_popup?.document), ms));
+          });
+        }
+      } catch {
+        /* the regular sweep still reaches popups */
+      }
+    }
+    this.notify();
   }
 
   inject(doc: Document | undefined | null) {
-    if (!doc?.head || !this.css) return;
-    let el = doc.getElementById(STYLE_ID) as HTMLStyleElement | null;
-    if (!el) {
-      el = doc.createElement("style");
-      el.id = STYLE_ID;
-      doc.head.appendChild(el);
+    if (!this.on || !this.css) return;
+    try {
+      if (!doc?.head) return;
+      let el = doc.getElementById(STYLE_ID) as HTMLStyleElement | null;
+      if (!el) {
+        el = doc.createElement("style");
+        el.id = STYLE_ID;
+        doc.head.appendChild(el);
+      }
+      if (el.textContent !== this.css) el.textContent = this.css;
+      this.docs.add(doc);
+    } catch {
+      /* window closing */
     }
-    if (el.textContent !== this.css) el.textContent = this.css;
-    this.docs.add(doc);
   }
 
   stop() {
-    clearInterval(this.retry);
+    this.on = false;
+    clearInterval(this.timer);
     try {
       this.unsubscribe?.Unregister();
     } catch {
       /* ignore */
     }
     this.unsubscribe = undefined;
+    this.watchingPopups = false;
     this.docs.forEach((doc) => {
       try {
         doc.getElementById(STYLE_ID)?.remove();
@@ -252,5 +349,35 @@ export class OledTheme {
       }
     });
     this.docs.clear();
+    this.notify();
+  }
+
+  status(): ThemeStatus {
+    return {
+      on: this.on,
+      rules: this.build?.rules ?? 0,
+      windows: this.docs.size,
+      missing: this.build?.missing ?? [],
+      error: this.error,
+    };
+  }
+
+  /** Calls `fn` whenever the status changes; returns an unsubscribe function. */
+  onStatus(fn: (s: ThemeStatus) => void): () => void {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+
+  private notify() {
+    const s = this.status();
+    const key = JSON.stringify(s);
+    if (key === this.last) return;
+    this.last = key;
+    this.listeners.forEach((l) => l(s));
   }
 }
+
+/** The one theme instance, shared by the plugin and its Quick Access panel. */
+export const theme = new OledTheme();

@@ -1,5 +1,5 @@
 import { footerClasses } from "@decky/ui";
-import { cls, findMod } from "./classes";
+import { cls, findMod, pick } from "./classes";
 
 /**
  * Slides Steam's top bar (clock, battery, search) and bottom bar (button hints) out of the way
@@ -19,7 +19,7 @@ export class Bars {
   private topHidden = false;
   private bottomHidden = false;
   // Steam's own class names for the bars, looked up once.
-  private footerSel = cls(footerClasses as any, "BasicFooter");
+  private footerSel = cls(pick(footerClasses, (m) => m.QuickAccessFooter), "BasicFooter");
   private headerSel = (() => {
     const header = findMod((m) => m.Header && m.InQuickAccess);
     const top = cls(header, "Header");

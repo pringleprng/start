@@ -1,9 +1,10 @@
 import { ButtonItem, PanelSection, PanelSectionRow, SliderField, TextField, ToggleField } from "@decky/ui";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { SeriesSource, detectSeries, getCollections, getFamilyAccounts, getGame, getLibrary, getRecent, keywordCounts, keywordId, keywordMatcher, timeAgo } from "./games";
 import { useSeriesVersion } from "./series";
 import { hideFromHome, showOnHome, updateSettings, useSettings } from "./settings";
 import { formatTemp, tempItems, useTemps } from "./temps";
+import { ThemeStatus, theme } from "./theme";
 
 const note = { fontSize: 12, lineHeight: 1.4, color: "#b9a7d1", padding: "2px 0 6px" } as const;
 
@@ -13,6 +14,25 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const idleLabel = (s: number) => (s === 0 ? "Never" : s < 60 ? `${s}s` : `${s / 60} min`);
 
 /** The Quick Access (⋯) panel: settings, and the list of games hidden from Home. */
+function useThemeStatus(): ThemeStatus {
+  const [status, setStatus] = useState(() => theme.status());
+  useEffect(() => {
+    setStatus(theme.status());
+    return theme.onStatus(setStatus);
+  }, []);
+  return status;
+}
+
+/** One line that says whether the theme reached Steam, for checking it after Steam or Decky updates. */
+export function themeStatusText(t: ThemeStatus): string {
+  if (t.error) return `Theme error: ${t.error}`;
+  if (!t.on) return "Starting…";
+  if (!t.rules) return "Waiting for Steam's styles…";
+  if (!t.windows) return `Waiting for Steam's windows… (${t.rules} rules ready)`;
+  const where = `Active: ${t.rules} rules in ${t.windows} window${t.windows === 1 ? "" : "s"}`;
+  return t.missing.length ? `${where}. Not found: ${t.missing.join(", ")}` : where;
+}
+
 export function Panel() {
   const s = useSettings();
 
@@ -39,6 +59,7 @@ export function Panel() {
   const idleIndex = Math.max(0, IDLE_STEPS.indexOf(s.idleSeconds));
   // Keyword groups: the word being typed, how many games it would group, and each group's size.
   const [word, setWord] = useState("");
+  const themeStatus = useThemeStatus();
   const library = useMemo(() => getLibrary(s), [s]);
   const wordMatches = useMemo(() => {
     const m = keywordMatcher(word);
@@ -128,7 +149,12 @@ export function Panel() {
         <PanelSectionRow>
           <ToggleField
             label="OLED black theme for all of Steam"
-            description="Black backgrounds and purple highlights in menus, Quick Access, the Library and game pages. Off: Steam's normal colours."
+            description={
+              <>
+                Black backgrounds and purple highlights in menus, Quick Access, the Library and game pages. Off: Steam's normal colours.
+                {s.oledTheme && <div style={{ marginTop: 4, opacity: 0.8 }}>{themeStatusText(themeStatus)}</div>}
+              </>
+            }
             checked={s.oledTheme}
             onChange={(oledTheme) => updateSettings({ oledTheme })}
           />

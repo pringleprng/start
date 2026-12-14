@@ -10,31 +10,58 @@ import { createRoot, Root } from "react-dom/client";
 const mod = (name: string, keys: string[]) => Object.fromEntries(keys.map((k) => [k, `${name}_${k}_x1`]));
 
 export const staticClasses = { Title: "mock-title" };
-export const footerClasses = mod("footer", ["BasicFooter", "FooterLegend"]);
-export const gamepadUIClasses = mod("gamepadui", ["BasicUiRoot", "BasicHome", "OpaqueBackground", "GamepadDialogOverlay", "ItemFocusAnim-darkerGrey"]);
-export const gamepadTabbedPageClasses = mod("gamepadtabbedpage", ["GamepadTabbedPage", "Tab", "Selected", "TabContents", "TabContentsScroll", "TabHeaderRowWrapper"]);
-export const gamepadContextMenuClasses = mod("gamepadcontextmenu", ["BasicContextMenuModal", "contextMenu", "contextMenuContents", "contextMenuItem", "Focused"]);
-export const quickAccessMenuClasses = mod("quickaccessmenu", ["QuickAccessMenu", "Tab", "Selected", "Title", "Menu"]);
-export const mainMenuAppRunningClasses = mod("mainmenu", ["Menu", "Item", "ActiveDot", "ItemIcon"]);
-export const gamepadDialogClasses = mod("gamepaddialog", ["Field", "HighlightOnFocus", "WithBottomSeparatorStandard", "ToggleRail", "Toggle", "ModalPosition", "GamepadDialogContent"]);
-export const gamepadSliderClasses = mod("gamepadslider", ["SliderNotchTick", "TickActive", "SliderHandle"]);
-export const gamepadLibraryClasses = mod("gamepadlibrary", ["GamepadLibrary"]);
-export const basicAppDetailsSectionStylerClasses = mod("basicappdetailssectionstyler", ["AppDetailsRoot", "AppDetailsContent"]);
-export const appDetailsClasses = mod("appdetails", ["ScrollContainer", "Glassy"]);
-export const appActionButtonClasses = mod("appactionbutton", ["Green", "ButtonChild", "PlayButton"]);
-export const searchBarClasses = mod("searchbar", ["SearchFieldBackground", "SearchBox"]);
-export const toastClasses = mod("toast", ["StandardTemplateContainer", "StandardTemplate", "ShortTemplate", "PinnedTemplate"]);
-export const libraryAssetImageClasses = mod("libraryassetimage", ["GreyBackground"]);
-export const headerClasses = mod("header", ["Header", "InQuickAccess"]);
-export const sliderTrackClasses = mod("gamepadslidertrack", ["SliderTrack", "SliderControl"]);
+/** Every mocked Steam class module (the preview's fake Steam always carries these classes). */
+export const mockClasses = {
+  footerClasses: mod("footer", ["BasicFooter", "FooterLegend", "QuickAccessFooter"]),
+  gamepadUIClasses: mod("gamepadui", ["BasicUiRoot", "BasicHome", "OpaqueBackground", "GamepadDialogOverlay", "ItemFocusAnim-darkerGrey"]),
+  gamepadTabbedPageClasses: mod("gamepadtabbedpage", ["GamepadTabbedPage", "Tab", "Selected", "TabContents", "TabContentsScroll", "TabHeaderRowWrapper"]),
+  gamepadContextMenuClasses: mod("gamepadcontextmenu", ["BasicContextMenuModal", "contextMenu", "contextMenuContents", "contextMenuItem", "Focused"]),
+  quickAccessMenuClasses: mod("quickaccessmenu", ["QuickAccessMenu", "Tab", "Selected", "Title", "Menu", "BatteryDetailsLabels"]),
+  mainMenuAppRunningClasses: mod("mainmenu", ["Menu", "Item", "ActiveDot", "ItemIcon", "AppRunningControls", "OverlayAchievements"]),
+  gamepadDialogClasses: mod("gamepaddialog", ["Field", "HighlightOnFocus", "WithBottomSeparatorStandard", "ToggleRail", "Toggle", "ModalPosition", "GamepadDialogContent"]),
+  gamepadSliderClasses: mod("gamepadslider", ["SliderNotchTick", "TickActive", "SliderHandle", "SliderControlPanelGroup"]),
+  gamepadLibraryClasses: mod("gamepadlibrary", ["GamepadLibrary"]),
+  basicAppDetailsSectionStylerClasses: mod("basicappdetailssectionstyler", ["AppDetailsRoot", "AppDetailsContent"]),
+  appDetailsClasses: mod("appdetails", ["ScrollContainer", "Glassy", "HeaderLoaded"]),
+  appActionButtonClasses: mod("appactionbutton", ["Green", "ButtonChild", "PlayButton", "PlayButtonContainer"]),
+  searchBarClasses: mod("searchbar", ["SearchFieldBackground", "SearchBox", "SearchAndTitleContainer"]),
+  toastClasses: mod("toast", ["StandardTemplateContainer", "StandardTemplate", "ShortTemplate", "PinnedTemplate"]),
+  libraryAssetImageClasses: mod("libraryassetimage", ["GreyBackground", "LongTitles"]),
+  headerClasses: mod("header", ["Header", "InQuickAccess"]),
+  sliderTrackClasses: mod("gamepadslidertrack", ["SliderTrack", "SliderControl"]),
+};
 
-const ALL_MODULES = [
-  footerClasses, gamepadUIClasses, gamepadTabbedPageClasses, gamepadContextMenuClasses, quickAccessMenuClasses,
-  mainMenuAppRunningClasses, gamepadDialogClasses, gamepadSliderClasses, gamepadLibraryClasses,
-  basicAppDetailsSectionStylerClasses, appDetailsClasses, appActionButtonClasses, searchBarClasses, toastClasses,
-  libraryAssetImageClasses, headerClasses, sliderTrackClasses,
-];
-export const findClassModule = (filter: (m: any) => boolean) => ALL_MODULES.find(filter);
+// ?nomaps: Decky has no named class maps and no class list of its own, so the plugin must find
+// Steam's class modules itself (from Steam's webpack modules), as on a Decky that lacks them.
+const NO_MAPS = typeof location !== "undefined" && /[?&]nomaps\b/.test(location.search);
+const named = <T,>(m: T): T => (NO_MAPS ? (undefined as T) : m);
+export const footerClasses = named(mockClasses.footerClasses);
+export const gamepadUIClasses = named(mockClasses.gamepadUIClasses);
+export const gamepadTabbedPageClasses = named(mockClasses.gamepadTabbedPageClasses);
+export const gamepadContextMenuClasses = named(mockClasses.gamepadContextMenuClasses);
+export const quickAccessMenuClasses = named(mockClasses.quickAccessMenuClasses);
+export const mainMenuAppRunningClasses = named(mockClasses.mainMenuAppRunningClasses);
+export const gamepadDialogClasses = named(mockClasses.gamepadDialogClasses);
+export const gamepadSliderClasses = named(mockClasses.gamepadSliderClasses);
+export const gamepadLibraryClasses = named(mockClasses.gamepadLibraryClasses);
+export const basicAppDetailsSectionStylerClasses = named(mockClasses.basicAppDetailsSectionStylerClasses);
+export const appDetailsClasses = named(mockClasses.appDetailsClasses);
+export const appActionButtonClasses = named(mockClasses.appActionButtonClasses);
+export const searchBarClasses = named(mockClasses.searchBarClasses);
+export const toastClasses = named(mockClasses.toastClasses);
+export const libraryAssetImageClasses = named(mockClasses.libraryAssetImageClasses);
+
+const ALL_MODULES = Object.values(mockClasses);
+if (NO_MAPS) {
+  // A stand-in for Steam's webpack runtime: pushing a chunk hands its callback the require function.
+  const factories: Record<string, () => unknown> = {};
+  ALL_MODULES.forEach((m, i) => (factories[String(1000 + i)] = () => m));
+  factories["2000"] = () => ({ notClasses: 1 });
+  const req: any = (id: string) => factories[id]();
+  req.m = factories;
+  (window as any).webpackChunksteamui = { push: ([, , run]: any) => run(req) };
+}
+export const findClassModule = (filter: (m: any) => boolean) => (NO_MAPS ? undefined : ALL_MODULES.find(filter));
 export const findSP = () => window;
 export const Router: any = undefined; // Steam's window store; nav.ts falls back to Navigation.Navigate
 
@@ -155,7 +182,7 @@ export const Focusable = forwardRef<HTMLDivElement, any>(function Focusable(prop
 });
 
 // ---------- context menu ----------
-const ctx = gamepadContextMenuClasses;
+const ctx = mockClasses.gamepadContextMenuClasses;
 let menuRoot: Root | null = null;
 let menuHost: HTMLDivElement | null = null;
 const closeMenu = () => {
@@ -209,7 +236,7 @@ export function MenuItem({ children, onSelected, tone, disabled }: { children?: 
 }
 
 // ---------- Quick Access panel pieces ----------
-const dlg = gamepadDialogClasses;
+const dlg = mockClasses.gamepadDialogClasses;
 const field = `mock-field ${dlg.Field} ${dlg.HighlightOnFocus} ${dlg.WithBottomSeparatorStandard}`;
 
 export function PanelSection({ title, children }: { title?: string; children?: ReactNode }) {
@@ -253,7 +280,7 @@ export function SliderField({ label, value, min = 0, max = 100, showValue, value
           </div>
         )}
       </div>
-      <div className={`mock-slider ${sliderTrackClasses.SliderTrack}`} style={{ ["--pct" as any]: `${pct}%` }}>
+      <div className={`mock-slider ${mockClasses.sliderTrackClasses.SliderTrack}`} style={{ ["--pct" as any]: `${pct}%` }}>
         <div className="mock-slider-knob" style={{ left: `${pct}%` }} />
       </div>
       {notchLabels && (

@@ -1,5 +1,5 @@
 import { Navigation, Router, searchBarClasses } from "@decky/ui";
-import { cls } from "./classes";
+import { cls, pick } from "./classes";
 
 /** Steam's own navigator for the window Home is in (Library, Downloads, Settings, ...). */
 function steamNavigator(): any {
@@ -81,7 +81,8 @@ export const openSearch = (doc: Document) =>
   first(
     () => call(steamNavigator(), "Search"),
     () => {
-      const sel = [cls(searchBarClasses as any, "SearchBox"), cls(searchBarClasses as any, "SearchFieldBackground"), cls(searchBarClasses as any, "SearchIconRight"), cls(searchBarClasses as any, "SearchIconLeft")]
+      const bar = pick(searchBarClasses, (m) => m.SearchAndTitleContainer);
+      const sel = [cls(bar, "SearchBox"), cls(bar, "SearchFieldBackground"), cls(bar, "SearchIconRight"), cls(bar, "SearchIconLeft")]
         .filter(Boolean)
         .join(",");
       const el = sel ? doc.querySelector<HTMLElement>(sel) : null;

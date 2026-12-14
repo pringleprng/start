@@ -5,7 +5,7 @@ import { MdViewCarousel } from "react-icons/md";
 import { HomeShelf } from "./HomeShelf";
 import { Panel } from "./Panel";
 import { flushSettings, initSettings, watchSettings } from "./settings";
-import { OledTheme } from "./theme";
+import { theme } from "./theme";
 import { initSeries } from "./series";
 
 const HOME_ROUTE = "/library/home";
@@ -32,15 +32,18 @@ const withShelf = (stock: ReactNode) => (
 
 export default definePlugin(() => {
   // The OLED theme follows its setting (on by default) once settings have loaded.
-  const theme = new OledTheme();
-  let themeOn = false;
   let stopWatching: (() => void) | undefined;
+  let dismounted = false;
   initSeries();
   initSettings().then(() => {
+    if (dismounted) return;
     stopWatching = watchSettings((s) => {
-      if (s.oledTheme && !themeOn) theme.start();
-      if (!s.oledTheme && themeOn) theme.stop();
-      themeOn = s.oledTheme;
+      try {
+        if (s.oledTheme) theme.start();
+        else theme.stop();
+      } catch (e) {
+        console.error("[Home Shelf] OLED theme failed", e);
+      }
     });
   });
 
@@ -62,6 +65,7 @@ export default definePlugin(() => {
     content: <Panel />,
     icon: <MdViewCarousel />,
     onDismount() {
+      dismounted = true;
       flushSettings();
       stopWatching?.();
       theme.stop();

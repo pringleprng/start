@@ -111,10 +111,20 @@ Combine games, Family libraries and the hidden list, further down in Quick Acces
 ### How the theme works
 
 Steam's class names are scrambled and change between Steam updates, so the theme builds its CSS when
-it loads, from Decky's up-to-date map of Steam's classes. Where Decky has no entry, it looks the class
-up in Steam's own loaded styles. Anything it can't find is simply left in Steam's colours. It never
-paints the windows themselves, because Quick Access and the main menu float over your game. The theme
-lives only while the plugin runs: switch it off, or uninstall, and Steam looks exactly as before.
+it loads, from Decky's up-to-date map of Steam's classes. Where Decky has no entry (Decky versions
+differ in which maps they carry), it finds the same list in Steam's own modules. Anything it can't find
+is simply left in Steam's colours. It never paints the windows themselves, because Quick Access and the
+main menu float over your game. The theme lives only while the plugin runs: switch it off, or
+uninstall, and Steam looks exactly as before.
+
+It keeps checking while it's on: if Steam rebuilds a window (a Decky update can do that without
+restarting the plugin) the theme goes back in within seconds, and lists Steam still hasn't loaded are
+looked for again.
+
+**If the theme seems gone** (after a Steam or Decky update): open Quick Access › Home Shelf and read the
+line under **OLED black theme for all of Steam**. "Active: N rules in N windows" means it's working;
+"Not found: …" names the parts of Steam it couldn't find; "Waiting for Steam's windows" means it hasn't
+reached Steam's UI. Switching the toggle off and on rebuilds it from scratch.
 
 ## Install over SSH
 
@@ -207,7 +217,8 @@ npm run preview    # browser preview + screenshots/
 - `src/HomeShelf.tsx`: the Home page (top bar, recent row, library grid, D-pad, background, idle dim, hiding)
 - `src/bars.ts`: slides Steam's top and bottom bars away and back
 - `src/nav.ts`: what the top bar's icons open (Steam's own navigator, with fallbacks)
-- `src/theme.ts`: the black and purple theme for Steam's whole UI (built from Decky's class maps)
+- `src/theme.ts`: the black and purple theme for Steam's whole UI (built from Decky's class maps, with its own lookup as a fallback)
+- `src/classes.ts`: finds Steam's class lists (Decky's, else Steam's own modules) and turns them into selectors
 - `src/games.ts`: recently played and recently bought lists from Steam's app store, artwork lookup with fallbacks
 - `src/settings.ts` + `main.py`: settings and the hidden list, saved by the Python backend
 - `src/series.ts` + `main.py`: game series (Wikidata lookups through the backend, Steam franchises, titles)

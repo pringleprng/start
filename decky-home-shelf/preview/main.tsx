@@ -86,17 +86,14 @@ const coll = (id: string, name: string, appids: number[]) => ({ id, displayName:
 const { HomeShelf } = await import("../src/HomeShelf");
 const { Panel } = await import("../src/Panel");
 const { initSettings, watchSettings } = await import("../src/settings");
-const { OledTheme } = await import("../src/theme");
+const { theme } = await import("../src/theme");
 const ui = await import("./mock-decky-ui");
 await initSettings();
 
 // The plugin's real OLED theme, applied to this mock exactly as index.tsx does on the Deck.
-const theme = new OledTheme();
-let themeOn = false;
 watchSettings((s) => {
-  if (s.oledTheme && !themeOn) theme.start();
-  if (!s.oledTheme && themeOn) theme.stop();
-  themeOn = s.oledTheme;
+  if (s.oledTheme) theme.start();
+  else theme.stop();
 });
 
 const Glyph = ({ k }: { k: string }) => (
@@ -120,21 +117,21 @@ function Footer() {
     return () => document.removeEventListener("focusin", update);
   }, []);
   return (
-    <div className={`steam-footer ${ui.footerClasses.BasicFooter}`}>
+    <div className={`steam-footer ${ui.mockClasses.footerClasses.BasicFooter}`}>
       {legend.menu && (
-        <span className={ui.footerClasses.FooterLegend}>
+        <span className={ui.mockClasses.footerClasses.FooterLegend}>
           <Glyph k="menu" /> {legend.menu}
         </span>
       )}
       {legend.x && (
-        <span className={ui.footerClasses.FooterLegend}>
+        <span className={ui.mockClasses.footerClasses.FooterLegend}>
           <Glyph k="x" /> {legend.x}
         </span>
       )}
-      <span className={ui.footerClasses.FooterLegend}>
+      <span className={ui.mockClasses.footerClasses.FooterLegend}>
         <Glyph k="a" /> {legend.a ?? "Select"}
       </span>
-      <span className={ui.footerClasses.FooterLegend}>
+      <span className={ui.mockClasses.footerClasses.FooterLegend}>
         <Glyph k="b" /> Back
       </span>
     </div>
@@ -143,7 +140,7 @@ function Footer() {
 
 function Header() {
   return (
-    <div className={`steam-header ${ui.headerClasses.Header}`}>
+    <div className={`steam-header ${ui.mockClasses.headerClasses.Header}`}>
       <div className="steam-header-right">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2">
           <circle cx="10.5" cy="10.5" r="6.5" />
@@ -172,7 +169,7 @@ function Toasts() {
   }, []);
   if (!toast) return null;
   return (
-    <div className={`steam-toast ${ui.toastClasses.StandardTemplateContainer}`}>
+    <div className={`steam-toast ${ui.mockClasses.toastClasses.StandardTemplateContainer}`}>
       <div className="steam-toast-icon">▦</div>
       <div>
         <div className="steam-toast-title">{toast.title}</div>
@@ -186,14 +183,14 @@ function QuickAccess() {
   return (
     <>
       <div className="qam-dim" />
-      <div className={`qam ${ui.quickAccessMenuClasses.QuickAccessMenu}`}>
+      <div className={`qam ${ui.mockClasses.quickAccessMenuClasses.QuickAccessMenu}`}>
         <div className="qam-content">
           <div className="qam-title">Home Shelf</div>
           <Panel />
         </div>
         <div className="qam-tabs">
           {[MdNotifications, MdBolt, MdSettings, MdVolumeUp, MdExtension].map((Icon, i) => (
-            <div key={i} className={`qam-tab ${ui.quickAccessMenuClasses.Tab}${i === 4 ? ` active ${ui.quickAccessMenuClasses.Selected}` : ""}`}>
+            <div key={i} className={`qam-tab ${ui.mockClasses.quickAccessMenuClasses.Tab}${i === 4 ? ` active ${ui.mockClasses.quickAccessMenuClasses.Selected}` : ""}`}>
               <Icon size={24} color="#dcdedf" />
             </div>
           ))}
@@ -219,14 +216,14 @@ function GamePage({ appid, onBack }: { appid: number; onBack: () => void }) {
     return () => window.removeEventListener("keydown", key);
   }, [appid]);
   return (
-    <div className={`mock-app ${ui.basicAppDetailsSectionStylerClasses.AppDetailsRoot}`}>
+    <div className={`mock-app ${ui.mockClasses.basicAppDetailsSectionStylerClasses.AppDetailsRoot}`}>
       <div className="mock-app-hero">
         <img src={g?.noHero ? `art/${appid}_p.svg` : `art/${appid}_hero.svg`} alt="" />
         {!g?.noLogo && <img className="mock-app-logo" src={`art/${appid}_logo.svg`} alt="" />}
       </div>
       <div className="mock-app-bar">
-        <div className={`mock-play-wrap ${ui.appActionButtonClasses.PlayButton} ${ui.appActionButtonClasses.Green}`}>
-          <div className={`mock-play ${ui.appActionButtonClasses.ButtonChild}`} tabIndex={0}>
+        <div className={`mock-play-wrap ${ui.mockClasses.appActionButtonClasses.PlayButton} ${ui.mockClasses.appActionButtonClasses.Green}`}>
+          <div className={`mock-play ${ui.mockClasses.appActionButtonClasses.ButtonChild}`} tabIndex={0}>
             ▶&nbsp;&nbsp;Play
           </div>
         </div>
@@ -241,9 +238,9 @@ function GamePage({ appid, onBack }: { appid: number; onBack: () => void }) {
           </div>
         </div>
       </div>
-      <div className={`mock-app-tabs ${ui.gamepadTabbedPageClasses.TabHeaderRowWrapper}`}>
+      <div className={`mock-app-tabs ${ui.mockClasses.gamepadTabbedPageClasses.TabHeaderRowWrapper}`}>
         {["Activity", "Your stuff", "Community", "Game info"].map((t, i) => (
-          <span key={t} className={`mock-app-tab ${ui.gamepadTabbedPageClasses.Tab}${i === 0 ? ` ${ui.gamepadTabbedPageClasses.Selected}` : ""}`}>
+          <span key={t} className={`mock-app-tab ${ui.mockClasses.gamepadTabbedPageClasses.Tab}${i === 0 ? ` ${ui.mockClasses.gamepadTabbedPageClasses.Selected}` : ""}`}>
             {t}
           </span>
         ))}
@@ -263,7 +260,7 @@ function App() {
     return () => window.removeEventListener("mock-navigate", on);
   }, []);
   return (
-    <div className={`steam-screen ${ui.gamepadUIClasses.BasicUiRoot}`}>
+    <div className={`steam-screen ${ui.mockClasses.gamepadUIClasses.BasicUiRoot}`}>
       <div className="steam-route">{app == null ? <HomeShelf /> : <GamePage appid={app} onBack={() => setApp(null)} />}</div>
       <Header />
       {showQam && <QuickAccess />}
