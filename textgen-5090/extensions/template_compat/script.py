@@ -2,8 +2,8 @@
 Chat-template compatibility for TextGen (installed by the TextGen 5090 build).
 
 TextGen renders a model's chat template with its own Jinja2 environment
-(modules.chat.jinja_env). Newer templates, such as Qwen4's, use two things it
-doesn't handle:
+(modules.chat.jinja_env). Newer templates, such as Qwen4's, need three things it
+doesn't do on its own:
 
 1. The {% generation %} ... {% endgeneration %} tag. Hugging Face transformers
    uses it to mark the assistant's tokens for training; for chat it only renders
@@ -17,7 +17,14 @@ doesn't handle:
    (read from the template itself), a value it doesn't accept becomes the
    template's own default, and with thinking off the effort becomes 'off'.
 
-Nothing changes for templates that use neither.
+3. Replies with nothing outside the thinking. Qwen4 sometimes ends its turn
+   without closing its thinking, or closes it and writes nothing after it.
+   TextGen then shows only a "Thinking..." block that never turns into an
+   answer. For these templates, such a finished reply is shown as the answer
+   (the saved history is not changed). Stopping a reply by hand keeps the
+   thinking block.
+
+Other templates (those without the tag or an effort list) are not affected.
 """
 
 import re
@@ -25,7 +32,7 @@ import re
 from jinja2 import nodes
 from jinja2.ext import Extension
 
-from modules import chat
+from modules import chat, shared
 from modules.logging_colors import logger
 
 
@@ -46,6 +53,7 @@ class GenerationTag(Extension):
         return caller()
 
 
+_GENERATION_TAG = re.compile(r"\{%-?\s*generation\s*-?%\}")
 _EFFORT_LIST = re.compile(r"reasoning_effort\s+not\s+in\s*[(\[]([^)\]]*)[)\]]")
 
 
@@ -83,6 +91,24 @@ class EffortSafeTemplate:
 
     def __getattr__(self, name):
         return getattr(self._template, name)
+
+
+def is_compat_template(template_str):
+    return bool(_GENERATION_TAG.search(template_str or "")) or allowed_efforts(template_str) is not None
+
+
+def output_modifier(string, state, is_chat=False):
+    """A finished reply whose text is all thinking: show that text as the answer."""
+    try:
+        if shared.stop_everything or not is_compat_template(state.get("instruction_template_str", "")):
+            return string
+        from modules.reasoning import extract_reasoning
+        thinking, content = extract_reasoning(string, html_escaped=True)
+        if thinking is not None and thinking.strip() and not (content or "").strip():
+            return thinking.strip()
+    except Exception:
+        pass
+    return string
 
 
 def setup():
