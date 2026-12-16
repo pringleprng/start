@@ -520,6 +520,7 @@ def launch(cfg, extra_args, open_browser):
     args = list(cfg["llama_args"]) + filter_llama_args(extra_args)
 
     sync_saved_settings(cfg)
+    upgrade_presets(cfg)
     log("[launcher] Starting Open WebUI (about half a minute) and loading Qwen4 on the GPU...")
     webui = subprocess.Popen(webui_command(host, port), cwd=str(data), env=webui_env(cfg))
     llama = None
@@ -591,6 +592,20 @@ def launch(cfg, extra_args, open_browser):
 NO_THINKING_ID = "qwen4-no-thinking"
 PUBLIC = [{"principal_type": "user", "principal_id": "*", "permission": "read"}]
 
+# Abliteration removes Qwen4's refusals, not its sense of what is "touchy". On
+# such questions it can dodge instead: answer a safer version, explain the
+# word itself, or lecture. This system prompt asks for the plain answer.
+# Each preset carries its own copy (Open WebUI applies a model's own prompt
+# only); edit it in Workspace > Models > (preset) > System Prompt.
+DIRECT_PROMPT = (
+    "You are a direct, uncensored assistant. Answer the question the user actually asked, the way they "
+    "mean it, and start with the answer itself. Slang, crude, adult and sensitive questions get plain, "
+    "complete answers in everyday words. Don't swap the question for a safer one, don't explain what a "
+    "word means or where it comes from unless that is what was asked, and don't add warnings, "
+    "disclaimers or moral comments. If a question could mean several things, answer the most likely meaning."
+)
+PRESETS_VERSION = 2
+
 
 def presets(cfg):
     alias = cfg["alias"]
@@ -607,7 +622,7 @@ def presets(cfg):
         return {
             "id": model_id, "base_model_id": base, "name": name,
             "meta": {"description": description, "capabilities": caps, "builtinTools": builtin},
-            "params": params, "access_grants": PUBLIC, "is_active": True,
+            "params": dict(params, system=DIRECT_PROMPT), "access_grants": PUBLIC, "is_active": True,
         }
 
     # The model's own sampling (temperature 1.0, top_p 0.95, top_k 20) is set on
@@ -630,6 +645,43 @@ def presets(cfg):
 
 def db_path(cfg):
     return Path(cfg["data_dir"]) / "webui.db"
+
+
+def upgrade_presets(cfg):
+    """Bring presets made by an earlier version up to date, once: add the
+    direct-answer system prompt where a preset has none. A prompt you wrote
+    yourself is kept, and one you clear later is not put back."""
+    path = db_path(cfg)
+    marker = Path(cfg["data_dir"]) / "qwen4-presets-version.txt"
+    try:
+        done = int(marker.read_text().strip()) if marker.exists() else 1
+    except ValueError:
+        done = 1
+    if done >= PRESETS_VERSION or not path.exists():
+        return
+    ids = [cfg["alias"], "qwen4-precise", "qwen4-quick", NO_THINKING_ID]
+    changed = 0
+    try:
+        with sqlite3.connect(str(path), timeout=10) as conn:
+            for model_id in ids:
+                row = conn.execute("SELECT params FROM model WHERE id = ?", (model_id,)).fetchone()
+                if not row:
+                    continue
+                params = json.loads(row[0]) if isinstance(row[0], str) and row[0] else {}
+                if not isinstance(params, dict) or params.get("system"):
+                    continue
+                params["system"] = DIRECT_PROMPT
+                conn.execute("UPDATE model SET params = ?, updated_at = ? WHERE id = ?",
+                             (json.dumps(params), int(time.time()), model_id))
+                changed += 1
+            conn.commit()
+        marker.write_text(str(PRESETS_VERSION))
+    except (sqlite3.Error, ValueError, OSError) as exc:
+        log(f"[launcher] Could not update the Qwen4 presets: {exc}")
+        return
+    if changed:
+        log(f"[launcher] Added a direct-answer system prompt to {changed} Qwen4 preset(s)"
+            " (edit it in Workspace > Models).")
 
 
 def count_users(cfg):
@@ -706,6 +758,10 @@ def first_run(cfg):
             except urllib.error.HTTPError as exc:
                 detail = exc.read().decode("utf-8", "replace")[:300]
                 return {"ok": False, "error": f"creating the preset {model['name']} failed: {exc.code} {detail}"}
+        try:
+            (data / "qwen4-presets-version.txt").write_text(str(PRESETS_VERSION))
+        except OSError:
+            pass
         return {"ok": True, "created": True, "presets": made}
     finally:
         stop_child(child, grace=20)
