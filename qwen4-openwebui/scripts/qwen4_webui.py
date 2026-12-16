@@ -247,12 +247,15 @@ def webui_env(cfg):
         # (add people in Admin Panel > Users).
         "ENABLE_SIGNUP": "False",
         "DEFAULT_USER_ROLE": "pending",
-        # API keys for apps (Settings > Account > API keys).
+        # API keys for apps (Settings > Profile > API keys).
         "ENABLE_API_KEYS": "True",
         "ENABLE_COMMUNITY_SHARING": "False",
         # No time limit on a reply: long webpages and long thinking take minutes.
         "AIOHTTP_CLIENT_TIMEOUT": "",
         "GLOBAL_LOG_LEVEL": os.environ.get("GLOBAL_LOG_LEVEL") or "WARNING",
+        # Hides the "BertModel LOAD REPORT ... UNEXPECTED" table printed when the
+        # document-search model loads: a harmless leftover key, not an error.
+        "TRANSFORMERS_VERBOSITY": "error",
         "USER_AGENT": "qwen4-openwebui",
         "ANONYMIZED_TELEMETRY": "False",
         "DO_NOT_TRACK": "True",

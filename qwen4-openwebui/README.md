@@ -60,14 +60,38 @@ If Windows SmartScreen says "Windows protected your PC", click **More info > Run
 
 - **Straight answers:** every preset has a short **system prompt** that tells Qwen4 to answer the question you asked, in plain words, with no warnings and no explaining what a word means or where it comes from. Without it the abliterated model often dodges a touchy or slang question, for example by giving the Latin origin of a crude word instead of answering. Change or remove the prompt under *Workspace > Models*: edit the preset, change *System Prompt*, then click *Save & Update*. Each preset has its own prompt.
 - **The thinking** shows as a fold-out (*Thought for 12 seconds*) above each answer. It is capped at 16,384 tokens; then Qwen4 is told to answer. Change the cap with `INSTALL-or-change-settings.bat -ThinkingBudget 32768`, or `0` for no cap.
-- **Images:** drag a photo, screenshot or scanned page into the chat box.
+- **Images:** drag a photo, screenshot or scanned page into the chat box. Small images are enlarged first, so small text and icons come out right. For dense pages and full-page screenshots, `START.bat --image-max-tokens 4096` reads big images with nearly twice the pixels (the default is 2116 image tokens). It needs more VRAM; if `START.bat` then runs out of memory, leave it off.
 - **Web search:** switch on **Web Search** in the chat box's menu. It uses DuckDuckGo, with no account or key. Only the search words leave your PC.
 - **Documents:** drop a PDF or text file into the chat, or build a Knowledge base under *Workspace > Knowledge*. The first time, Open WebUI downloads a small model (about 90 MB) for searching documents.
 - **Tools:** Open WebUI 0.14 lets the model use tools by itself: the time, your files and knowledge, past chats, memory, notes, web search and code. Tools meant for teams and automation are switched off in the presets. *Ask the user first* is also off, so a long answer isn't stopped for questions. Change a preset's tools under *Workspace > Models*: edit the preset, then go to *Builtin Tools*.
-- **More people:** sign-ups are off. To add family members, go to *Admin Panel > Users > +*. They get their own chats.
-- **Settings you change in Open WebUI** (*Admin Panel > Settings*) are kept, and win over the installer's defaults. The one exception is the connection to llama-server, which `START.bat` keeps pointing at the right port.
+- **More people:** sign-ups are off. To add family members, open *User Management* in the user menu (bottom left) and click **Add User**. They get their own chats.
+- **Settings you change in Open WebUI** (the *System*, *AI* and *Capabilities* parts of *Settings*) are kept, and win over the installer's defaults. The one exception is the connection to llama-server, which `START.bat` keeps pointing at the right port.
 
-Tags, follow-up suggestions and autocomplete are off. llama.cpp answers one request at a time, so they would make you wait after every reply. Turn them on under *Admin Panel > Settings > System Model* if you want them.
+Tags, follow-up suggestions and autocomplete are off. llama.cpp answers one request at a time, so they would make you wait after every reply. Turn them on under *Settings > System Model* if you want them.
+
+## Add-ons: tools, functions, skills and connectors
+
+Open WebUI can do more than chat, and much of it is already in there.
+
+**Built in:**
+
+- **Voice:** the microphone button in the chat box types what you say. The **Voice mode** button next to it starts a spoken conversation. Speech-to-text (Whisper) runs on this PC's CPU and downloads a small model the first time. Replies are read aloud with the browser's own voices; choose one under *Settings > Audio*. Browsers allow the microphone only on this PC or over HTTPS, so from a phone at `http://<this PC's IP>:8080` voice input won't work.
+- **Notes, Calendar and Automations** are in the user menu (bottom left). An automation asks Qwen4 something on a schedule, for example a weekly summary. Switch these features on or off under *Settings > Features*.
+- **Image generation** (*Settings > Images & Videos*) needs a separate image program such as ComfyUI. Qwen4 fills most of the 5090's 32 GB. To leave room for an image model, start with `START.bat --fit-target 10240`. llama.cpp then keeps about 10 GB free by moving part of Qwen4 to the CPU, so Qwen4 gets slower. Or run the image program on another PC.
+
+**Add-ons you can install** (as the admin):
+
+| Kind | What it does | Where |
+|---|---|---|
+| **Tools** | Python functions Qwen4 calls by itself, such as a calculator, a website lookup or a smart-home switch. | *Workspace > Tools* |
+| **Functions** | Change Open WebUI itself. *Filters* edit messages on the way in or out, *Actions* add buttons under replies, and *Pipes* add new entries to the model menu. | *Settings > Functions* |
+| **Skills** | Written instructions the model reads when it needs them, such as a house style for webpages. | *Workspace > Skills* |
+| **Connectors** | Tools from another program or service that speaks MCP. | *Settings > Integrations > Connectors > +* |
+| **Machines** | Open Terminal, a separate program that gives Qwen4 a computer to work on: a terminal, files and a browser. | *Settings > Integrations > Machines > +* |
+
+**Getting them:** the community site [openwebui.com](https://openwebui.com) has thousands of shared tools, functions and skills. Copy the link of the one you want, then on the Tools page, the Skills page or *Settings > Functions*, open the **Create** menu and choose **Import from URL**. To use a tool or skill with a preset, add it under *Workspace > Models*: edit the preset, then go to *Tools* or *Skills*. Add only what you use, because every tool a preset has is sent to Qwen4 with each message. The *Discover* links to the community site inside Open WebUI appear when *Settings > Features > Community Sharing* is on. That switch also adds a button for sharing a chat on openwebui.com, but nothing is shared unless you click it.
+
+**Be careful:** tools and functions are Python programs that run on this PC with the same access as Open WebUI: your files and your network. A listing on the community site is not a security review. Install only ones you trust, and read the code first. *Settings > Features > Tool Sandbox* runs workspace tools in a locked-down worker, which is safer, but tools that need extra Python packages then stop working. Open Terminal runs real commands, so give it a separate folder, a virtual machine or a container rather than your whole PC.
 
 ## Opening it from other devices
 
@@ -91,6 +115,7 @@ Tags, follow-up suggestions and autocomplete are off. llama.cpp answers one requ
 | Context | 131,072 tokens, f16 KV cache, `--parallel 1` | The fastest setup measured with MTP. For more, use `-ContextSize 262144 -CacheType q8_0`. |
 | MTP | built-in head, `--spec-type draft-mtp --spec-draft-n-max 2` | +45-65% tokens/s on an RTX 5090 laptop and a 3090. A depth of 2 beat 3 and 4. If the GGUF has no head, Unsloth's separate MTP head is used (`-md`). |
 | `--logit-bias 248044-100` | blocks `<\|endoftext\|>` | Qwen4 has two end tokens. Deep into a long reply it sometimes picks `<\|endoftext\|>` and stops mid-webpage ([QwenLM/Qwen4#26](https://github.com/QwenLM/Qwen4/issues/26)). The turn still ends normally on `<\|im_end\|>`. It's -100, not a hard ban (`-inf`): llama.cpp rejects every request with tools while an end token is hard-banned, and Open WebUI sends tools with every message. |
+| `--image-min-tokens 1024` | small images are enlarged to at least 1024 image tokens | Qwen's vision reads a small image (an icon, a cropped screenshot) poorly with only a few tokens; llama.cpp warns about it and suggests 1024. Large images are unchanged, and the most VRAM used stays the same, because llama.cpp reserves memory for the largest image. |
 | `--reasoning-budget 16384` | at most 16K tokens of thinking | Past about 20K tokens Qwen4 can loop, or end while still thinking, with no answer. At the cap, the thinking is closed with Qwen's own sentence and the model answers. |
 | `--fit on --fit-target 1536` | keep 1.5 GB of VRAM free | If a game or browser holds VRAM, llama.cpp moves a few experts to the CPU instead of failing. |
 | Samplers | temperature 1.0, top_p 0.95, top_k 20, min_p 0 | Qwen's thinking-mode settings, as the server defaults. The presets override them where needed. |
@@ -152,7 +177,8 @@ To **back up your chats**, copy the `data` folder while it's stopped. To **unins
 |---|---|
 | `Port 8080 is in use` | It's already running in another window, or another app uses the port. Close it, or run `INSTALL-or-change-settings.bat -Port 8090 -LlamaPort 8091`. |
 | `llama-server stopped while loading the model` | Read the lines above it. *Out of memory*: close other GPU apps (and TextGen), or start with `START.bat -c 65536`. *unknown model architecture*: run `UPDATE.bat`. |
-| Open WebUI shows no model | `START.bat` must say *ready*. If you changed *Admin Panel > Settings > Connections*, the OpenAI connection must be `http://127.0.0.1:8081/v1`. Restarting `START.bat` puts the port back. |
+| Open WebUI shows no model | `START.bat` must say *ready*. If you changed *Settings > Connections*, the OpenAI connection must be `http://127.0.0.1:8081/v1`. Restarting `START.bat` puts the port back. |
+| Warnings in the START window: `BertModel LOAD REPORT ... UNEXPECTED`, `Qwen-VL models require at minimum 1024 image tokens`, `image max tokens is capped` | All harmless. The first comes from Open WebUI's document-search model; the newest zip hides it. The image lines are llama.cpp notes: the newest installer sets `--image-min-tokens 1024` as suggested. For `--image-max-tokens`, see *Images* under *Using it*. To get both changes, run the newest zip's `INSTALL.bat` (nothing is downloaded again). |
 | Forgot the password | Run `RESET-PASSWORD.bat`. It signs out every browser. |
 | `EOG tokens cannot be banned when a grammar is set` | Fixed in the newest zip: close the START window and run its `INSTALL.bat` (nothing is downloaded again). Or edit `config.json` in the install folder and change `248044-inf` to `248044-100`. |
 | Phone or laptop can't connect | Check four things. (1) The START window says *ready*. (2) Both devices are on the same network; guest Wi-Fi and VPNs usually isolate devices. (3) The network is **Private** (see above). (4) The firewall rule exists: run `INSTALL-or-change-settings.bat` and click **Yes**. If Windows once asked to allow Python and you clicked *Cancel*, it added a blocking rule. Delete the *python* rules with a red icon in *Windows Defender Firewall > Advanced settings > Inbound Rules*. |
@@ -175,6 +201,6 @@ Abliteration removes the model's refusal behavior by projecting out the "refusal
 - Qwen4: [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B), abliterated by [huihui-ai](https://huggingface.co/huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF), quants, MTP head and vision projector from [Unsloth](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF). MTP and context measurements: <https://github.com/sudoingX/qwen4-35b-mtp>.
 - Soft refusals in abliterated Qwen4 builds: [salyamq's model card](https://huggingface.co/salyamq/Qwen4-35B-A3B-abliterated), [orcarouter's model card](https://huggingface.co/orcarouter/Qwen4-35B-A3B-abliterated) and [InfoWorld on abliteration](https://www.infoworld.com/article/4247461/the-sketch-qwen-refused-to-write-how-abliteration-restores-local-ai-control.html).
 - The early-stop token: [QwenLM/Qwen4#26](https://github.com/QwenLM/Qwen4/issues/26) and [jundot/omlx#6141](https://github.com/jundot/omlx/issues/6141).
-- llama.cpp: <https://github.com/ggml-org/llama.cpp>. Flags (`--reasoning-budget`, `--logit-bias`, `--fit`, MTP) were read from `common/arg.cpp` and the server source.
+- llama.cpp: <https://github.com/ggml-org/llama.cpp>. Flags (`--reasoning-budget`, `--logit-bias`, `--fit`, MTP) were read from `common/arg.cpp` and the server source; the image-token limits from `tools/mtmd/mtmd-model.cpp`.
 - Open WebUI: <https://github.com/open-webui/open-webui> and [its environment variables](https://docs.openwebui.com/getting-started/env-configuration). The settings, first-admin creation, model presets and tool switches were read from the 0.14.0 source on PyPI.
 - uv (the private Python): <https://github.com/astral-sh/uv>.

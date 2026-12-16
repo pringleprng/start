@@ -164,6 +164,11 @@ $Spec = [ordered]@{
     # WebUI's tool calls) while an end token is banned with -inf. -100 is the
     # usual "never pick it" value and passes that check.
     LogitBias    = '248044-100'
+    # Qwen-VL reads a small image (an icon, a cropped screenshot) with very
+    # few tokens and gets its details wrong; llama.cpp warns about it and
+    # suggests 1024 (issue 16842). Small images are scaled up to that;
+    # large ones are unchanged, so the most VRAM used is the same.
+    ImageMinTokens = 1024
     # Past about 20K tokens of thinking Qwen4 can loop, or end its turn while
     # still thinking (no answer). Cap the thinking and close it with Qwen's own
     # sentence, so the model writes its answer.
@@ -1289,7 +1294,7 @@ $budget = if ($SavedBudget -ge 0) { $SavedBudget } else { $Spec.ReasoningBudget 
 
 # Paths start with {root}, the install folder, so a moved install still works.
 $la = @('-m', "{root}\models\$($model.File)")
-if ($mmprojFile -ne 'None') { $la += @('--mmproj', "{root}\models\$mmprojFile") }
+if ($mmprojFile -ne 'None') { $la += @('--mmproj', "{root}\models\$mmprojFile", '--image-min-tokens', "$($Spec.ImageMinTokens)") }
 $la += @('-fa', 'on', '-c', "$ctx", '--parallel', '1')
 if ($cache -ne 'f16') { $la += @('-ctk', $cache, '-ctv', $cache) }
 $la += @('--fit', 'on', '--fit-target', $Spec.FitTarget)
