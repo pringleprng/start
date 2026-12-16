@@ -17,6 +17,8 @@
     7. Creates your Open WebUI admin account and four ready presets.
     8. Opens Open WebUI to your local network (its own sign-in) with a Windows
        Firewall rule for private networks. llama-server stays on this PC.
+    9. Optional (-ImageGen): ComfyUI with Z-Image Turbo for image generation in
+       Open WebUI, started by START-WITH-IMAGES.bat.
 
 .EXAMPLE
     .\install.ps1                           # normal install
@@ -24,6 +26,7 @@
     .\install.ps1 -Update                   # newest llama.cpp and Open WebUI 0.14.x, keep everything
     .\install.ps1 -ContextSize 65536        # change a setting (remembered)
     .\install.ps1 -LocalOnly                # this PC only
+    .\install.ps1 -ImageGen                 # add image generation (ComfyUI + Z-Image Turbo)
 #>
 [CmdletBinding()]
 param(
@@ -94,6 +97,21 @@ param(
 
     # Do not add the Windows Firewall rule for network access.
     [switch]$NoFirewallRule,
+
+    # Image generation: ComfyUI with Z-Image Turbo (about 20 GB on disk),
+    # started by START-WITH-IMAGES.bat. -NoImageGen switches it off again
+    # (the files stay). Remembered.
+    [switch]$ImageGen,
+    [switch]$NoImageGen,
+
+    # GB of VRAM Qwen4 leaves free for the image model with
+    # START-WITH-IMAGES.bat (default 10). Remembered.
+    [ValidateRange(0, 24)]
+    [int]$ImageVram = 0,
+
+    # ComfyUI's port on 127.0.0.1 (default 8188). Remembered.
+    [ValidateRange(0, 65535)]
+    [int]$ComfyPort = 0,
 
     # Newest llama.cpp and Open WebUI (within the chosen line); keeps the
     # model, chats, account and settings.
@@ -175,6 +193,22 @@ $Spec = [ordered]@{
     ReasoningBudget  = 16384
     ReasoningMessage = ' Considering the limited time by the user, I have to give the solution based on the thinking directly now.'
     Speed        = 'about 200-250 tokens/s with MTP'
+}
+
+# Image generation (optional). Comfy-Org's own Z-Image Turbo files, the INT8
+# model and FP8 text encoder of its "image_z_image_turbo_int8" template: about
+# 11 GB, and they run in the VRAM Qwen4 leaves free.
+$ImageSpec = [ordered]@{
+    ComfyVersion = 'v0.49.2'        # tested release of github.com/comfyanonymous/ComfyUI
+    Python       = '3.12'
+    Repo         = 'Comfy-Org/Z-Image-Turbo'
+    Files        = @(
+        [ordered]@{ Key = 'unet'; Dir = 'diffusion_models'; Path = 'split_files/diffusion_models/z_image_turbo_int8_convrot.safetensors' },
+        [ordered]@{ Key = 'clip'; Dir = 'text_encoders'; Path = 'split_files/text_encoders/qwen_3_4b_fp8_mixed.safetensors' },
+        [ordered]@{ Key = 'vae'; Dir = 'vae'; Path = 'split_files/vae/ae.safetensors' }
+    )
+    ReserveGB    = 10
+    Port         = 8188
 }
 
 $LlamaCppMinBuild = 12973      # first build that runs Qwen4 (architecture qwen4exp)
@@ -271,6 +305,7 @@ function Get-GpuInfo {
     $header = (& $path 2>$null) -join "`n"
     $cudaVersion = $null
     if ($header -match 'CUDA Version:\s*([0-9]+\.[0-9]+)') { $cudaVersion = [version]$Matches[1] }
+    $script:DriverCuda = $cudaVersion
     return [pscustomobject]@{ Gpus = $gpus; Cuda = $cudaVersion }
 }
 
@@ -621,6 +656,7 @@ function Install-LlamaCpp {
 # Hugging Face model selection
 # ---------------------------------------------------------------------------
 $HfGated = @{}   # repo -> $true when Hugging Face asks you to accept terms first
+$script:DriverCuda = $null   # the CUDA version the driver supports (Get-GpuInfo)
 
 function Get-HfRepoFiles([string]$Repo) {
     $headers = @{ 'User-Agent' = $UserAgent }
@@ -1026,6 +1062,170 @@ function Test-NetworkProfile {
 }
 
 # ---------------------------------------------------------------------------
+# Image generation (optional): ComfyUI with Z-Image Turbo
+# ---------------------------------------------------------------------------
+function Install-ComfyUIApp([string]$ComfyDir) {
+    # ComfyUI's code goes to comfyui\app; its models, outputs and settings live
+    # beside it (--base-directory), so a new version replaces only the code.
+    $appDir = Join-Path $ComfyDir 'app'
+    $want = $ImageSpec.ComfyVersion.TrimStart('v')
+    $verFile = Join-Path $appDir 'comfyui_version.py'
+    if (Test-Path $verFile) {
+        $m = Select-String -Path $verFile -Pattern '__version__\s*=\s*"([^"]+)"' | Select-Object -First 1
+        if ($m -and $m.Matches[0].Groups[1].Value -eq $want) { Write-Good "ComfyUI $want is installed."; return $appDir }
+    }
+    Write-Info "Downloading ComfyUI $want..."
+    New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
+    $zip = Join-Path $TempDir "ComfyUI-$want.zip"
+    Remove-Item $zip, "$zip.part" -Force -ErrorAction SilentlyContinue
+    Invoke-Download -Url "https://github.com/comfyanonymous/ComfyUI/archive/refs/tags/$($ImageSpec.ComfyVersion).zip" -Destination $zip -ExpectedSize $null
+    $staging = Join-Path $TempDir 'comfyui-extract'
+    if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $staging | Out-Null
+    & tar.exe -xf $zip -C $staging
+    if ($LASTEXITCODE -ne 0) { Expand-Archive -Path $zip -DestinationPath $staging -Force }
+    $inner = Get-ChildItem -Path $staging -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'main.py') } | Select-Object -First 1
+    if (-not $inner) { Stop-Install 'The ComfyUI download does not contain main.py.' }
+    if (Test-Path $appDir) { Remove-Item $appDir -Recurse -Force }
+    Move-Item $inner.FullName $appDir
+    Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item $zip -Force -ErrorAction SilentlyContinue
+    Write-Good "ComfyUI $want downloaded."
+    return $appDir
+}
+
+function Test-ComfyTorch([string]$Py) {
+    # "2.x.y+cu130 13.0 True": the version, its CUDA and whether it sees the GPU.
+    $ErrorActionPreference = 'Continue'
+    $out = & $Py -I -c "import torch; print(torch.__version__, torch.version.cuda or 'cpu', torch.cuda.is_available())" 2>$null
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($code -ne 0) { return $null }
+    return "$out".Trim()
+}
+
+function Install-ComfyUIEnv([string]$ComfyDir, [string]$AppDir) {
+    # Its own Python 3.12 and PyTorch for CUDA; Open WebUI's environment is
+    # not touched. uv takes torch from PyTorch's CUDA index (--torch-backend):
+    # PyPI only has CPU builds for Windows.
+    $venvDir = Join-Path $ComfyDir 'venv'
+    $py = Join-Path $venvDir 'Scripts\python.exe'
+    # PyTorch's newest Windows builds are for CUDA 13.2; its CUDA 13.0 builds
+    # stop at 2.14, which ComfyUI still supports (it needs 2.10 or newer).
+    $backend = if ($Cuda -like '12*') { 'cu128' }
+    elseif ($script:DriverCuda -and $script:DriverCuda -ge [version]'13.2') { 'cu132' }
+    else { 'cu130' }
+    $stamp = Join-Path $venvDir 'qwen4-setup.txt'
+    $want = "$($ImageSpec.ComfyVersion) $backend"
+    if ((Test-Path $py) -and (Test-Path $stamp) -and -not $Update) {
+        if (((Get-Content $stamp -Raw).Trim() -eq $want) -and (Test-ComfyTorch $py)) {
+            Write-Good 'ComfyUI''s Python environment is ready.'
+            return $py
+        }
+    }
+    if ((Invoke-Uv @('python', 'install', $ImageSpec.Python, '--no-bin', '--no-registry')) -ne 0) {
+        Stop-Install "Installing Python $($ImageSpec.Python) with uv failed (see the lines above)."
+    }
+    if (-not (Test-Path $py) -or -not (Test-ComfyTorch $py)) {
+        if ((Invoke-Uv @('venv', '--clear', '--python', $ImageSpec.Python, $venvDir)) -ne 0) {
+            Stop-Install 'Creating ComfyUI''s Python environment failed (see the lines above).'
+        }
+    }
+    Test-FreeSpace $ComfyDir 10GB
+    Write-Info "Installing PyTorch ($backend) and ComfyUI's parts (about 5 GB; a few minutes)..."
+    $uvArgs = @('pip', 'install', '--python', $py, '--torch-backend', $backend, '-r', (Join-Path $AppDir 'requirements.txt'))
+    # A changed stamp means a new ComfyUI release or a new PyTorch build: upgrade.
+    if ($Update -or (Test-Path $stamp)) { $uvArgs += '--upgrade' }
+    if ((Invoke-Uv $uvArgs) -ne 0) {
+        Stop-Install 'Installing ComfyUI''s Python parts failed (see the lines above). Check your internet connection and run INSTALL-or-change-settings.bat -ImageGen again.'
+    }
+    Invoke-Uv @('cache', 'clean') | Out-Null
+    $torch = Test-ComfyTorch $py
+    if (-not $torch) { Stop-Install 'PyTorch was installed for ComfyUI but does not load (see the lines above).' }
+    $parts = $torch -split ' '
+    if ($parts.Count -ge 2 -and $parts[1] -eq 'cpu') {
+        Stop-Install "uv installed a CPU-only PyTorch ($torch) for ComfyUI. Run INSTALL-or-change-settings.bat -ImageGen again."
+    }
+    if ($parts.Count -ge 3 -and $parts[2] -ne 'True') {
+        Write-Note "PyTorch $($parts[0]) does not see the GPU right now (driver busy or too old?). ComfyUI may fail to start."
+    }
+    else { Write-Good "PyTorch $($parts[0]) (CUDA $($parts[1])) for ComfyUI." }
+    Write-Ascii $stamp $want
+    return $py
+}
+
+function Save-ImageModels([string]$ComfyDir) {
+    $listed = Get-HfRepoFiles $ImageSpec.Repo
+    if (-not $listed) { Write-Note "Could not list $($ImageSpec.Repo) on Hugging Face; downloading without size and checksum checks." }
+    $plan = @()
+    $needed = 0L
+    foreach ($f in $ImageSpec.Files) {
+        $info = $null
+        if ($listed) {
+            $info = $listed | Where-Object { $_.Path -eq $f.Path } | Select-Object -First 1
+            if (-not $info) { Stop-Install "$($f.Path) is no longer in $($ImageSpec.Repo) on Hugging Face. Look for a newer version of this installer." }
+        }
+        $dir = Join-Path $ComfyDir "models\$($f.Dir)"
+        $leaf = ($f.Path -split '/')[-1]
+        $dest = Join-Path $dir $leaf
+        $size = if ($info) { $info.Size } else { $null }
+        $sha = if ($info) { $info.Sha256 } else { $null }
+        if ($size) {
+            $have = 0L
+            if (Test-Path $dest) { $have = (Get-Item $dest).Length }
+            elseif (Test-Path "$dest.part") { $have = (Get-Item "$dest.part").Length }
+            $missing = [long]$size - [long]$have
+            if ($missing -gt 0) { $needed += $missing }
+        }
+        $plan += [pscustomobject]@{ Key = $f.Key; Dir = $dir; Leaf = $leaf; Dest = $dest; Path = $f.Path; Size = $size; Sha256 = $sha }
+    }
+    if ($needed -gt 0) { Test-FreeSpace $ComfyDir ($needed + 2GB) }
+
+    $names = [ordered]@{}
+    foreach ($item in $plan) {
+        New-Item -ItemType Directory -Force -Path $item.Dir | Out-Null
+        $fresh = -not ((Test-Path $item.Dest) -and $item.Size -and ((Get-Item $item.Dest).Length -eq $item.Size))
+        if ($fresh) {
+            $sizeText = ''
+            if ($item.Size) { $sizeText = ' (' + (Format-Size $item.Size) + ')' }
+            Write-Info "Downloading $($item.Leaf)$sizeText"
+        }
+        Invoke-Download -Url (Get-HfUrl $ImageSpec.Repo $item.Path) -Destination $item.Dest -ExpectedSize $item.Size -ExtraArgs @(Get-HfHeaderArgs)
+        if ($fresh -and $item.Sha256 -and -not $SkipHashCheck) {
+            Write-Info "Verifying SHA-256 of $($item.Leaf)..."
+            $hash = (Get-FileHash -Path $item.Dest -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -ne $item.Sha256.ToLowerInvariant()) {
+                Remove-Item $item.Dest -Force
+                Stop-Install "Checksum mismatch for $($item.Leaf); the corrupt file was deleted. Run the installer again to re-download it."
+            }
+            Write-Good 'Checksum OK'
+        }
+        $names[$item.Key] = $item.Leaf
+    }
+    return $names
+}
+
+function Install-ImageGen {
+    Write-Step 'Image generation: ComfyUI with Z-Image Turbo'
+    $comfyDir = Join-Path $InstallDir 'comfyui'
+    New-Item -ItemType Directory -Force -Path $comfyDir | Out-Null
+    $appDir = Install-ComfyUIApp $comfyDir
+    Install-ComfyUIEnv $comfyDir $appDir | Out-Null
+    $names = Save-ImageModels $comfyDir
+    Write-Good "Z-Image Turbo is ready; START-WITH-IMAGES.bat keeps $ImgReserveGB GB of VRAM free for it."
+    return [ordered]@{
+        python     = '{root}\comfyui\venv\Scripts\python.exe'
+        main       = '{root}\comfyui\app\main.py'
+        base_dir   = '{root}\comfyui'
+        port       = $ImgPort
+        reserve_mb = $ImgReserveGB * 1024
+        unet       = $names['unet']
+        clip       = $names['clip']
+        vae        = $names['vae']
+    }
+}
+
+# ---------------------------------------------------------------------------
 # Account
 # ---------------------------------------------------------------------------
 function New-WebUIAccount([string]$Email) {
@@ -1085,6 +1285,25 @@ pause
 "@
     Write-Ascii (Join-Path $InstallDir 'START.bat') $start
 
+    $withImages = Join-Path $InstallDir 'START-WITH-IMAGES.bat'
+    if ($UseImages) {
+        $startImages = @"
+@echo off
+rem Starts Qwen4, Open WebUI and ComfyUI (Z-Image Turbo) for image generation.
+rem Qwen4 leaves $ImgReserveGB GB of VRAM free for the image model, so it writes a
+rem little slower than with START.bat. Keep this window open; Ctrl+C stops all.
+setlocal
+cd /d "%~dp0"
+title Qwen4 + Open WebUI + images
+"%~dp0venv\Scripts\python.exe" -I -X utf8 "%~dp0setup\scripts\qwen4_webui.py" launch --config "%~dp0config.json" --images -- %*
+echo.
+echo Qwen4 + Open WebUI has stopped.
+pause
+"@
+        Write-Ascii $withImages $startImages
+    }
+    elseif (Test-Path $withImages) { Remove-Item $withImages -Force }
+
     $reset = @"
 @echo off
 rem Sets a new password for your Open WebUI account and signs out every browser.
@@ -1128,6 +1347,17 @@ pause
             if (Test-Path $icon) { $lnk.IconLocation = "$icon,0" }
             $lnk.Save()
             Write-Good 'Desktop shortcut: "Qwen4 Open WebUI"'
+            $imgLnkPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Qwen4 Open WebUI + Images.lnk'
+            if ($UseImages) {
+                $imgLnk = $shell.CreateShortcut($imgLnkPath)
+                $imgLnk.TargetPath = Join-Path $InstallDir 'START-WITH-IMAGES.bat'
+                $imgLnk.WorkingDirectory = $InstallDir
+                $imgLnk.Description = 'Qwen4 + Open WebUI with image generation (ComfyUI, Z-Image Turbo)'
+                if (Test-Path $icon) { $imgLnk.IconLocation = "$icon,0" }
+                $imgLnk.Save()
+                Write-Good 'Desktop shortcut: "Qwen4 Open WebUI + Images"'
+            }
+            elseif (Test-Path $imgLnkPath) { Remove-Item $imgLnkPath -Force }
         }
         catch {
             Write-Note "Could not create the desktop shortcut: $($_.Exception.Message)"
@@ -1179,11 +1409,32 @@ $SavedBudget = if ($ThinkingBudget -ge 0) { $ThinkingBudget } elseif ($null -ne 
 $ModelQuant = if ($Quant) { $Quant } elseif (Get-SavedSetting 'quant') { [string](Get-SavedSetting 'quant') } else { '' }
 $WebUIChoice = if ($OpenWebUIVersion) { $OpenWebUIVersion.Trim().TrimStart('v') } elseif (Get-SavedSetting 'open_webui_choice') { [string](Get-SavedSetting 'open_webui_choice') } else { '' }
 if ($WebUIChoice -eq 'default' -or $WebUIChoice -eq "$OpenWebUILine") { $WebUIChoice = '' }
+$SavedImages = Get-SavedSetting 'image_gen'
+$UseImages = if ($ImageGen) { $true } elseif ($NoImageGen) { $false } elseif ($null -ne $SavedImages) { [bool]$SavedImages } else { $null }
+$ImgReserveGB = if ($ImageVram -gt 0) { $ImageVram } elseif (Get-SavedSetting 'image_vram') { [int](Get-SavedSetting 'image_vram') } else { $ImageSpec.ReserveGB }
+$ImgPort = if ($ComfyPort -gt 0) { $ComfyPort } elseif (Get-SavedSetting 'comfy_port') { [int](Get-SavedSetting 'comfy_port') } else { $ImageSpec.Port }
+if ($null -eq $UseImages) {
+    # Not chosen yet: ask once (no questions with -Yes, and none on -Update).
+    $UseImages = $false
+    if (-not $Yes -and -not $Update) {
+        Write-Host ''
+        Write-Host '   Image generation (optional): ComfyUI with Z-Image Turbo, used from Open WebUI.'
+        Write-Host '   About 20 GB on disk. START-WITH-IMAGES.bat then runs it beside Qwen4, which'
+        Write-Host '   writes a little slower while it leaves room on the GPU. START.bat stays as it is.'
+        $answer = Read-Choice '  Add image generation? (y/n)' @('y', 'n', 'yes', 'no') 'n'
+        $UseImages = ($answer -like 'y*')
+    }
+}
+if ($UseImages -and ($ImgPort -eq $WebPort -or $ImgPort -eq $ServerPort)) {
+    Stop-Install "ComfyUI cannot use port $ImgPort, which Open WebUI or llama-server uses. Pick another with -ComfyPort."
+}
 
 # Updating files in use fails half-way: make sure it is not running.
-foreach ($p in $WebPort, $ServerPort) {
+$checkPorts = @($WebPort, $ServerPort)
+if ($UseImages) { $checkPorts += $ImgPort }
+foreach ($p in $checkPorts) {
     if (Test-PortInUse $p) {
-        Stop-Install "Port $p is in use. If Qwen4 + Open WebUI is running, close its window (START.bat) first. Otherwise another program uses it: pick other ports with -Port and -LlamaPort."
+        Stop-Install "Port $p is in use. If Qwen4 + Open WebUI is running, close its window (START.bat) first. Otherwise another program uses it: pick other ports with -Port, -LlamaPort and -ComfyPort."
     }
 }
 
@@ -1309,6 +1560,15 @@ $la += @('--jinja',
     '--top-k', (Format-Num $Sampling.top_k), '--min-p', (Format-Num $Sampling.min_p),
     '--presence-penalty', (Format-Num $Sampling.presence_penalty))
 
+# --- Image generation (optional) ------------------------------------------
+$imagesCfg = $null
+if ($UseImages) {
+    $imagesCfg = Install-ImageGen
+}
+elseif ($NoImageGen -and (Test-Path (Join-Path $InstallDir 'comfyui'))) {
+    Write-Note "Image generation is off. Its files stay in $InstallDir\comfyui (about 20 GB): delete that folder to free the space, or use -ImageGen to switch it back on."
+}
+
 $Email = if ($AdminEmail) { $AdminEmail.Trim().ToLowerInvariant() } elseif (Get-SavedSetting 'admin_email') { [string](Get-SavedSetting 'admin_email') } else { 'admin@localhost' }
 if ($Email -notmatch '^[^@\s]+@[^@\s]+$') { Stop-Install "'$Email' is not an e-mail address. Use something like admin@localhost." }
 
@@ -1325,6 +1585,7 @@ $config = [ordered]@{
     webui_name   = 'Qwen4'
     open_browser = $DoOpenBrowser
 }
+if ($imagesCfg) { $config['images'] = $imagesCfg }
 Write-Utf8NoBom $ConfigPath ($config | ConvertTo-Json -Depth 5)
 Write-Good "Settings written to $ConfigPath"
 
@@ -1347,6 +1608,7 @@ else {
 Write-Step 'Creating launchers'
 Write-Launchers
 Write-Good 'START.bat, RESET-PASSWORD.bat, UPDATE.bat, INSTALL-or-change-settings.bat'
+if ($UseImages) { Write-Good 'START-WITH-IMAGES.bat (Qwen4 + Open WebUI + ComfyUI)' }
 
 Write-Step 'Network access'
 $firewallRule = Get-SavedSetting 'firewall_rule'
@@ -1380,6 +1642,9 @@ $stateOut = [ordered]@{
     llama_cpp         = $LlamaCppTag
     admin_email       = $Email
     firewall_rule     = $firewallRule
+    image_gen         = [bool]$UseImages
+    image_vram        = $(if ($ImageVram -gt 0) { $ImageVram } else { Get-SavedSetting 'image_vram' })
+    comfy_port        = $(if ($ComfyPort -gt 0) { $ComfyPort } else { Get-SavedSetting 'comfy_port' })
     model             = [ordered]@{
         file           = $model.File
         parts          = $partNames
@@ -1409,6 +1674,10 @@ Write-Host ("             vision {0}, {1}" -f $visionText, $budgetText)
 Write-Host "   Open WebUI $WebUIVersion"
 Write-Host ''
 Write-Host "   Start:    $InstallDir\START.bat  (or the desktop shortcut). Keep its window open."
+if ($UseImages) {
+    Write-Host "             With image generation: START-WITH-IMAGES.bat (Qwen4 leaves $ImgReserveGB GB of VRAM free;"
+    Write-Host '             in a chat, open + and switch on Image, then ask for a picture).'
+}
 Write-Host "   Then open http://127.0.0.1:$WebPort in a browser (nothing opens by itself)."
 if (-not $IsLocalOnly) { Write-Host '             Other devices: the "On your network" address that START.bat shows.' }
 Write-Host "   Sign in:  $Email"
@@ -1424,5 +1693,6 @@ Write-Host ''
 
 if (-not $Yes) {
     $go = Read-Choice '  Start it now? (y/n)' @('y', 'n', 'yes', 'no') 'y'
-    if ($go -like 'y*') { Start-Process -FilePath (Join-Path $InstallDir 'START.bat') -WorkingDirectory $InstallDir }
+    $startBat = if ($UseImages) { 'START-WITH-IMAGES.bat' } else { 'START.bat' }
+    if ($go -like 'y*') { Start-Process -FilePath (Join-Path $InstallDir $startBat) -WorkingDirectory $InstallDir }
 }

@@ -21,10 +21,11 @@ A one-click build that runs the abliterated (uncensored) **Qwen4-35B-A3B** on a 
    - Python and Open WebUI, about 3 GB.
    - llama.cpp, about 0.7 GB.
    - Qwen4, about 37 GB. If TextGen5090 already has Qwen4, the installer links those files instead and downloads nothing.
+   - Only if you want it: image generation, about 20 GB more. The installer asks **Add image generation? (y/n)**; see *Making pictures* below.
 
    Near the end it does three things:
    - It asks you to **choose a password**. You sign in as **`admin@localhost`** with that password.
-   - It starts Open WebUI once to create your account and four presets. This takes 1-3 minutes.
+   - It starts Open WebUI once to create your account and five presets. This takes 1-3 minutes.
    - It asks Windows for permission to **add a firewall rule**, so your phone and laptop can connect. Click **Yes**.
 4. Start it with the **"Qwen4 Open WebUI"** desktop shortcut, or with `E:\Software\Qwen4-OpenWebUI\START.bat`. **Keep that window open.** When everything is loaded, it prints:
    ```
@@ -49,7 +50,7 @@ If Windows SmartScreen says "Windows protected your PC", click **More info > Run
 
 ## Using it
 
-**Pick a preset** in the model menu at the top of a chat. The installer creates four:
+**Pick a preset** in the model menu at the top of a chat. The installer creates five:
 
 | Preset | What it does | Use it for |
 |---|---|---|
@@ -57,17 +58,39 @@ If Windows SmartScreen says "Windows protected your PC", click **More info > Run
 | **Qwen4 abliterated - Precise** | Thinks first, temperature 0.6. | **Webpages, code**, maths, exact answers. |
 | **Qwen4 abliterated - Quick** | Thinks briefly (reasoning effort *low*). | Faster answers that still reason. |
 | **Qwen4 abliterated - No thinking** | Answers at once, with Qwen's non-thinking settings (temperature 0.7, top_p 0.8, presence penalty 1.5). | Quick replies. It also writes the chat titles. |
+| **Qwen4 abliterated - Roleplay** | Answers at once and stays in character, with its own story prompt and livelier settings (see *Roleplay and stories*). | Roleplay, stories, characters. |
 
-- **Straight answers:** every preset has a short **system prompt** that tells Qwen4 to answer the question you asked, in plain words, with no warnings and no explaining what a word means or where it comes from. Without it the abliterated model often dodges a touchy or slang question, for example by giving the Latin origin of a crude word instead of answering. Change or remove the prompt under *Workspace > Models*: edit the preset, change *System Prompt*, then click *Save & Update*. Each preset has its own prompt.
+- **Straight answers:** every preset except Roleplay has a short **system prompt** that tells Qwen4 to answer the question you asked, in plain words, with no warnings and no explaining what a word means or where it comes from. Without it the abliterated model often dodges a touchy or slang question, for example by giving the Latin origin of a crude word instead of answering. Change or remove the prompt under *Workspace > Models*: edit the preset, change *System Prompt*, then click *Save & Update*. Each preset has its own prompt.
 - **The thinking** shows as a fold-out (*Thought for 12 seconds*) above each answer. It is capped at 16,384 tokens; then Qwen4 is told to answer. Change the cap with `INSTALL-or-change-settings.bat -ThinkingBudget 32768`, or `0` for no cap.
 - **Images:** drag a photo, screenshot or scanned page into the chat box. Small images are enlarged first, so small text and icons come out right. For dense pages and full-page screenshots, `START.bat --image-max-tokens 4096` reads big images with nearly twice the pixels (the default is 2116 image tokens). It needs more VRAM; if `START.bat` then runs out of memory, leave it off.
 - **Web search:** switch on **Web Search** in the chat box's menu. It uses DuckDuckGo, with no account or key. Only the search words leave your PC.
 - **Documents:** drop a PDF or text file into the chat, or build a Knowledge base under *Workspace > Knowledge*. The first time, Open WebUI downloads a small model (about 90 MB) for searching documents.
-- **Tools:** Open WebUI 0.14 lets the model use tools by itself: the time, your files and knowledge, past chats, memory, notes, web search and code. Tools meant for teams and automation are switched off in the presets. *Ask the user first* is also off, so a long answer isn't stopped for questions. Change a preset's tools under *Workspace > Models*: edit the preset, then go to *Builtin Tools*.
+- **Tools:** Open WebUI 0.14 lets the model use tools by itself: the time, your files and knowledge, memory, web search and code. Every tool a preset has is described to Qwen4 with every message, which costs time on each reply, so the presets keep only these. Past-chat search, notes, and the tools meant for teams and automation are off. *Ask the user first* is also off, so a long answer isn't stopped for questions. Change a preset's tools under *Workspace > Models*: edit the preset, then go to *Builtin Tools*.
 - **More people:** sign-ups are off. To add family members, open *User Management* in the user menu (bottom left) and click **Add User**. They get their own chats.
 - **Settings you change in Open WebUI** (the *System*, *AI* and *Capabilities* parts of *Settings*) are kept, and win over the installer's defaults. The one exception is the connection to llama-server, which `START.bat` keeps pointing at the right port.
 
 Tags, follow-up suggestions and autocomplete are off. llama.cpp answers one request at a time, so they would make you wait after every reply. Turn them on under *Settings > System Model* if you want them.
+
+### Roleplay and stories
+
+Use the **Roleplay** preset. Its system prompt tells Qwen4 to play the characters and narrate, stay in character, skip warnings and summaries, and never act or speak for your character. It doesn't think first, so replies start at once, and its settings make the writing more varied than the assistant presets do.
+
+- **Set the scene** in your first message: the characters, the place, and who you play.
+- **Characters you keep:** in *Workspace > Models*, open the **...** menu of *Qwen4 abliterated - Roleplay* and choose **Clone**. In the copy, change the name, and add your character at the end of the *System Prompt*: looks, personality, how they talk, the setting, and who you are. Leave the text that's already there; it keeps Qwen4 in character. Click **Save & Create**, and the character appears in the model menu.
+- **Out of character:** write in (brackets) or start with `OOC:`, for example `(make the next scene shorter)`.
+- **Pictures of a scene:** with image generation installed (below), switch on **Image** in the chat's **+** menu and ask for one.
+- **Very long stories** lose detail. When that happens, start a new chat that opens with a short summary of the story so far.
+
+## Making pictures (optional)
+
+Qwen4 can make pictures in your chats with **Z-Image Turbo**, a fast image model that is good at photos and at text inside pictures. **ComfyUI** runs it on this PC.
+
+- **Add it:** answer **y** when the installer asks *Add image generation?*, or run `INSTALL-or-change-settings.bat -ImageGen` later. It downloads ComfyUI with its own Python and PyTorch, plus the Z-Image Turbo files, about 20 GB in all, into the `comfyui` folder.
+- **Start it** with **`START-WITH-IMAGES.bat`** or the *Qwen4 Open WebUI + Images* desktop shortcut, instead of `START.bat`. When the window says *Images: on*, open a chat, click **+** in the chat box, switch on **Image**, and ask, for example *draw a red fox in the snow at sunset*. Qwen4 writes the picture prompt, and the picture appears in the chat a few seconds later. The first picture after a start takes longer while the model loads.
+- **Speed:** Qwen4 alone uses most of the 32 GB. `START-WITH-IMAGES.bat` keeps 10 GB of VRAM free for pictures, so llama.cpp moves part of Qwen4 to the CPU and Qwen4 writes more slowly. `START.bat` still runs Qwen4 at full speed, and switches the Image option off. If a picture fails with *out of memory*, keep more free with `INSTALL-or-change-settings.bat -ImageVram 12`.
+- **Picture size and steps** are under *Settings > Images & Videos*. The defaults, 1024x1024 and 8 steps, are what Z-Image Turbo is made for.
+- **ComfyUI's own page** is at `http://127.0.0.1:8188`, on this PC only, if you want to build your own workflows. Pictures are saved in your chats and in `comfyui\output`.
+- **To remove it,** run `INSTALL-or-change-settings.bat -NoImageGen`, then delete the `comfyui` folder.
 
 ## Add-ons: tools, functions, skills and connectors
 
@@ -77,7 +100,7 @@ Open WebUI can do more than chat, and much of it is already in there.
 
 - **Voice:** the microphone button in the chat box types what you say. The **Voice mode** button next to it starts a spoken conversation. Speech-to-text (Whisper) runs on this PC's CPU and downloads a small model the first time. Replies are read aloud with the browser's own voices; choose one under *Settings > Audio*. Browsers allow the microphone only on this PC or over HTTPS, so from a phone at `http://<this PC's IP>:8080` voice input won't work.
 - **Notes, Calendar and Automations** are in the user menu (bottom left). An automation asks Qwen4 something on a schedule, for example a weekly summary. Switch these features on or off under *Settings > Features*.
-- **Image generation** (*Settings > Images & Videos*) needs a separate image program such as ComfyUI. Qwen4 fills most of the 5090's 32 GB. To leave room for an image model, start with `START.bat --fit-target 10240`. llama.cpp then keeps about 10 GB free by moving part of Qwen4 to the CPU, so Qwen4 gets slower. Or run the image program on another PC.
+- **Image generation:** the installer can add it for you; see *Making pictures*.
 
 **Add-ons you can install** (as the admin):
 
@@ -104,7 +127,7 @@ Open WebUI can do more than chat, and much of it is already in there.
 ## The API
 
 - **On this PC, no key:** llama-server's OpenAI-compatible API is at `http://127.0.0.1:8081/v1`, with the model `Qwen4-35B-A3B-abliterated`. It's the fastest option for scripts and apps on this PC. Any API key works. To turn thinking off per request, send `"reasoning_effort": "off"`; `"low"` and `"high"` also work.
-- **From other devices:** use Open WebUI's API with a key. Create the key in *Settings > Profile > API keys*, and set the base URL to `http://<this PC's IP>:8080/api`. Its endpoints are `/api/chat/completions` and `/api/models`. The model names are `Qwen4-35B-A3B-abliterated`, `qwen4-precise`, `qwen4-quick` and `qwen4-no-thinking`.
+- **From other devices:** use Open WebUI's API with a key. Create the key in *Settings > Profile > API keys*, and set the base URL to `http://<this PC's IP>:8080/api`. Its endpoints are `/api/chat/completions` and `/api/models`. The model names are `Qwen4-35B-A3B-abliterated`, `qwen4-precise`, `qwen4-quick`, `qwen4-no-thinking` and `qwen4-roleplay`.
 
 ## What the installer sets, and why
 
@@ -122,6 +145,8 @@ Open WebUI can do more than chat, and much of it is already in there.
 | Vision | `mmproj-Qwen4-35B-A3B-BF16.gguf` from `unsloth/Qwen4-35B-A3B-GGUF` | Its header is checked against the model before it's downloaded. |
 | Open WebUI timeout | none | Long webpages and long thinking can take minutes, and Open WebUI never cuts them off. |
 | Out of VRAM while loading | context halved, down to 16K | `START.bat` retries by itself and tells you. |
+| Roleplay preset | thinking off, temperature 0.85, top_p 0.9, top_k 40, min_p 0.05, presence penalty 1.5, DRY 0.8 | Thinking makes a story partner slow to answer and more like an assistant. A higher temperature and top_k give more varied wording, and min_p cuts off the nonsense words that would come with it. Presence penalty 1.5 is Qwen's own advice against repetition, and DRY stops the same phrases from coming back in long stories. |
+| Images (optional) | ComfyUI v0.49.2 with PyTorch for CUDA 13; Z-Image Turbo int8 (6.2 GB) with the Qwen3-4B fp8 text encoder (5.6 GB) | The files and settings of ComfyUI's official Z-Image Turbo template: 8 steps, cfg 1, sampler res_multistep, shift 3. The int8 model is half the size of the full one, so it fits next to Qwen4. `--fit-target` grows by 10 GB while ComfyUI runs. |
 
 **System RAM:** 32 GB is the comfortable minimum, because of the n-gram table (11 GB) plus Open WebUI (1-2 GB).
 
@@ -137,6 +162,9 @@ Run them with `INSTALL-or-change-settings.bat` in the install folder; they're re
 | `-Quant Q5_K_M` | Download another quant. |
 | `-DraftMax 3` / `-NoMtp` / `-Mtp` | MTP depth, MTP off, MTP back on. |
 | `-NoVision` / `-Vision` | Text only (saves about 1 GB of VRAM) / images back on. |
+| `-ImageGen` / `-NoImageGen` | Add image generation (ComfyUI + Z-Image Turbo, about 20 GB) / switch it off. |
+| `-ImageVram 12` | GB of VRAM that `START-WITH-IMAGES.bat` keeps free for pictures (default 10). |
+| `-ComfyPort 8189` | ComfyUI's port (default 8188). |
 | `-Port 8090 -LlamaPort 8091` | Open WebUI's port and llama-server's port. |
 | `-LocalOnly` / `-Lan` | This PC only / network access back on. |
 | `-OpenBrowser` / `-NoOpenBrowser` | Open the browser on this PC when it's ready (off by default). |
@@ -158,6 +186,7 @@ Close the START window and run **`UPDATE.bat`**. It fetches the newest llama.cpp
 ```
 E:\Software\Qwen4-OpenWebUI\
   START.bat                       starts llama-server and Open WebUI
+  START-WITH-IMAGES.bat           the same plus ComfyUI, for pictures (only with image generation)
   RESET-PASSWORD.bat              new password for your account
   UPDATE.bat                      newest llama.cpp and Open WebUI
   INSTALL-or-change-settings.bat  repairs the install or changes settings
@@ -166,6 +195,8 @@ E:\Software\Qwen4-OpenWebUI\
   models\                         Qwen4 (2 files), vision projector, MTP head if separate
   llama.cpp\                      llama-server.exe and the CUDA DLLs
   python\  venv\  uv\             Open WebUI's private Python
+  comfyui\                        image generation: ComfyUI (app, venv), Z-Image Turbo (models),
+                                  pictures (output) and comfyui.log
   setup\                          a copy of this folder, plus state.json
 ```
 
@@ -186,6 +217,10 @@ To **back up your chats**, copy the `data` folder while it's stopped. To **unins
 | Answers dodge the question, lecture, or explain the word instead | Abliterated models sometimes answer a safer version of the question (see *About "abliterated"*). The presets' system prompt (*Using it*, above) handles most of this. If your presets were made by an older zip, run the newest zip's `INSTALL.bat` (nothing is downloaded again): the next `START.bat` adds the prompt to every preset that has none. If it still dodges: ask again more plainly ("in plain English, what does X mean?"), try the **No thinking** preset, or press **Regenerate**. Your own instructions can go in the preset's *System Prompt* too. |
 | Only thinking, no answer | Start a new chat. If it keeps thinking for ages, use the **Quick** preset, or lower the cap with `-ThinkingBudget 8192`. |
 | "Model doesn't support images" | Vision is off. Run `INSTALL-or-change-settings.bat -Vision`. |
+| No **Image** switch in the chat's **+** menu | Start with `START-WITH-IMAGES.bat`; `START.bat` switches pictures off. If that file is missing, image generation isn't installed: run `INSTALL-or-change-settings.bat -ImageGen`. |
+| `Images: ComfyUI did not start` | The START window shows the last lines of `comfyui\comfyui.log`. Running `INSTALL-or-change-settings.bat -ImageGen` again checks and repairs ComfyUI. Qwen4 and Open WebUI keep working without pictures. |
+| A picture fails with *out of memory* | Close other GPU apps, or keep more VRAM free: `INSTALL-or-change-settings.bat -ImageVram 12`. |
+| Roleplay replies break character or are bland | Use the **Roleplay** preset, not the others: their assistant prompt pulls Qwen4 out of a story. Put the character and setting in a clone of the Roleplay preset (see *Roleplay and stories*). |
 | Much slower than 200 tokens/s | Watch Task Manager > GPU while chatting: nothing should be in *Shared GPU memory*. Set the Sysmem Fallback Policy (above) and close other GPU apps. |
 | The first start takes long | Open WebUI's first start sets up its database and downloads its document model. Later starts take about 20-40 seconds. |
 | `Drive E:\ is not available on this PC` | Choose another folder: `INSTALL.bat -InstallDir D:\Qwen4-OpenWebUI`. |
@@ -204,3 +239,5 @@ Abliteration removes the model's refusal behavior by projecting out the "refusal
 - llama.cpp: <https://github.com/ggml-org/llama.cpp>. Flags (`--reasoning-budget`, `--logit-bias`, `--fit`, MTP) were read from `common/arg.cpp` and the server source; the image-token limits from `tools/mtmd/mtmd-model.cpp`.
 - Open WebUI: <https://github.com/open-webui/open-webui> and [its environment variables](https://docs.openwebui.com/getting-started/env-configuration). The settings, first-admin creation, model presets and tool switches were read from the 0.14.0 source on PyPI.
 - uv (the private Python): <https://github.com/astral-sh/uv>.
+- Roleplay settings: Qwen's advice on presence penalty in the [Qwen4-35B-A3B model card](https://huggingface.co/Qwen/Qwen4-35B-A3B), a writing fine-tune's report that presence penalty 1.5 stops Qwen4's repetition loops ([canarybuilds](https://huggingface.co/canarybuilds/Qwen4-35B-A3B-Breakthrough-Writer-GGUF)), and llama-server's DRY sampler ([server README](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)).
+- Pictures: [ComfyUI](https://github.com/comfyanonymous/ComfyUI), its [Z-Image Turbo template](https://github.com/Comfy-Org/workflow_templates) and [model files](https://huggingface.co/Comfy-Org/Z-Image-Turbo), and [Z-Image Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) by Tongyi-MAI. Open WebUI's ComfyUI connection was read from its 0.14.0 source.

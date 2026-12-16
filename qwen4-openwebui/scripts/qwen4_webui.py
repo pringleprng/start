@@ -13,6 +13,8 @@ It runs on the Python that the installer sets up for Open WebUI. Commands:
       on this PC and, unless the install is local-only, on your network.
       Open WebUI has its own sign-in. If llama-server runs out of GPU memory
       while loading, the context is halved and it starts again.
+      --images also starts ComfyUI (when installed) for image generation and
+      keeps VRAM free for it; without it, Open WebUI's image option is off.
 
   has-account --config <config.json>
       Exit code 0 when Open WebUI already has an account.
@@ -482,7 +484,7 @@ def lan_addresses():
     return found
 
 
-def banner(cfg):
+def banner(cfg, images=None):
     port = cfg["webui_port"]
     bar = "  " + "=" * 66
     lines = ["", bar, "  Qwen4 + Open WebUI is ready. Open it in a browser:",
@@ -498,11 +500,13 @@ def banner(cfg):
     if email:
         lines.append(f"  Sign in as {email} with your password (RESET-PASSWORD.bat if forgotten).")
     lines.append(f"  API for apps on this PC, no key: http://127.0.0.1:{cfg['llama_port']}/v1")
+    if images:
+        lines.append(f"  {images}")
     lines += ["  Keep this window open. Ctrl+C stops it.", bar, ""]
     log("\n".join(lines))
 
 
-def launch(cfg, extra_args, open_browser):
+def launch(cfg, extra_args, open_browser, images=False):
     server = Path(cfg["llama_server"])
     if not server.exists():
         log(f"[launcher] {server} not found. Run INSTALL-or-change-settings.bat to download llama.cpp again.")
@@ -517,16 +521,29 @@ def launch(cfg, extra_args, open_browser):
             log("[launcher] INSTALL-or-change-settings.bat -Port 8090 -LlamaPort 8091.")
             return 1
 
+    img = cfg.get("images")
+    if images and not img:
+        log("[launcher] Image generation is not installed. Run INSTALL-or-change-settings.bat -ImageGen")
+        log("[launcher] to add it (ComfyUI with Z-Image Turbo). Starting without images.")
+        images = False
+    if images and not port_is_free(int(img["port"])):
+        log(f"[launcher] Port {img['port']} (ComfyUI) is already in use; starting without images.")
+        images = False
+
     env = clean_env()
     for key in ("LLAMA_ARG_HOST", "LLAMA_ARG_PORT", "LLAMA_ARG_API_PREFIX", "LLAMA_ARG_ALIAS"):
         env.pop(key, None)
-    args = list(cfg["llama_args"]) + filter_llama_args(extra_args)
+    base_args = list(cfg["llama_args"])
+    if images:
+        base_args = with_image_room(base_args, img.get("reserve_mb", 10240))
+    args = base_args + filter_llama_args(extra_args)
 
     sync_saved_settings(cfg)
     upgrade_presets(cfg)
+    sync_image_connection(cfg, bool(images))
     log("[launcher] Starting Open WebUI (about half a minute) and loading Qwen4 on the GPU...")
     webui = subprocess.Popen(webui_command(host, port), cwd=str(data), env=webui_env(cfg))
-    llama = None
+    llama = comfy = comfy_log = None
     interrupted = False
     try:
         for attempt in range(6):
@@ -557,10 +574,27 @@ def launch(cfg, extra_args, open_browser):
         else:
             return 1
 
+        images_line = None
+        if images:
+            # After Qwen4 has its share of the GPU, so llama.cpp's --fit sees
+            # the room it must leave.
+            log("[launcher] Starting ComfyUI for image generation...")
+            comfy, comfy_log = start_comfyui(img)
+            if comfy is not None and wait_until_ready(int(img["port"]), comfy, "/system_stats", timeout=300):
+                images_line = "Images: on. In a chat, open + and switch on Image, then ask for a picture."
+            else:
+                if comfy is not None:  # else start_comfyui said why
+                    log("[launcher] ComfyUI did not start, so image generation is off. The end of its log:")
+                    log(comfyui_log_tail(img))
+                stop_child(comfy, grace=10)
+                comfy = None
+                sync_image_connection(cfg, False)  # Open WebUI reads it live: no Image switch
+                images_line = "Images: ComfyUI did not start (see comfyui\\comfyui.log)."
+
         if not wait_until_ready(port, webui, "/health"):
             log("[launcher] Open WebUI stopped while starting. The lines above say why.")
             return 1
-        banner(cfg)
+        banner(cfg, images_line)
         if open_browser:
             webbrowser.open(f"http://127.0.0.1:{port}/")
 
@@ -571,13 +605,18 @@ def launch(cfg, extra_args, open_browser):
             if webui.poll() is not None:
                 log(f"[launcher] Open WebUI stopped (exit code {webui.returncode}); stopping llama-server too.")
                 return webui.returncode or 1
+            if comfy is not None and comfy.poll() is not None:
+                log(f"[launcher] ComfyUI stopped (exit code {comfy.returncode}); images are off until the next start.")
+                log(comfyui_log_tail(img))
+                comfy = None
+                sync_image_connection(cfg, False)
             time.sleep(0.5)
     except KeyboardInterrupt:
         interrupted = True
         log("[launcher] Stopping...")
         return 0
     finally:
-        for child in (llama, webui):
+        for child in (comfy, llama, webui):
             if child is None:
                 continue
             if interrupted:
@@ -587,6 +626,177 @@ def launch(cfg, extra_args, open_browser):
                 except (subprocess.TimeoutExpired, KeyboardInterrupt):
                     pass
             stop_child(child, grace=10)
+        if comfy_log is not None:
+            comfy_log.close()
+
+
+# ---------------------------------------------------------------------------
+# Image generation: ComfyUI with Z-Image Turbo (optional, START-WITH-IMAGES.bat)
+# ---------------------------------------------------------------------------
+IMAGE_CONNECTION_ID = "qwen4-comfyui"
+IMAGE_MODEL_NAME = "Z-Image Turbo"
+
+
+def image_workflow(img):
+    """Comfy-Org's Z-Image Turbo text-to-image template (workflow_templates,
+    image_z_image_turbo_int8) in ComfyUI's API format: 8 steps, cfg 1,
+    res_multistep, AuraFlow shift 3, no negative prompt."""
+    return {
+        "28": {"class_type": "UNETLoader", "inputs": {"unet_name": img["unet"], "weight_dtype": "default"}},
+        "30": {"class_type": "CLIPLoader", "inputs": {"clip_name": img["clip"], "type": "lumina2", "device": "default"}},
+        "29": {"class_type": "VAELoader", "inputs": {"vae_name": img["vae"]}},
+        "11": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["28", 0], "shift": 3}},
+        "27": {"class_type": "CLIPTextEncode", "inputs": {"text": "", "clip": ["30", 0]}},
+        "33": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["27", 0]}},
+        "13": {"class_type": "EmptySD3LatentImage", "inputs": {"width": 1024, "height": 1024, "batch_size": 1}},
+        "3": {"class_type": "KSampler", "inputs": {
+            "seed": 0, "steps": 8, "cfg": 1, "sampler_name": "res_multistep", "scheduler": "simple", "denoise": 1,
+            "model": ["11", 0], "positive": ["27", 0], "negative": ["33", 0], "latent_image": ["13", 0]}},
+        "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["29", 0]}},
+        "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "qwen4", "images": ["8", 0]}},
+    }
+
+
+# Which workflow inputs Open WebUI fills in from each request.
+IMAGE_WORKFLOW_NODES = [
+    {"type": "prompt", "key": "text", "node_ids": ["27"]},
+    {"type": "width", "key": "width", "node_ids": ["13"]},
+    {"type": "height", "key": "height", "node_ids": ["13"]},
+    {"type": "n", "key": "batch_size", "node_ids": ["13"]},
+    {"type": "steps", "key": "steps", "node_ids": ["3"]},
+    {"type": "seed", "key": "seed", "node_ids": ["3"]},
+]
+
+
+def image_connection(cfg):
+    """The ComfyUI connection in the shape Open WebUI 0.14 stores it
+    (utils/images/connections.py, normalize_image_connection)."""
+    img = cfg["images"]
+    return {
+        "id": IMAGE_CONNECTION_ID,
+        "name": "ComfyUI (this PC)",
+        "type": "comfyui",
+        "url": f"http://127.0.0.1:{int(img['port'])}",
+        "key": "",
+        "config": {
+            "enable": True,
+            "capabilities": {"image_generation": True, "image_edit": False},
+            "model_ids": [IMAGE_MODEL_NAME],
+            "access_grants": PUBLIC,
+            "auth_type": "none",
+            "headers": {},
+            "size": "1024x1024",
+            "edit_size": "",
+            "steps": 8,
+            "api_version": "",
+            "params": {},
+            "endpoint_method": "",
+            "workflow": json.dumps(image_workflow(img)),
+            "nodes": IMAGE_WORKFLOW_NODES,
+            "edit_workflow": "",
+            "edit_nodes": [],
+        },
+    }
+
+
+def sync_image_connection(cfg, enabled):
+    """Turns our ComfyUI connection in Open WebUI on (START-WITH-IMAGES.bat)
+    or off (START.bat), adding it the first time. Other image connections and
+    your own changes to this one (size, steps, workflow) are left alone."""
+    path = db_path(cfg)
+    if not path.exists():
+        return
+    try:
+        with sqlite3.connect(str(path), timeout=10) as conn:
+            def get(key):
+                row = conn.execute("SELECT value FROM config WHERE key = ?", (key,)).fetchone()
+                if not row:
+                    return None
+                try:
+                    return json.loads(row[0]) if isinstance(row[0], (str, bytes)) else row[0]
+                except ValueError:
+                    return None
+
+            def put(key, value):
+                text, now = json.dumps(value), int(time.time())
+                if conn.execute("UPDATE config SET value = ?, updated_at = ? WHERE key = ?",
+                                (text, now, key)).rowcount == 0:
+                    conn.execute("INSERT INTO config (key, value, updated_at) VALUES (?, ?, ?)", (key, text, now))
+
+            connections = get("images.connections")
+            if not isinstance(connections, list):
+                connections = []
+            ours = next((c for c in connections if isinstance(c, dict) and c.get("id") == IMAGE_CONNECTION_ID), None)
+            if enabled:
+                if ours is None:
+                    connections.append(image_connection(cfg))
+                else:
+                    ours["url"] = image_connection(cfg)["url"]
+                    ours.setdefault("config", {})["enable"] = True
+                put("images.connections", connections)
+                put("image_generation.enable", True)
+                if not get("image_generation.default_model"):
+                    put("image_generation.default_model", f"{IMAGE_CONNECTION_ID}:{IMAGE_MODEL_NAME}")
+            elif ours is not None and (ours.get("config") or {}).get("enable", True):
+                ours.setdefault("config", {})["enable"] = False
+                put("images.connections", connections)
+                if not any((c.get("config") or {}).get("enable", True) for c in connections
+                           if isinstance(c, dict) and c is not ours):
+                    put("image_generation.enable", False)
+            conn.commit()
+    except sqlite3.Error as exc:
+        log(f"[launcher] Could not update Open WebUI's image settings: {exc}")
+
+
+def with_image_room(args, reserve_mb):
+    """Raise llama-server's --fit-target so that much VRAM stays free for the
+    image model; llama.cpp moves a few experts of Qwen4 to the CPU for it."""
+    index, value = arg_value(args, {"--fit-target", "-fitt"})
+    try:
+        base = int(value)
+    except (TypeError, ValueError):
+        base = 1536
+    target = str(base + int(reserve_mb))
+    new = list(args)
+    if index is None:
+        return new + ["--fit-target", target]
+    if "=" in new[index]:
+        new[index] = f"{new[index].split('=', 1)[0]}={target}"
+    else:
+        new[index + 1] = target
+    return new
+
+
+def start_comfyui(img):
+    """Starts ComfyUI on 127.0.0.1 only; its output goes to comfyui.log."""
+    python, main = Path(img["python"]), Path(img["main"])
+    if not python.exists() or not main.exists():
+        log(f"[launcher] ComfyUI is not installed completely ({python if not python.exists() else main} is missing).")
+        log("[launcher] Run INSTALL-or-change-settings.bat -ImageGen to repair it. Starting without images.")
+        return None, None
+    base = Path(img["base_dir"])
+    base.mkdir(parents=True, exist_ok=True)
+    log_path = base / "comfyui.log"
+    env = clean_env()
+    env.pop("VIRTUAL_ENV", None)
+    command = [str(python), "-s", str(main), "--listen", "127.0.0.1", "--port", str(int(img["port"])),
+               "--base-directory", str(base), "--disable-auto-launch", "--disable-partner-nodes"]
+    out = open(log_path, "wb")
+    try:
+        child = subprocess.Popen(command, cwd=str(main.parent), env=env, stdout=out, stderr=subprocess.STDOUT)
+    except OSError as exc:
+        out.close()
+        log(f"[launcher] Could not start ComfyUI: {exc}")
+        return None, None
+    return child, out
+
+
+def comfyui_log_tail(img, lines=25):
+    try:
+        text = (Path(img["base_dir"]) / "comfyui.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return "\n".join(text.splitlines()[-lines:])
 
 
 # ---------------------------------------------------------------------------
@@ -607,25 +817,41 @@ DIRECT_PROMPT = (
     "word means or where it comes from unless that is what was asked, and don't add warnings, "
     "disclaimers or moral comments. If a question could mean several things, answer the most likely meaning."
 )
-PRESETS_VERSION = 2
+# Stories and roleplay: the assistant prompt above would pull Qwen4 out of
+# character, so this preset has its own.
+ROLEPLAY_ID = "qwen4-roleplay"
+ROLEPLAY_PROMPT = (
+    "You are a creative writer and roleplay partner. Play the characters and narrate the world the user "
+    "sets up, and stay in character: don't mention being an AI, don't break the fourth wall, and don't "
+    "refuse, soften or summarize the story. Dark, violent and adult themes are fine in fiction when the "
+    "story calls for them. Write vivid, natural prose with dialogue, actions, senses and the characters' "
+    "thoughts. Keep characters consistent and give them their own wants. Move the story forward, but never "
+    "speak or act for the user's character. Match the length to the moment, usually one to four paragraphs. "
+    "Text in (brackets) or starting with OOC: is the user talking to you out of character; answer that "
+    "briefly and plainly. No warnings, disclaimers or moral comments."
+)
+# Every built-in tool category Open WebUI 0.14 knows (utils/tools.py).
+BUILTIN_CATEGORIES = (
+    "automations", "calendar", "channels", "chats", "code_interpreter", "files", "image_generation",
+    "knowledge", "memory", "models", "notes", "notifications", "skills", "subagents", "tasks", "time",
+    "todos", "tools", "user_input", "users", "video_generation", "visualizations", "web_search",
+)
+# Version 3 added the Roleplay preset and switched past-chat search, notes
+# and a few team tools off in the other presets.
+PRESETS_VERSION = 3
 
 
 def presets(cfg):
     alias = cfg["alias"]
     caps = {"vision": bool(cfg.get("vision")), "file_upload": True, "web_search": True,
             "code_interpreter": True, "citations": True}
-    # Open WebUI hands the model its built-in tools with every message. These
-    # are for teams and agents, cost thousands of prompt tokens, and ask_user
-    # would stop a long answer to ask questions first. Kept: time, files,
-    # knowledge, past chats, memory, notes, web search, code.
-    builtin = {"user_input": False, "users": False, "skills": False, "tools": False, "models": False,
-               "automations": False, "calendar": False, "todos": False, "tasks": False}
+    builtin = general_builtin_tools()
 
-    def entry(model_id, name, description, params, base=alias):
+    def entry(model_id, name, description, params, base=alias, system=DIRECT_PROMPT, tools=builtin):
         return {
             "id": model_id, "base_model_id": base, "name": name,
-            "meta": {"description": description, "capabilities": caps, "builtinTools": builtin},
-            "params": dict(params, system=DIRECT_PROMPT), "access_grants": PUBLIC, "is_active": True,
+            "meta": {"description": description, "capabilities": caps, "builtinTools": tools},
+            "params": dict(params, system=system), "access_grants": PUBLIC, "is_active": True,
         }
 
     # The model's own sampling (temperature 1.0, top_p 0.95, top_k 20) is set on
@@ -643,19 +869,50 @@ def presets(cfg):
         entry(NO_THINKING_ID, "Qwen4 abliterated - No thinking",
               "Answers at once, without thinking (Qwen's non-thinking settings). Also writes the chat titles.",
               {"reasoning_effort": "off", "temperature": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 1.5}),
+        # Qwen's non-thinking settings, a little warmer and wider for varied
+        # prose; presence penalty 1.5 and DRY keep long scenes from looping.
+        # Only the image tool, and only when Image is switched on in the chat.
+        entry(ROLEPLAY_ID, "Qwen4 abliterated - Roleplay",
+              "Stories and roleplay: stays in character, answers at once, varied writing. "
+              "Put a character or setting in its System Prompt (Workspace > Models).",
+              {"reasoning_effort": "off", "temperature": 0.85, "top_p": 0.9, "top_k": 40, "min_p": 0.05,
+               "presence_penalty": 1.5, "custom_params": {"dry_multiplier": 0.8}},
+              system=ROLEPLAY_PROMPT, tools=roleplay_builtin_tools()),
     ]
+
+
+def general_builtin_tools():
+    # Open WebUI hands the model its built-in tools with every message. These
+    # are for teams and agents, or rarely needed; they cost prompt tokens and
+    # invite needless tool calls, and ask_user would stop a long answer to ask
+    # questions first. Kept: time, files and knowledge, memory, web search,
+    # code and images (the last three only when switched on in the chat).
+    off = ("user_input", "users", "skills", "tools", "models", "automations", "calendar", "todos", "tasks",
+           "chats", "notes", "channels", "notifications", "subagents")
+    return {name: False for name in off}
+
+
+def roleplay_builtin_tools():
+    # Pictures, and the file tools (sent only when a file is attached to the chat).
+    return {name: name in ("image_generation", "files") for name in BUILTIN_CATEGORIES}
 
 
 def db_path(cfg):
     return Path(cfg["data_dir"]) / "webui.db"
 
 
+def presets_marker(cfg):
+    return Path(cfg["data_dir"]) / "qwen4-presets-version.txt"
+
+
 def upgrade_presets(cfg):
-    """Bring presets made by an earlier version up to date, once: add the
-    direct-answer system prompt where a preset has none. A prompt you wrote
-    yourself is kept, and one you clear later is not put back."""
+    """Bring presets made by an earlier version up to date, once. Version 2:
+    the direct-answer system prompt where a preset has none. Version 3: the
+    Roleplay preset, and the newly unused tools off in the other presets.
+    Anything you set yourself is kept, and what you remove later is not put
+    back."""
     path = db_path(cfg)
-    marker = Path(cfg["data_dir"]) / "qwen4-presets-version.txt"
+    marker = presets_marker(cfg)
     try:
         done = int(marker.read_text().strip()) if marker.exists() else 1
     except ValueError:
@@ -663,28 +920,103 @@ def upgrade_presets(cfg):
     if done >= PRESETS_VERSION or not path.exists():
         return
     ids = [cfg["alias"], "qwen4-precise", "qwen4-quick", NO_THINKING_ID]
-    changed = 0
+    prompts = tools = 0
     try:
         with sqlite3.connect(str(path), timeout=10) as conn:
             for model_id in ids:
-                row = conn.execute("SELECT params FROM model WHERE id = ?", (model_id,)).fetchone()
+                row = conn.execute("SELECT params, meta FROM model WHERE id = ?", (model_id,)).fetchone()
                 if not row:
                     continue
                 params = json.loads(row[0]) if isinstance(row[0], str) and row[0] else {}
-                if not isinstance(params, dict) or params.get("system"):
+                meta = json.loads(row[1]) if isinstance(row[1], str) and row[1] else {}
+                if not isinstance(params, dict) or not isinstance(meta, dict):
                     continue
-                params["system"] = DIRECT_PROMPT
-                conn.execute("UPDATE model SET params = ?, updated_at = ? WHERE id = ?",
-                             (json.dumps(params), int(time.time()), model_id))
-                changed += 1
+                touched = False
+                if done < 2 and not params.get("system"):
+                    params["system"] = DIRECT_PROMPT
+                    prompts += 1
+                    touched = True
+                if done < 3:
+                    current = meta.get("builtinTools") if isinstance(meta.get("builtinTools"), dict) else {}
+                    missing = {k: v for k, v in general_builtin_tools().items() if k not in current}
+                    if missing:
+                        meta["builtinTools"] = {**current, **missing}
+                        tools += 1
+                        touched = True
+                if touched:
+                    conn.execute("UPDATE model SET params = ?, meta = ?, updated_at = ? WHERE id = ?",
+                                 (json.dumps(params), json.dumps(meta), int(time.time()), model_id))
             conn.commit()
+        added = add_missing_presets(cfg) if done < 3 else []
+        if added is None:
+            return    # try again at the next start
         marker.write_text(str(PRESETS_VERSION))
     except (sqlite3.Error, ValueError, OSError) as exc:
         log(f"[launcher] Could not update the Qwen4 presets: {exc}")
         return
-    if changed:
-        log(f"[launcher] Added a direct-answer system prompt to {changed} Qwen4 preset(s)"
+    if prompts:
+        log(f"[launcher] Added a direct-answer system prompt to {prompts} Qwen4 preset(s)"
             " (edit it in Workspace > Models).")
+    if tools:
+        log(f"[launcher] Switched past-chat search and notes off in {tools} Qwen4 preset(s)"
+            " (Workspace > Models > Builtin Tools).")
+    for name in added:
+        log(f"[launcher] New preset: {name}.")
+
+
+# Runs inside Open WebUI's own code, so a new preset gets everything the
+# app's "Create model" does (history, access) without a password.
+_ADD_PRESETS = r"""
+import asyncio, json, sys
+from open_webui.models.models import Models, ModelForm
+data = json.load(sys.stdin)
+async def main():
+    made = []
+    for model in data["models"]:
+        if await Models.get_model_by_id(model["id"]):
+            continue
+        await Models.insert_new_model(ModelForm(**model), data["user_id"])
+        made.append(model["name"])
+    print("QWEN4-ADDED " + json.dumps(made), flush=True)
+asyncio.run(main())
+"""
+
+
+def add_missing_presets(cfg):
+    """Adds the presets an older install lacks. Returns their names, or None
+    if that failed (it is tried again at the next start)."""
+    path = db_path(cfg)
+    try:
+        with sqlite3.connect(str(path), timeout=10) as conn:
+            have = {row[0] for row in conn.execute("SELECT id FROM model")}
+            row = conn.execute("SELECT id FROM \"user\" WHERE role = 'admin' ORDER BY created_at LIMIT 1").fetchone()
+    except sqlite3.Error as exc:
+        log(f"[launcher] Could not read the presets: {exc}")
+        return None
+    wanted = [m for m in presets(cfg) if m["id"] not in have]
+    if not wanted:
+        return []
+    if not row:
+        return None
+    data = Path(cfg["data_dir"])
+    env = webui_env(cfg)
+    env["GLOBAL_LOG_LEVEL"] = "ERROR"
+    key_file = data / ".webui_secret_key"
+    env["WEBUI_SECRET_KEY"] = key_file.read_text().strip() if key_file.exists() else uuid.uuid4().hex
+    try:
+        done = subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", _ADD_PRESETS], cwd=str(data), env=env,
+                              input=json.dumps({"models": wanted, "user_id": row[0]}).encode(),
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"[launcher] Could not add the new presets: {exc}")
+        return None
+    text = done.stdout.decode("utf-8", "replace")
+    for line in reversed(text.splitlines()):
+        if line.startswith("QWEN4-ADDED "):
+            return json.loads(line[len("QWEN4-ADDED "):])
+    log("[launcher] Could not add the new presets; trying again at the next start:")
+    log(text.strip()[-1500:])
+    return None
 
 
 def count_users(cfg):
@@ -817,6 +1149,7 @@ def main(argv):
     parser.add_argument("files", nargs="*")
     parser.add_argument("--config", type=Path)
     parser.add_argument("--open-browser", action="store_true")
+    parser.add_argument("--images", action="store_true")
     opts = parser.parse_args(own)
 
     if opts.command == "probe":
@@ -831,7 +1164,7 @@ def main(argv):
         parser.error("--config is required")
     cfg = load_config(opts.config)
     if opts.command == "launch":
-        return launch(cfg, extra, opts.open_browser or bool(cfg.get("open_browser")))
+        return launch(cfg, extra, opts.open_browser or bool(cfg.get("open_browser")), opts.images)
     if opts.command == "has-account":
         return 0 if count_users(cfg) > 0 else 1
     if opts.command == "first-run":
