@@ -138,6 +138,7 @@ class Request:
     style: str = ""
     image_notes: str = ""        # what the picture shows (from the describe step or the user)
     n_images: int = 0            # pictures actually attached
+    action: str = ""             # the action to perform, read from an action reference picture (not part of the video)
 
     def clamp(self) -> "Request":
         self.mode = self.mode if self.mode in MODES else "I2VA"
@@ -483,6 +484,11 @@ def build_user_message(req: Request) -> str:
     out += ["", "IDEA FROM THE USER (plain language, any language):", "<<<", req.idea.strip() or "(no idea given: animate the picture naturally)", ">>>", "", "REQUIREMENTS:"]
 
     out += people_requirements(req.idea)
+    if req.action.strip():
+        who = "The people in the video" if req.mode == "T2VA" else "The people from the pictures"
+        out.append(f"- Action: {who} do this action, read from a reference picture that is not part of the video: "
+                   f"{' '.join(req.action.split())} Keep their own looks, clothes and setting; never mention or "
+                   "describe the reference picture.")
     if req.shots == "auto":
         out.append("- Shots: your choice. One continuous shot unless the idea needs cuts.")
     elif str(req.shots) == "1":
@@ -529,6 +535,17 @@ def build_user_message(req: Request) -> str:
     start = f"the exact {req.mode} instruction line" if first else "integrated_multimodal_description:"
     out += ["", f"Output only the finished H3 prompt, starting with {start}."]
     return "\n".join(out)
+
+
+ACTION_SYSTEM_PROMPT = (
+    "You read the action or pose in a reference picture so that someone else can do it in a video. Describe only "
+    "the movement: body position, what the head, arms, hands, legs and feet do, the direction and path of the "
+    "movement, gestures, contact with objects or other people, and the facial expression if it is clear. If there "
+    "are several people, say what each one does by their place in the picture (left, right, front). End with one "
+    "short sentence on how the movement most likely continues for a few seconds. Do not describe who they are, "
+    "their looks, clothing, hair, colors, the background or the setting. 2 to 4 plain sentences in English, no lists."
+)
+ACTION_MESSAGE = "Describe the action in this picture."
 
 
 DESCRIBE_SYSTEM_PROMPT = (
@@ -649,6 +666,9 @@ def rewriter_message(req: Request, extra: str = "") -> str:
         bits.append(f"Style: {req.style.strip()}.")
     if req.image_notes.strip():
         bits.append(f"The picture shows: {' '.join(req.image_notes.split())}")
+    if req.action.strip():
+        bits.append(f"The people do this action (from a reference picture that is not part of the video): "
+                    f"{' '.join(req.action.split())}")
     if extra:
         bits.append(extra)
     request = (f"task: {task}\nresolution: {req.aspect_ratio or 'adaptive'}\nduration: {int(req.duration)}s\n"
@@ -662,7 +682,11 @@ def chatml_prompt(system: str, turns: list[tuple]) -> str:
     User turns carry their picture markers already (rewriter_message)."""
     out = [f"<|im_start|>system\n{system}<|im_end|>\n"]
     for turn in turns:
-        out.append(f"<|im_start|>{'user' if turn[0] == 'user' else 'assistant'}\n{turn[1]}<|im_end|>\n")
+        text = turn[1]
+        n = int(turn[2]) if turn[0] == "user" and len(turn) > 2 else 0
+        if n and MEDIA_MARKER not in text:   # a plain request with pictures (describe, action): pictures first
+            text = f"{MEDIA_MARKER}\n" * n + text
+        out.append(f"<|im_start|>{'user' if turn[0] == 'user' else 'assistant'}\n{text}<|im_end|>\n")
     return "".join(out) + "<|im_start|>assistant\n"
 
 

@@ -101,7 +101,7 @@ class Rewriter(unittest.TestCase):
 
     def test_chat_layout(self):
         text = core.chatml_prompt("SYS", [("user", "hi", 1), ("assistant", "out"), ("user", "fix", 0)])
-        self.assertEqual(text, "<|im_start|>system\nSYS<|im_end|>\n<|im_start|>user\nhi<|im_end|>\n"
+        self.assertEqual(text, "<|im_start|>system\nSYS<|im_end|>\n<|im_start|>user\n<__media__>\nhi<|im_end|>\n"
                                "<|im_start|>assistant\nout<|im_end|>\n<|im_start|>user\nfix<|im_end|>\n"
                                "<|im_start|>assistant\n")
 

@@ -808,7 +808,7 @@ def _images_for(mode, img1, img2):
 
 
 def _request(mode_label, idea, duration, aspect, shots, camera, amplitude, speed, dialogue, dialogue_language,
-             music, music_text, silent, style, notes, n_images):
+             music, music_text, silent, style, notes, n_images, action=""):
     mode = MODE_BY_LABEL.get(mode_label, "I2VA")
     return core.Request(
         mode=mode, idea=idea or "", duration=duration, aspect_ratio=aspect,
@@ -816,7 +816,7 @@ def _request(mode_label, idea, duration, aspect, shots, camera, amplitude, speed
         camera="auto" if str(camera).startswith("Auto") else camera,
         amplitude=amplitude, speed=speed, dialogue=dialogue or "", dialogue_language=dialogue_language or "",
         music=MUSIC_BY_LABEL.get(music, "none"), music_text=music_text or "", silent=bool(silent), style=style or "",
-        image_notes=notes or "", n_images=n_images,
+        image_notes=notes or "", n_images=n_images, action=action or "",
     ).clamp()
 
 
@@ -880,8 +880,47 @@ def done_status(issues, found):
     return "✅ Done."
 
 
+def read_action(img):
+    """Yields (action, status): the action in an action reference picture, in words (it is not part of the video:
+    H3 gets only Picture 1, so the action goes into the prompt as text)."""
+    _stop.clear()
+    if img is None:
+        yield gr.update(), "❌ Add the action picture first."
+        return
+    cfg = dict(_cfg(), thinking="off", temperature=0.3)
+    try:
+        encoded = [_image_data_uri(img, params["max_image_side"])]
+        text, last = "", 0.0
+        for _, text in _stream(core.ACTION_SYSTEM_PROMPT, [("user", core.ACTION_MESSAGE, 1)], encoded, cfg):
+            if time.time() - last > 0.2:
+                last = time.time()
+                yield core.split_reasoning(text)[1].strip(), "⏳ Reading the action…"
+        yield core.split_reasoning(text)[1].strip(), "⏹ Stopped." if _stop.is_set() else "✅ Action read; edit it if needed."
+    except H3Error as exc:
+        yield gr.update(), f"❌ {exc}"
+    except Exception as exc:
+        logger.exception("H3: reading the action failed")
+        yield gr.update(), f"❌ {type(exc).__name__}: {exc}"
+
+
 def generate(mode_label, img1, img2, idea, duration, aspect, shots, camera, amplitude, speed, dialogue,
-             dialogue_language, music, music_text, silent, style, notes):
+             dialogue_language, music, music_text, silent, style, notes, action_img=None, action=""):
+    """Yields (prompt, first answer, report, status, action)."""
+    keep = gr.update()
+    action = (action or "").strip()
+    if action_img is not None and not action:
+        # read the action picture first; its words go into the request
+        for action, status in read_action(action_img):
+            yield keep, keep, "", status, action
+        if not isinstance(action, str) or not action.strip() or status.startswith(("❌", "⏹")):
+            return
+    for out in _generate(mode_label, img1, img2, idea, duration, aspect, shots, camera, amplitude, speed, dialogue,
+                         dialogue_language, music, music_text, silent, style, notes, action):
+        yield (*out, keep)
+
+
+def _generate(mode_label, img1, img2, idea, duration, aspect, shots, camera, amplitude, speed, dialogue,
+              dialogue_language, music, music_text, silent, style, notes, action=""):
     """Yields (prompt, first answer, report, status)."""
     _stop.clear()
     cfg = _cfg()
@@ -898,8 +937,8 @@ def generate(mode_label, img1, img2, idea, duration, aspect, shots, camera, ampl
     blind = bool(images and cfg["backend"] == "textgen" and shared.model is not None
                  and not getattr(shared, "is_multimodal", False))
     req = _request(mode_label, idea, duration, aspect, shots, camera, amplitude, speed, dialogue, dialogue_language,
-                   music, music_text, silent, style, notes, 0 if blind else len(images))
-    stop_reason = core.blocked_reason(f"{idea or ''} {dialogue or ''}")
+                   music, music_text, silent, style, notes, 0 if blind else len(images), action)
+    stop_reason = core.blocked_reason(f"{idea or ''} {dialogue or ''} {action or ''}")
     if stop_reason:
         yield keep, keep, "", f"❌ {stop_reason}"
         return
@@ -1250,6 +1289,15 @@ def ui():
                 camera = gr.Dropdown(["Auto"] + list(core.CAMERA_MOVES), value="Static Shot", label="Camera")
                 amplitude = gr.Dropdown(["auto", "small", "medium", "large"], value="auto", label="Amplitude")
                 speed = gr.Dropdown(["auto", "slow", "normal", "fast"], value="auto", label="Speed")
+            with gr.Accordion("Action from a picture", open=False):
+                with gr.Row():
+                    action_img = gr.Image(type="pil", label="Action reference", sources=["upload", "clipboard"],
+                                          height=200)
+                    with gr.Column():
+                        action = gr.Textbox(label="Action (read from the picture; edit it if needed)", lines=5,
+                                            placeholder="Generate reads it from the picture, or press Read")
+                        read_btn = gr.Button("👁 Read", size="sm")
+                action_status = gr.Markdown("")
             with gr.Accordion("Sound, dialogue, style", open=False):
                 dialogue = gr.Textbox(label="Dialogue (word for word)", lines=2,
                                       placeholder="Woman: I get off at the next station.")
@@ -1289,16 +1337,21 @@ def ui():
 
     request_inputs = [mode, img1, img2, idea, duration, aspect, shots, camera, amplitude, speed, dialogue,
                       dialogue_language, music, music_text, silent, style, notes]
+    # a new action picture needs reading again
+    action_img.upload(lambda: "", None, action, queue=False)
+    action_img.clear(lambda: "", None, action, queue=False)
     save = history("i2v", {"mode": mode, "idea": idea, "duration": duration, "shots": shots, "aspect": aspect,
                            "camera": camera, "amplitude": amplitude, "speed": speed, "dialogue": dialogue,
                            "dialogue_language": dialogue_language, "music": music, "music_text": music_text,
-                           "silent": silent, "style": style, "notes": notes, "prompt": prompt, "first": first},
-                   {"picture1": img1, "picture2": img2})
-    generate_btn.click(generate, request_inputs, [prompt, first, report, status]).then(
+                           "silent": silent, "style": style, "notes": notes, "action": action, "prompt": prompt,
+                           "first": first},
+                   {"picture1": img1, "picture2": img2, "action": action_img})
+    generate_btn.click(generate, request_inputs + [action_img, action], [prompt, first, report, status, action]).then(
         save, save.inputs, None, queue=False).then(model_status, None, status_model, queue=False)
     describe_btn.click(describe, [mode, img1, img2], [notes, describe_status]).then(save, save.inputs, None,
                                                                                     queue=False)
     clear_notes.click(lambda: "", None, notes, queue=False)
+    read_btn.click(read_action, action_img, [action, action_status]).then(save, save.inputs, None, queue=False)
     stop_btn.click(stop, None, None, queue=False)
     recheck_btn.click(recheck, [prompt] + request_inputs, [prompt, report]).then(save, save.inputs, None,
                                                                                  queue=False)
