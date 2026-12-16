@@ -105,28 +105,28 @@ def pick_inkling(models: list[str], mmprojs: list[str]) -> tuple[str, str]:
 # Ready model choices: each model with its own vision file (full precision) and settings
 # --------------------------------------------------------------------------------------
 
-# The small ones load completely onto the GPU at a fixed size (about 8-9 GB with vision and context),
+# The small ones load completely onto the GPU at a fixed size (Q4 with full-precision vision: about 7.5 GB),
 # so Fooocus keeps the rest. "rules" models get the tab's own rules; the H3 Rewriter gets the exact
 # instructions it was trained on. bazzite/install.py has the same list (MODEL_PRESETS) for downloading.
 _HUIHUI = "mradermacher/Huihui-Qwen3-VL-8B-Instruct-abliterated-GGUF"
 MODEL_PRESETS = {
     "qwen35-rana": {
-        "label": "Qwen3.5-9B RANA abliterated", "note": "Qwen3.5-9B with its refusals removed (RANA). Sees pictures well; all on the GPU, about 8-9 GB.", "repo": "abliterant/Qwen3.5-9B-RANA-abliterated-GGUF",
-        "model": "Qwen3.5-9B-RANA-abliterated-Q5_K_M.gguf", "family": "Qwen3.5-9B-RANA-abliterated",
+        "label": "Qwen3.5-9B RANA abliterated", "note": "Qwen3.5-9B with its refusals removed (RANA). Sees pictures well; all on the GPU, about 7.5 GB.", "repo": "abliterant/Qwen3.5-9B-RANA-abliterated-GGUF",
+        "model": "Qwen3.5-9B-RANA-abliterated-Q4_K_M.gguf", "family": "Qwen3.5-9B-RANA-abliterated",
         "mmproj": "mmproj-Qwen3.5-9B-RANA-abliterated-BF16.gguf", "style": "rules", "gpu": "all", "ctx": 12288},
     "qwen35-heretic": {
-        "label": "Qwen3.5-9B heretic v2", "note": "Qwen3.5-9B decensored with Heretic. Sees pictures well; all on the GPU, about 8-9 GB.", "repo": "mradermacher/Qwen3.5-9B-heretic-v2-GGUF",
-        "model": "Qwen3.5-9B-heretic-v2.Q5_K_M.gguf", "family": "Qwen3.5-9B-heretic-v2",
+        "label": "Qwen3.5-9B heretic v2", "note": "Qwen3.5-9B decensored with Heretic. Sees pictures well; all on the GPU, about 7.5 GB.", "repo": "mradermacher/Qwen3.5-9B-heretic-v2-GGUF",
+        "model": "Qwen3.5-9B-heretic-v2.Q4_K_M.gguf", "family": "Qwen3.5-9B-heretic-v2",
         "mmproj": "Qwen3.5-9B-heretic-v2.mmproj-f16.gguf", "style": "rules", "gpu": "all", "ctx": 12288},
     "qwen3vl-abliterated": {
-        "label": "Qwen3-VL-8B abliterated", "note": "Qwen's vision model with its refusals removed (Huihui). Strongest at reading pictures; all on the GPU, about 8-9 GB.", "repo": _HUIHUI,
-        "model": "Huihui-Qwen3-VL-8B-Instruct-abliterated.Q5_K_M.gguf",
+        "label": "Qwen3-VL-8B abliterated", "note": "Qwen's vision model with its refusals removed (Huihui). Strongest at reading pictures; all on the GPU, about 7.5 GB.", "repo": _HUIHUI,
+        "model": "Huihui-Qwen3-VL-8B-Instruct-abliterated.Q4_K_M.gguf",
         "family": "Huihui-Qwen3-VL-8B-Instruct-abliterated",
         "mmproj": "Huihui-Qwen3-VL-8B-Instruct-abliterated.mmproj-f16.gguf", "style": "rules", "gpu": "all",
         "ctx": 12288},
     "h3-rewriter-8b": {
-        "label": "MiniMax H3 Rewriter 8B (on the uncensored Qwen3-VL-8B)", "note": "The MiniMax H3 Rewriter LoRA (trained on H3 prompts) on the uncensored Qwen3-VL-8B, with the instructions it was trained on. All on the GPU, about 9 GB. H3 tabs only (not Fooocus).", "repo": _HUIHUI,
-        "model": "Huihui-Qwen3-VL-8B-Instruct-abliterated.Q5_K_M.gguf",
+        "label": "MiniMax H3 Rewriter 8B (on the uncensored Qwen3-VL-8B)", "note": "The MiniMax H3 Rewriter LoRA (trained on H3 prompts) on the uncensored Qwen3-VL-8B, with the instructions it was trained on. All on the GPU, about 7 GB. H3 tabs only (not Fooocus).", "repo": _HUIHUI,
+        "model": "Huihui-Qwen3-VL-8B-Instruct-abliterated.Q4_K_M.gguf",
         "family": "Huihui-Qwen3-VL-8B-Instruct-abliterated",
         "mmproj": "Huihui-Qwen3-VL-8B-Instruct-abliterated.mmproj-f16.gguf",
         "lora_repo": "pytraveler/MiniMax-H3-Prompt-Rewriter-LoRA-8B-GGUF",

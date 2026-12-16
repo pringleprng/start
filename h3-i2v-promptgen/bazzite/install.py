@@ -69,13 +69,13 @@ DEFAULT_REPO = "Abiray/Inkling-2-Mini-Uncensored-GGUF"
 # key: (repo, model file, vision file, LoRA repo, LoRA file)
 _HUIHUI = "mradermacher/Huihui-Qwen3-VL-8B-Instruct-abliterated-GGUF"
 MODEL_PRESETS = {
-    "qwen35-rana": ("abliterant/Qwen3.5-9B-RANA-abliterated-GGUF", "Qwen3.5-9B-RANA-abliterated-Q5_K_M.gguf",
+    "qwen35-rana": ("abliterant/Qwen3.5-9B-RANA-abliterated-GGUF", "Qwen3.5-9B-RANA-abliterated-Q4_K_M.gguf",
                     "mmproj-Qwen3.5-9B-RANA-abliterated-BF16.gguf", "", ""),
-    "qwen35-heretic": ("mradermacher/Qwen3.5-9B-heretic-v2-GGUF", "Qwen3.5-9B-heretic-v2.Q5_K_M.gguf",
+    "qwen35-heretic": ("mradermacher/Qwen3.5-9B-heretic-v2-GGUF", "Qwen3.5-9B-heretic-v2.Q4_K_M.gguf",
                        "Qwen3.5-9B-heretic-v2.mmproj-f16.gguf", "", ""),
-    "qwen3vl-abliterated": (_HUIHUI, "Huihui-Qwen3-VL-8B-Instruct-abliterated.Q5_K_M.gguf",
+    "qwen3vl-abliterated": (_HUIHUI, "Huihui-Qwen3-VL-8B-Instruct-abliterated.Q4_K_M.gguf",
                             "Huihui-Qwen3-VL-8B-Instruct-abliterated.mmproj-f16.gguf", "", ""),
-    "h3-rewriter-8b": (_HUIHUI, "Huihui-Qwen3-VL-8B-Instruct-abliterated.Q5_K_M.gguf",
+    "h3-rewriter-8b": (_HUIHUI, "Huihui-Qwen3-VL-8B-Instruct-abliterated.Q4_K_M.gguf",
                        "Huihui-Qwen3-VL-8B-Instruct-abliterated.mmproj-f16.gguf",
                        "pytraveler/MiniMax-H3-Prompt-Rewriter-LoRA-8B-GGUF",
                        "MiniMax-H3-Prompt-Rewriter-LoRA-8B-Q8_0.gguf"),
@@ -722,6 +722,24 @@ def install_presets(user_data: Path, keys: list[str]) -> None:
             raise InstallError(f"{name} is not in {repo} any more ({_quant_names(files)} are); "
                                "run the setup script from the latest version")
         download(f"{HF}/{repo}/resolve/main/{name}?download=true", dest, sizes.get(name))
+    remove_replaced(user_data)
+
+
+# earlier versions of the model list downloaded the Q5 files; the Q4 files (same models, about 1 GB smaller, so
+# they fit on the GPU next to Fooocus) replace them once they are there
+REPLACED = {
+    "models/Qwen3.5-9B-RANA-abliterated-Q5_K_M.gguf": "models/Qwen3.5-9B-RANA-abliterated-Q4_K_M.gguf",
+    "models/Qwen3.5-9B-heretic-v2.Q5_K_M.gguf": "models/Qwen3.5-9B-heretic-v2.Q4_K_M.gguf",
+    "models/Huihui-Qwen3-VL-8B-Instruct-abliterated.Q5_K_M.gguf":
+        "models/Huihui-Qwen3-VL-8B-Instruct-abliterated.Q4_K_M.gguf",
+}
+
+
+def remove_replaced(user_data: Path) -> None:
+    for old, new in REPLACED.items():
+        if (user_data / new).exists() and (user_data / old).exists():
+            (user_data / old).unlink()
+            say(f"  ✓ removed {Path(old).name} (replaced by {Path(new).name})")
 
 
 # --------------------------------------------------------------------------------------

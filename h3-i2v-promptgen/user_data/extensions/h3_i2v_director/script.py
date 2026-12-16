@@ -433,10 +433,11 @@ LOW_VRAM_STEPS = (
     {"ubatch_size": 256, "cpu_moe": True, "flags": ["--no-op-offload"]},
 )
 # the same for a model that normally sits wholly on the GPU: smaller buffers, then part of it in RAM
-ALL_GPU_STEPS = (
+ALL_GPU_STEPS = (   # the prompt is still read on the GPU (no --no-op-offload: that made it 20x slower)
     {"ubatch_size": 256, "cpu_moe": False, "flags": []},
-    {"ubatch_size": 256, "cpu_moe": False, "flags": ["--no-op-offload"], "fit": True},
+    {"ubatch_size": 512, "cpu_moe": False, "flags": [], "fit": True},
 )
+ALL_GPU_UBATCH = 512   # the small models' prompt-reading batch: a smaller GPU buffer than TextGen's 1024, as fast
 
 
 def _attempt(model, mmproj, profile, budget, step=None, lora="", all_gpu=False, ctx=None):
@@ -447,6 +448,7 @@ def _attempt(model, mmproj, profile, budget, step=None, lora="", all_gpu=False, 
     args = sysinfo.load_args(mmproj, ctx or params["ctx_size"], margin)
     if all_gpu:
         args["gpu_layers"] = 999   # TextGen: --gpu-layers 999 --fit off: every layer on the GPU, a fixed size
+        args["ubatch_size"] = ALL_GPU_UBATCH
     if step:
         args.update(ubatch_size=step["ubatch_size"], cpu_moe=step["cpu_moe"])
     where = "all on the GPU" if all_gpu else f"profile {profile}, leaving {margin} MiB of VRAM free"

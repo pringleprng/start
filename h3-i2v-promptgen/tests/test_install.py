@@ -433,3 +433,28 @@ class Cleanup(unittest.TestCase):
         self.assertFalse(any(f.endswith(".yaml") for f in inst.H3_FILES))
         for f in inst.H3_FILES:
             self.assertTrue((Path(__file__).resolve().parents[1] / f).exists(), f)
+
+
+class SmallerModels(unittest.TestCase):
+    """The model list's Q4 files replace the Q5 ones earlier versions downloaded, never before they are there."""
+
+    def test_old_quant_goes_only_when_the_new_one_is_there(self):
+        import contextlib
+        import io
+        ud = Path(tempfile.mkdtemp())
+        (ud / "models").mkdir()
+        for old in inst.REPLACED:
+            (ud / old).write_text("q5")
+        new = next(iter(inst.REPLACED.values()))
+        (ud / new).write_text("q4")
+        with contextlib.redirect_stdout(io.StringIO()):
+            inst.remove_replaced(ud)
+        first, *rest = inst.REPLACED
+        self.assertFalse((ud / first).exists())
+        self.assertTrue(all((ud / old).exists() for old in rest))      # their Q4 is not there yet
+
+    def test_the_list_uses_q4(self):
+        for repo, model, mmproj, _lr, _l in inst.MODEL_PRESETS.values():
+            self.assertIn("Q4_K_M", model)
+            self.assertRegex(mmproj.lower(), "bf16|f16")              # full-precision vision stays
+            self.assertIn("models/" + model, inst.REPLACED.values())

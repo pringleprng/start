@@ -41,8 +41,8 @@ class ModelList(unittest.TestCase):
     def test_each_model_gets_the_vision_file_made_for_it(self):
         pairs = {"Inkling-2-Mini-Uncensored-Q4_K_S.gguf": "mmproj-Inkling-2-Mini-Uncensored-BF16.gguf",
                  "Qwen3.5-9B-RANA-abliterated-Q6_K.gguf": "mmproj-Qwen3.5-9B-RANA-abliterated-BF16.gguf",
-                 "Qwen3.5-9B-heretic-v2.Q5_K_M.gguf": "Qwen3.5-9B-heretic-v2.mmproj-f16.gguf",   # full precision
-                 "Huihui-Qwen3-VL-8B-Instruct-abliterated.Q5_K_M.gguf":
+                 "Qwen3.5-9B-heretic-v2.Q4_K_M.gguf": "Qwen3.5-9B-heretic-v2.mmproj-f16.gguf",   # full precision
+                 "Huihui-Qwen3-VL-8B-Instruct-abliterated.Q4_K_M.gguf":
                      "Huihui-Qwen3-VL-8B-Instruct-abliterated.mmproj-f16.gguf",
                  "Something-7B.Q4_K_M.gguf": ""}                                              # never a stranger's
         for model, mmproj in pairs.items():
@@ -50,7 +50,7 @@ class ModelList(unittest.TestCase):
 
     def test_installed_files(self):
         models = ["Inkling-2-Mini-Uncensored-Q4_K_S.gguf", "Qwen3.5-9B-RANA-abliterated-Q6_K.gguf",
-                  "Huihui-Qwen3-VL-8B-Instruct-abliterated.Q5_K_M.gguf"]
+                  "Huihui-Qwen3-VL-8B-Instruct-abliterated.Q4_K_M.gguf"]
         # another quant of the same model counts (the Q6_K already on the PC)
         self.assertEqual(sysinfo.preset_files("qwen35-rana", models, MMPROJS, []),
                          {"model": "Qwen3.5-9B-RANA-abliterated-Q6_K.gguf",
@@ -151,7 +151,7 @@ class Installer(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             s = inst.write_settings(ud, None, "", "", None, None, "qwen35-heretic")
         self.assertEqual((s["preset"], s["model_file"], s["mmproj_file"]),
-                         ("qwen35-heretic", "Qwen3.5-9B-heretic-v2.Q5_K_M.gguf",
+                         ("qwen35-heretic", "Qwen3.5-9B-heretic-v2.Q4_K_M.gguf",
                           "Qwen3.5-9B-heretic-v2.mmproj-f16.gguf"))
         with contextlib.redirect_stdout(io.StringIO()):
             s = inst.write_settings(ud, None, "", "", None, None)          # a later run keeps it
