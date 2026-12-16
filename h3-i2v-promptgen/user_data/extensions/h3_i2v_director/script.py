@@ -861,8 +861,8 @@ def _pipeline(req, encoded, cfg, system=None, message=None, validate=None, check
         if _stop.is_set():
             yield ("stopped", answer)
             return
-        if first is None:
-            first = core.extract_prompt(core.split_reasoning(answer)[1])[0]
+        if first is None:   # the model's answer exactly as written (only its thinking left out)
+            first = core.split_reasoning(answer)[1].strip()
         fixed, notes, issues, _thoughts = _finish(reasoning, answer, req, validate)
         found = checks(fixed, req)
         score = sum(i.level == "error" for i in issues) + sum(c.repair and not c.ok for c in found)
@@ -874,12 +874,15 @@ def _pipeline(req, encoded, cfg, system=None, message=None, validate=None, check
     yield ("done", *best, first)
 
 
-def done_status(issues, found):
+def done_status(issues, found, fixed=None, first=None):
+    changed = "" if fixed is None or first is None else (
+        " · fixed (the model's own version is in the box below)" if fixed.strip() != first.strip()
+        else " · the model's answer needed no fixes")
     if any(i.level == "error" for i in issues):
-        return "⚠️ Done, but the format check still finds problems (below)."
+        return "⚠️ Done, but the format check still finds problems (below)" + changed + "."
     if any(not c.ok for c in found):
-        return "✅ Done · see the notes below."
-    return "✅ Done."
+        return "✅ Done" + changed + " · see the notes below."
+    return "✅ Done" + changed + "."
 
 
 def read_action(img):
@@ -967,7 +970,8 @@ def _generate(mode_label, img1, img2, idea, duration, aspect, shots, camera, amp
         if held_back:
             yield "", "", "", f"❌ {held_back}"
             return
-        yield fixed, first, core.report_markdown(issues, fix_notes, fixed, checks), done_status(issues, checks)
+        yield (fixed, first, core.report_markdown(issues, fix_notes, fixed, checks),
+               done_status(issues, checks, fixed, first))
     except H3Error as exc:
         yield keep, keep, "", f"❌ {exc}"
     except Exception as exc:
@@ -1008,7 +1012,9 @@ def recheck(prompt, mode_label, img1, img2, idea, duration, aspect, shots, camer
     req = _request(mode_label, idea, duration, aspect, shots, camera, amplitude, speed, dialogue, dialogue_language,
                    music, music_text, silent, style, notes, 0)
     fixed, fix_notes = core.autofix(prompt or "", req)
-    return fixed, core.report_markdown(core.validate(fixed, req), fix_notes, fixed, core.fidelity(fixed, req))
+    # the prompt as it was goes to the box below when Re-check changes it
+    before = prompt if (prompt or "").strip() != fixed.strip() else gr.update()
+    return fixed, before, core.report_markdown(core.validate(fixed, req), fix_notes, fixed, core.fidelity(fixed, req))
 
 
 def stop():
@@ -1355,6 +1361,6 @@ def ui():
     clear_notes.click(lambda: "", None, notes, queue=False)
     read_btn.click(read_action, action_img, [action, action_status]).then(save, save.inputs, None, queue=False)
     stop_btn.click(stop, None, None, queue=False)
-    recheck_btn.click(recheck, [prompt] + request_inputs, [prompt, report]).then(save, save.inputs, None,
-                                                                                 queue=False)
+    recheck_btn.click(recheck, [prompt] + request_inputs, [prompt, first, report]).then(save, save.inputs, None,
+                                                                                        queue=False)
     put_tabs_first()

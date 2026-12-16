@@ -29,8 +29,10 @@ class ChatTemplate(unittest.TestCase):
 
         chat.chatbot_wrapper = chatbot_wrapper
         mods.shared, mods.chat = shared, chat
+        gradio = types.ModuleType("gradio")
+        gradio.update = lambda **k: "KEEP"
         sys.modules.update({"modules": mods, "modules.shared": shared, "modules.logging_colors": lc,
-                            "modules.chat": chat, "gradio": types.ModuleType("gradio"),
+                            "modules.chat": chat, "gradio": gradio,
                             "requests": types.ModuleType("requests")})
         spec = importlib.util.spec_from_file_location("h3_engine_t", SCRIPT)
         self.s = importlib.util.module_from_spec(spec)
@@ -51,6 +53,39 @@ class ChatTemplate(unittest.TestCase):
         self.s._loaded["model"] = "Qwen.gguf"
         list(self.chat.chatbot_wrapper("hi", {"instruction_template_str": "ALPACA"}))
         self.assertEqual(self.seen, ["ALPACA", "QWEN"])
+
+    RAW = ("Sure! Here is your prompt:\n\n```\n**integrated_multimodal_description:** [Shot 1] Live-action, a medium "
+           "shot of the woman shown in <Picture 1> in a kitchen. The woman lifts a white cup and smiles.\n\n"
+           "**overall_soundscape:** Quiet kitchen ambience.\n\n**non_diegetic_music:** N/A\n```")
+
+    def _generate(self, answer):
+        self.s._stream = lambda system, turns, enc, cfg: iter([("", answer)])
+        self.s._image_data_uri = lambda img, side: ("data:x", 100)
+        sys.modules["modules.shared"].is_multimodal = True
+        return list(self.s.generate("I2V (first frame)", object(), None, "the woman lifts a cup", 5, "adaptive", "1",
+                                    "Static Shot", "auto", "auto", "", "", "No music", "", False, "", ""))[-1]
+
+    def test_the_model_answer_is_kept_as_written(self):
+        prompt, first, _report, status, _action = self._generate(self.RAW)
+        self.assertEqual(first, self.RAW.strip())                       # chatter, fences and ** kept
+        self.assertTrue(prompt.startswith("For the target video, at 0.00 seconds"))
+        self.assertNotIn("**", prompt)
+        self.assertIn("fixed (the model's own version is in the box below)", status)
+
+    def test_no_fixes_is_said(self):
+        fixed = self._generate(self.RAW)[0]
+        prompt, first, _report, status, _action = self._generate(fixed)
+        self.assertEqual((prompt, first), (fixed, fixed))
+        self.assertIn("needed no fixes", status)
+
+    def test_recheck_keeps_the_prompt_it_changes(self):
+        args = ["I2V (first frame)", None, None, "the woman lifts a cup", 5, "adaptive", "1", "Static Shot", "auto",
+                "auto", "", "", "No music", "", False, "", ""]
+        edited = "integrated_multimodal_description: [Shot 1] The woman lifts a cup.\n\noverall_soundscape: N/A"
+        fixed, before, _report = self.s.recheck(edited, *args)
+        self.assertEqual(before, edited)
+        self.assertNotEqual(fixed, edited)
+        self.assertEqual(self.s.recheck(fixed, *args)[1], "KEEP")       # nothing changed: the box below stays
 
     def test_history_keeps_only_valid_choices(self):
         comp = types.SimpleNamespace(choices=[("No music", "No music"), ("Describe it", "Describe it")])

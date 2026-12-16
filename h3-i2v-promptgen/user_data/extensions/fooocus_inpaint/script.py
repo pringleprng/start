@@ -173,7 +173,8 @@ def generate(img, mask, method_label, outpaint, area, idea, style, negative, not
             yield "", "", "", "", settings, "", f"❌ {held_back}"
             return
         yield (fields["prompt"] or "", fields["additional"] or "", fields["negative"] or "", first, settings,
-               fc.report_markdown(issues, fix_notes, found), e.done_status(issues, found))
+               fc.report_markdown(issues, fix_notes, found), e.done_status(issues, found, fc.as_text(fields),
+                                                                            first))
     except e.H3Error as exc:
         yield keep, keep, keep, keep, keep, "", f"❌ {exc}"
     except Exception as exc:
@@ -193,8 +194,11 @@ def describe(img, mask):
 
 def recheck(prompt, additional, negative, method_label, outpaint, area, idea, style, neg_choice, notes):
     req = _request(method_label, outpaint, area, idea, style, neg_choice, notes, 1, False)
-    fields, fix_notes = fc.autofix({"prompt": prompt, "additional": additional, "negative": negative}, req)
-    return (fields["prompt"], fields["additional"], fields["negative"], fc.settings_markdown(req),
+    given = {"prompt": prompt, "additional": additional, "negative": negative}
+    fields, fix_notes = fc.autofix(dict(given), req)
+    # the boxes as they were go to the box below when Re-check changes them
+    before = fc.as_text(given) if fc.as_text(given) != fc.as_text(fields) else gr.update()
+    return (fields["prompt"], fields["additional"], fields["negative"], before, fc.settings_markdown(req),
             fc.report_markdown(fc.validate(fields, req), fix_notes, fc.checks(fields, req)))
 
 
@@ -254,6 +258,6 @@ def ui():
     clear_notes.click(lambda: "", None, notes, queue=False)
     stop_btn.click(e.stop, None, None, queue=False)
     recheck_btn.click(recheck, [out_prompt, out_additional, out_negative, method, outpaint, area, idea, style, negative,
-                                notes], [out_prompt, out_additional, out_negative, settings, report]).then(
+                                notes], [out_prompt, out_additional, out_negative, first, settings, report]).then(
         save, save.inputs, None, queue=False)
     e.put_tabs_first()

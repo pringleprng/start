@@ -138,7 +138,8 @@ def generate(img1, mode_label, who, snap_at, idea, duration, head, hands, dialog
         if held_back:
             yield "", "", "", f"❌ {held_back}"
             return
-        yield fixed, first, pov.report_markdown(issues, fix_notes, fixed, found), e.done_status(issues, found)
+        yield (fixed, first, pov.report_markdown(issues, fix_notes, fixed, found),
+               e.done_status(issues, found, fixed, first))
     except e.H3Error as exc:
         yield keep, keep, "", f"❌ {exc}"
     except Exception as exc:
@@ -155,7 +156,8 @@ def recheck(prompt, img1, mode_label, who, snap_at, idea, duration, head, hands,
     preq = _request(mode_label, who, snap_at, idea, duration, head, hands, dialogue, dialogue_language, music,
                     music_text, silent, style, notes, 1)
     fixed, fix_notes = core.autofix(prompt or "", preq.core_request())
-    return fixed, pov.report_markdown(pov.validate(fixed, preq), fix_notes, fixed, pov.checks(fixed, preq))
+    before = prompt if (prompt or "").strip() != fixed.strip() else gr.update()
+    return fixed, before, pov.report_markdown(pov.validate(fixed, preq), fix_notes, fixed, pov.checks(fixed, preq))
 
 
 # --------------------------------------------------------------------------------------
@@ -219,6 +221,6 @@ def ui():
     describe_btn.click(describe, img1, [notes, describe_status]).then(save, save.inputs, None, queue=False)
     clear_notes.click(lambda: "", None, notes, queue=False)
     stop_btn.click(e.stop, None, None, queue=False)
-    recheck_btn.click(recheck, [prompt, img1] + request_inputs, [prompt, report]).then(save, save.inputs, None,
-                                                                                       queue=False)
+    recheck_btn.click(recheck, [prompt, img1] + request_inputs, [prompt, first, report]).then(
+        save, save.inputs, None, queue=False)
     e.put_tabs_first()
