@@ -1,0 +1,791 @@
+"""Helper for the Qwen4 + Open WebUI build.
+
+It runs on the Python that the installer sets up for Open WebUI. Commands:
+
+  probe <file.gguf> [<part2.gguf> ...]
+      Read GGUF metadata (a partial download is enough) and print JSON:
+      architecture, context length, hidden size, and whether the file
+      carries Qwen's built-in MTP head. For a vision projector (mmproj) it
+      also reports the size it projects to.
+
+  launch --config <config.json> [-- <extra llama-server flags>]
+      Start llama-server (127.0.0.1 only) and Open WebUI, which is reachable
+      on this PC and, unless the install is local-only, on your network.
+      Open WebUI has its own sign-in. If llama-server runs out of GPU memory
+      while loading, the context is halved and it starts again.
+
+  has-account --config <config.json>
+      Exit code 0 when Open WebUI already has an account.
+
+  first-run --config <config.json>
+      Reads the e-mail, name and password (one per line) from stdin, starts
+      Open WebUI once to create that admin account, adds the Qwen4 presets
+      and stops it again. The password is never written to disk.
+
+  reset-password --config <config.json>
+      Sets a new password for the admin account and signs out every browser.
+"""
+
+import argparse
+import getpass
+import http.client
+import ipaddress
+import json
+import os
+import re
+import socket
+import sqlite3
+import struct
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+import webbrowser
+from pathlib import Path
+
+# ---------------------------------------------------------------------------
+# GGUF probe
+# ---------------------------------------------------------------------------
+GGUF_MAGIC = b"GGUF"
+_SIMPLE = {
+    0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i",
+    6: "<f", 7: "<?", 10: "<Q", 11: "<q", 12: "<d",
+}
+_STRING = 8
+_ARRAY = 9
+_MAX_STRING = 64 * 1024 * 1024
+
+
+class Truncated(Exception):
+    """The file ended before the part we wanted to read."""
+
+
+class _Reader:
+    def __init__(self, f):
+        self.f = f
+
+    def read(self, n):
+        data = self.f.read(n)
+        if len(data) != n:
+            raise Truncated()
+        return data
+
+    def u32(self):
+        return struct.unpack("<I", self.read(4))[0]
+
+    def u64(self):
+        return struct.unpack("<Q", self.read(8))[0]
+
+    def raw_string(self):
+        n = self.u64()
+        if n > _MAX_STRING:
+            raise ValueError(f"implausible string length {n}; not a valid GGUF file")
+        return self.read(n)
+
+    def value(self, vtype):
+        if vtype in _SIMPLE:
+            fmt = _SIMPLE[vtype]
+            return struct.unpack(fmt, self.read(struct.calcsize(fmt)))[0]
+        if vtype == _STRING:
+            return self.raw_string().decode("utf-8", "replace")
+        if vtype == _ARRAY:
+            etype = self.u32()
+            count = self.u64()
+            if etype in _SIMPLE:
+                size = struct.calcsize(_SIMPLE[etype]) * count
+                while size > 0:
+                    chunk = min(size, 8 * 1024 * 1024)
+                    self.read(chunk)
+                    size -= chunk
+            elif etype == _STRING:
+                for _ in range(count):
+                    self.raw_string()
+            else:
+                raise ValueError(f"unsupported GGUF array element type {etype}")
+            return {"array_length": count}
+        raise ValueError(f"unknown GGUF value type {vtype}")
+
+
+def read_gguf(path):
+    info = {"kv": {}, "kv_complete": False, "tensors_complete": False, "nextn_tensors": 0}
+    with open(path, "rb") as f:
+        r = _Reader(f)
+        try:
+            if r.read(4) != GGUF_MAGIC:
+                raise ValueError("not a GGUF file (bad magic)")
+            version = r.u32()
+            if version < 2:
+                raise ValueError(f"GGUF version {version} is too old")
+            tensor_count = r.u64()
+            kv_count = r.u64()
+            for _ in range(kv_count):
+                key = r.raw_string().decode("utf-8", "replace")
+                value = r.value(r.u32())
+                if key == "tokenizer.chat_template":
+                    value = {"string_length": len(value)}
+                info["kv"][key] = value
+            info["kv_complete"] = True
+            for _ in range(tensor_count):
+                name = r.raw_string().decode("utf-8", "replace")
+                r.read(8 * r.u32())
+                r.read(4 + 8)
+                if ".nextn." in name:
+                    info["nextn_tensors"] += 1
+            info["tensors_complete"] = True
+        except Truncated:
+            pass
+    return info
+
+
+def _find_suffix(kv, suffix):
+    for key, value in kv.items():
+        if key.endswith(suffix):
+            return value
+    return None
+
+
+def probe(paths):
+    parts = [read_gguf(Path(p)) for p in paths]
+    kv = parts[0]["kv"]
+    try:
+        nextn_layers = int(_find_suffix(kv, ".nextn_predict_layers") or 0)
+    except (TypeError, ValueError):
+        nextn_layers = 0
+    split_count = kv.get("split.count") or 1
+    all_read = all(p["tensors_complete"] for p in parts) and len(parts) >= int(split_count)
+    nextn_tensors = sum(p["nextn_tensors"] for p in parts)
+    # When every tensor name was read, the head's tensors must be there too:
+    # llama.cpp refuses draft-mtp for a file that has the key but lost the head.
+    if nextn_layers <= 0:
+        has_mtp = False
+    elif all_read:
+        has_mtp = nextn_tensors > 0
+    else:
+        has_mtp = True
+    arch = kv.get("general.architecture")
+    return {
+        "ok": True,
+        "metadata_complete": parts[0]["kv_complete"],
+        "architecture": arch,
+        "name": kv.get("general.name"),
+        "context_length": _find_suffix(kv, ".context_length"),
+        "embedding_length": kv.get(f"{arch}.embedding_length") if arch else None,
+        "projection_dim": kv.get("clip.vision.projection_dim"),
+        "has_mtp": has_mtp,
+        "split_count": split_count,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Config
+# ---------------------------------------------------------------------------
+def log(message):
+    print(message, flush=True)
+
+
+def load_config(path):
+    """config.json, written by the installer. "{root}" is the install folder,
+    so a moved install keeps working."""
+    path = Path(path).resolve()
+    cfg = json.loads(path.read_text(encoding="utf-8-sig"))
+    root = str(path.parent)
+
+    def expand(value):
+        if isinstance(value, str):
+            return value.replace("{root}", root)
+        if isinstance(value, list):
+            return [expand(v) for v in value]
+        if isinstance(value, dict):
+            return {k: expand(v) for k, v in value.items()}
+        return value
+
+    cfg = expand(cfg)
+    cfg["root"] = root
+    return cfg
+
+
+def clean_env():
+    env = dict(os.environ)
+    for key in ("PYTHONPATH", "PYTHONHOME", "WEBUI_ADMIN_EMAIL", "WEBUI_ADMIN_PASSWORD", "WEBUI_ADMIN_NAME"):
+        env.pop(key, None)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONNOUSERSITE"] = "1"
+    return env
+
+
+# Open WebUI reads these on its first start and saves them in its database;
+# from then on the database (its Admin Panel) wins. sync_saved_settings keeps
+# the one setting the launcher owns, the llama-server address, up to date.
+def webui_env(cfg):
+    data = Path(cfg["data_dir"])
+    env = clean_env()
+    env.update({
+        "DATA_DIR": str(data),
+        "HF_HOME": str(data / "cache" / "huggingface"),
+        "WEBUI_NAME": cfg.get("webui_name") or "Qwen4",
+        # The one model: llama-server on this PC. No Ollama.
+        "ENABLE_OLLAMA_API": "False",
+        "ENABLE_OPENAI_API": "True",
+        "OPENAI_API_BASE_URLS": f"http://127.0.0.1:{cfg['llama_port']}/v1",
+        "OPENAI_API_KEYS": "none",
+        "DEFAULT_MODELS": cfg["alias"],
+        # Titles come from the no-thinking preset, so they take a second, not a
+        # long think. Tags and follow-up suggestions are off: llama.cpp serves
+        # one request at a time, and they would run after every reply.
+        "TASK_MODEL_EXTERNAL": NO_THINKING_ID,
+        "ENABLE_TITLE_GENERATION": "True",
+        "ENABLE_TAGS_GENERATION": "False",
+        "ENABLE_FOLLOW_UP_GENERATION": "False",
+        "ENABLE_AUTOCOMPLETE_GENERATION": "False",
+        # Web search with DuckDuckGo (no key needed); switch it on per chat.
+        "ENABLE_WEB_SEARCH": "True",
+        "WEB_SEARCH_ENGINE": "duckduckgo",
+        # Accounts: the installer creates yours; nobody else can sign up
+        # (add people in Admin Panel > Users).
+        "ENABLE_SIGNUP": "False",
+        "DEFAULT_USER_ROLE": "pending",
+        # API keys for apps (Settings > Account > API keys).
+        "ENABLE_API_KEYS": "True",
+        "ENABLE_COMMUNITY_SHARING": "False",
+        # No time limit on a reply: long webpages and long thinking take minutes.
+        "AIOHTTP_CLIENT_TIMEOUT": "",
+        "GLOBAL_LOG_LEVEL": os.environ.get("GLOBAL_LOG_LEVEL") or "WARNING",
+        "USER_AGENT": "qwen4-openwebui",
+        "ANONYMIZED_TELEMETRY": "False",
+        "DO_NOT_TRACK": "True",
+        "SCARF_NO_ANALYTICS": "True",
+    })
+    return env
+
+
+def webui_command(host, port):
+    # Run Open WebUI's own command line ("open-webui serve") on this Python.
+    code = "import sys; from open_webui import app; sys.argv[0] = 'open-webui'; app()"
+    return [sys.executable, "-c", code, "serve", "--host", host, "--port", str(port)]
+
+
+LOCAL_URL = re.compile(r"^https?://(127\.0\.0\.1|localhost):\d+/v1/?$", re.I)
+
+
+def sync_saved_settings(cfg):
+    """Point Open WebUI's saved connection at this llama-server port (it may
+    have changed with -LlamaPort since the database was made). Other saved
+    connections are left alone."""
+    path = Path(cfg["data_dir"]) / "webui.db"
+    if not path.exists():
+        return
+    url = f"http://127.0.0.1:{cfg['llama_port']}/v1"
+    try:
+        with sqlite3.connect(str(path), timeout=10) as conn:
+            row = conn.execute("SELECT value FROM config WHERE key = 'openai.api_base_urls'").fetchone()
+            if not row:
+                return
+            urls = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+            if not isinstance(urls, list):
+                return
+            fixed = [url if isinstance(u, str) and LOCAL_URL.match(u) else u for u in urls] or [url]
+            if fixed != urls:
+                conn.execute("UPDATE config SET value = ?, updated_at = ? WHERE key = 'openai.api_base_urls'",
+                             (json.dumps(fixed), int(time.time())))
+                conn.commit()
+    except (sqlite3.Error, ValueError) as exc:
+        log(f"[launcher] Could not check Open WebUI's saved settings: {exc}")
+
+
+# ---------------------------------------------------------------------------
+# Processes
+# ---------------------------------------------------------------------------
+OOM_MARKERS = ("out of memory", "failed to allocate", "unable to allocate", "cudamalloc failed")
+
+
+def port_is_free(port, host="127.0.0.1"):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            # Fails when any program listens there, whatever flags it used.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        elif os.name != "nt":
+            # As the servers bind: closed connections of a previous run
+            # (TIME_WAIT) do not count as "in use".
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((host, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def http_ok(port, path, timeout=3):
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+        conn.request("GET", path)
+        response = conn.getresponse()
+        response.read()
+        conn.close()
+        return response.status == 200
+    except (OSError, http.client.HTTPException):
+        return False
+
+
+def wait_until_ready(port, child, path, stop=None, timeout=None):
+    """True once GET path answers 200 (llama-server answers 503 while loading)."""
+    deadline = time.time() + timeout if timeout else None
+    while child.poll() is None and not (stop and stop.is_set()):
+        if http_ok(port, path):
+            return True
+        if deadline and time.time() > deadline:
+            return False
+        time.sleep(1)
+    return False
+
+
+class OutputTail:
+    """Copies a child's console output to ours as it comes and keeps the end
+    of it, so a failed start can be diagnosed."""
+
+    def __init__(self, stream, keep=96 * 1024, echo=True):
+        self.stream = stream
+        self.keep = keep
+        self.echo = echo
+        self.buffer = bytearray()
+        self.lock = threading.Lock()
+        self.thread = threading.Thread(target=self._pump, daemon=True)
+        self.thread.start()
+
+    def _pump(self):
+        out = getattr(sys.stdout, "buffer", None)
+        while True:
+            try:
+                chunk = self.stream.read1(65536) if hasattr(self.stream, "read1") else self.stream.read(4096)
+            except (OSError, ValueError):
+                break
+            if not chunk:
+                break
+            with self.lock:
+                self.buffer += chunk
+                if len(self.buffer) > self.keep:
+                    del self.buffer[:len(self.buffer) - self.keep]
+            if self.echo and out is not None:
+                try:
+                    out.write(chunk)
+                    out.flush()
+                except (OSError, ValueError):
+                    pass
+
+    def text(self):
+        self.thread.join(timeout=5)
+        with self.lock:
+            return self.buffer.decode("utf-8", "replace")
+
+
+def arg_value(args, names):
+    found = (None, None)
+    for i, arg in enumerate(args):
+        name, eq, value = arg.partition("=")
+        if name in names:
+            if eq:
+                found = (i, value)
+            elif i + 1 < len(args):
+                found = (i, args[i + 1])
+    return found
+
+
+def llama_fallback(args, output):
+    """After llama-server stopped while loading: out of GPU memory halves the
+    context (not below 16K). Returns (new args, what changed) or (None, None)."""
+    if not any(marker in output.lower() for marker in OOM_MARKERS):
+        return None, None
+    index, value = arg_value(args, {"-c", "--ctx-size"})
+    try:
+        ctx = int(value)
+    except (TypeError, ValueError):
+        ctx = 0
+    if index is None or ctx <= 16384:
+        return None, None
+    smaller = max(16384, (ctx // 2) // 4096 * 4096)
+    new = list(args)
+    if "=" in new[index]:
+        new[index] = f"{new[index].split('=', 1)[0]}={smaller}"
+    else:
+        new[index + 1] = str(smaller)
+    return new, f"out of GPU memory: context {ctx:,} -> {smaller:,} tokens"
+
+
+LLAMA_OWN_FLAGS = {"--host", "--port", "--api-prefix", "--api-key", "--api-key-file", "--alias", "-a"}
+
+
+def filter_llama_args(args):
+    """The launcher sets the address, port and model name; Open WebUI depends on them."""
+    kept, skip = [], False
+    for arg in args:
+        if skip:
+            skip = False
+            continue
+        name = arg.split("=", 1)[0]
+        if name in LLAMA_OWN_FLAGS:
+            log(f"[launcher] ignoring {name}: the launcher sets it, and Open WebUI depends on it.")
+            skip = "=" not in arg
+            continue
+        kept.append(arg)
+    return kept
+
+
+def stop_child(child, grace=20):
+    if child is None or child.poll() is not None:
+        return
+    try:
+        child.terminate()
+        child.wait(timeout=grace)
+    except Exception:
+        try:
+            child.kill()
+        except Exception:
+            pass
+
+
+def lan_addresses():
+    found = []
+
+    def add(ip):
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            return
+        if addr.version == 4 and not addr.is_loopback and not addr.is_link_local and ip not in found:
+            found.append(ip)
+
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.connect(("10.255.255.255", 1))  # no packet is sent; this picks the main adapter
+        add(sock.getsockname()[0])
+        sock.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            add(info[4][0])
+    except OSError:
+        pass
+    return found
+
+
+def banner(cfg):
+    port = cfg["webui_port"]
+    bar = "  " + "=" * 66
+    lines = ["", bar, "  Qwen4 + Open WebUI is ready. Open it in a browser:",
+             f"  On this PC:        http://127.0.0.1:{port}"]
+    if cfg.get("listen_host") not in ("127.0.0.1", "localhost"):
+        ips = lan_addresses()
+        if ips:
+            lines.append(f"  On your network:   http://{ips[0]}:{port}   (phone, laptop, tablet...)")
+            for ip in ips[1:]:
+                lines.append(f"                     http://{ip}:{port}")
+        lines.append(f"                     http://{socket.gethostname()}:{port}")
+    email = admin_email(cfg) or cfg.get("admin_email")
+    if email:
+        lines.append(f"  Sign in as {email} with your password (RESET-PASSWORD.bat if forgotten).")
+    lines.append(f"  API for apps on this PC, no key: http://127.0.0.1:{cfg['llama_port']}/v1")
+    lines += ["  Keep this window open. Ctrl+C stops it.", bar, ""]
+    log("\n".join(lines))
+
+
+def launch(cfg, extra_args, open_browser):
+    server = Path(cfg["llama_server"])
+    if not server.exists():
+        log(f"[launcher] {server} not found. Run INSTALL-or-change-settings.bat to download llama.cpp again.")
+        return 1
+    data = Path(cfg["data_dir"])
+    data.mkdir(parents=True, exist_ok=True)
+    host, port, lport = cfg["listen_host"], int(cfg["webui_port"]), int(cfg["llama_port"])
+    for p, what in ((port, "Open WebUI"), (lport, "llama-server")):
+        if not port_is_free(p, "0.0.0.0" if p == port and host not in ("127.0.0.1", "localhost") else "127.0.0.1"):
+            log(f"[launcher] Port {p} ({what}) is already in use. Is Qwen4 + Open WebUI already running in")
+            log("[launcher] another window? Otherwise another program uses it: pick other ports with")
+            log("[launcher] INSTALL-or-change-settings.bat -Port 8090 -LlamaPort 8091.")
+            return 1
+
+    env = clean_env()
+    for key in ("LLAMA_ARG_HOST", "LLAMA_ARG_PORT", "LLAMA_ARG_API_PREFIX", "LLAMA_ARG_ALIAS"):
+        env.pop(key, None)
+    args = list(cfg["llama_args"]) + filter_llama_args(extra_args)
+
+    sync_saved_settings(cfg)
+    log("[launcher] Starting Open WebUI (about half a minute) and loading Qwen4 on the GPU...")
+    webui = subprocess.Popen(webui_command(host, port), cwd=str(data), env=webui_env(cfg))
+    llama = None
+    interrupted = False
+    try:
+        for attempt in range(6):
+            command = [str(server)] + args + ["--alias", cfg["alias"], "--host", "127.0.0.1", "--port", str(lport)]
+            llama = subprocess.Popen(command, cwd=str(server.parent), env=env,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            tail = OutputTail(llama.stdout)
+            if wait_until_ready(lport, llama, "/health"):
+                break
+            if webui.poll() is not None:
+                log("[launcher] Open WebUI stopped while starting. The lines above say why.")
+                return 1
+            code = llama.wait()
+            output = tail.text()
+            retry, why = llama_fallback(args, output)
+            if retry is None:
+                low = output.lower()
+                log("")
+                log(f"[launcher] llama-server stopped while loading the model (exit code {code}). The lines above say why.")
+                if "unknown model architecture" in low:
+                    log("[launcher] This llama.cpp is too old for the model: run UPDATE.bat.")
+                elif any(m in low for m in OOM_MARKERS):
+                    log("[launcher] Out of GPU memory: close other GPU programs (games, many browser tabs)")
+                    log("[launcher] or start with a smaller context, e.g.  START.bat -c 32768")
+                return 1
+            log(f"[launcher] Trying again: {why}.")
+            args = retry
+        else:
+            return 1
+
+        if not wait_until_ready(port, webui, "/health"):
+            log("[launcher] Open WebUI stopped while starting. The lines above say why.")
+            return 1
+        banner(cfg)
+        if open_browser:
+            webbrowser.open(f"http://127.0.0.1:{port}/")
+
+        while True:
+            if llama.poll() is not None:
+                log(f"[launcher] llama-server stopped (exit code {llama.returncode}); stopping Open WebUI too.")
+                return llama.returncode or 1
+            if webui.poll() is not None:
+                log(f"[launcher] Open WebUI stopped (exit code {webui.returncode}); stopping llama-server too.")
+                return webui.returncode or 1
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        interrupted = True
+        log("[launcher] Stopping...")
+        return 0
+    finally:
+        for child in (llama, webui):
+            if child is None:
+                continue
+            if interrupted:
+                # Ctrl+C reaches both servers too (same console): let them finish.
+                try:
+                    child.wait(timeout=15)
+                except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                    pass
+            stop_child(child, grace=10)
+
+
+# ---------------------------------------------------------------------------
+# Accounts and presets
+# ---------------------------------------------------------------------------
+NO_THINKING_ID = "qwen4-no-thinking"
+PUBLIC = [{"principal_type": "user", "principal_id": "*", "permission": "read"}]
+
+
+def presets(cfg):
+    alias = cfg["alias"]
+    caps = {"vision": bool(cfg.get("vision")), "file_upload": True, "web_search": True,
+            "code_interpreter": True, "citations": True}
+    # Open WebUI hands the model its built-in tools with every message. These
+    # are for teams and agents, cost thousands of prompt tokens, and ask_user
+    # would stop a long answer to ask questions first. Kept: time, files,
+    # knowledge, past chats, memory, notes, web search, code.
+    builtin = {"user_input": False, "users": False, "skills": False, "tools": False, "models": False,
+               "automations": False, "calendar": False, "todos": False, "tasks": False}
+
+    def entry(model_id, name, description, params, base=alias):
+        return {
+            "id": model_id, "base_model_id": base, "name": name,
+            "meta": {"description": description, "capabilities": caps, "builtinTools": builtin},
+            "params": params, "access_grants": PUBLIC, "is_active": True,
+        }
+
+    # The model's own sampling (temperature 1.0, top_p 0.95, top_k 20) is set on
+    # llama-server, so the first entry sends none of its own.
+    return [
+        entry(alias, "Qwen4 abliterated",
+              "Thinks before it answers (Qwen's thinking-mode settings). The default for chat, "
+              "questions and writing.", {}, base=None),
+        entry("qwen4-precise", "Qwen4 abliterated - Precise",
+              "Thinks first, temperature 0.6. For code, webpages, maths and exact answers.",
+              {"temperature": 0.6}),
+        entry("qwen4-quick", "Qwen4 abliterated - Quick",
+              "Thinks briefly (reasoning effort low): faster answers that still reason.",
+              {"reasoning_effort": "low"}),
+        entry(NO_THINKING_ID, "Qwen4 abliterated - No thinking",
+              "Answers at once, without thinking (Qwen's non-thinking settings). Also writes the chat titles.",
+              {"reasoning_effort": "off", "temperature": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 1.5}),
+    ]
+
+
+def db_path(cfg):
+    return Path(cfg["data_dir"]) / "webui.db"
+
+
+def count_users(cfg):
+    path = db_path(cfg)
+    if not path.exists():
+        return 0
+    try:
+        with sqlite3.connect(str(path)) as conn:
+            return conn.execute('SELECT COUNT(*) FROM "user"').fetchone()[0]
+    except sqlite3.Error:
+        return 0
+
+
+def admin_email(cfg):
+    """The first admin's e-mail, as Open WebUI has it now (it can be changed there)."""
+    path = db_path(cfg)
+    if not path.exists():
+        return None
+    try:
+        with sqlite3.connect(str(path), timeout=5) as conn:
+            row = conn.execute("SELECT email FROM \"user\" WHERE role = 'admin' ORDER BY created_at LIMIT 1").fetchone()
+            return row[0] if row else None
+    except sqlite3.Error:
+        return None
+
+
+def api(port, method, path, body=None, token=None, timeout=60):
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, method=method)
+    request.add_header("Content-Type", "application/json")
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read() or b"null")
+
+
+def first_run(cfg):
+    lines = sys.stdin.read().splitlines()
+    if len(lines) < 3:
+        return {"ok": False, "error": "expected e-mail, name and password on stdin"}
+    email, name, password = lines[0].strip().lower(), lines[1].strip() or "Admin", lines[2]
+    if count_users(cfg) > 0:
+        return {"ok": True, "created": False, "note": "an account exists already"}
+
+    data = Path(cfg["data_dir"])
+    data.mkdir(parents=True, exist_ok=True)
+    port = free_port()
+    env = webui_env(cfg)
+    env.update({"WEBUI_ADMIN_EMAIL": email, "WEBUI_ADMIN_PASSWORD": password, "WEBUI_ADMIN_NAME": name})
+    child = subprocess.Popen(webui_command("127.0.0.1", port), cwd=str(data), env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    tail = OutputTail(child.stdout, echo=False)
+    try:
+        # The first start creates the database and downloads the small model
+        # Open WebUI uses to search documents, so it can take a few minutes.
+        if not wait_until_ready(port, child, "/health", timeout=900):
+            return {"ok": False, "error": "Open WebUI did not start:\n" + tail.text()[-4000:]}
+        session = None
+        for _ in range(30):
+            try:
+                session = api(port, "POST", "/api/v1/auths/signin", {"email": email, "password": password})
+                break
+            except urllib.error.HTTPError as exc:
+                if exc.code not in (400, 401, 403):
+                    raise
+                time.sleep(1)   # the admin account is created just after startup
+        if not session or not session.get("token"):
+            return {"ok": False, "error": "the new account could not sign in"}
+        made = []
+        for model in presets(cfg):
+            try:
+                api(port, "POST", "/api/v1/models/create", model, token=session["token"])
+                made.append(model["name"])
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", "replace")[:300]
+                return {"ok": False, "error": f"creating the preset {model['name']} failed: {exc.code} {detail}"}
+        return {"ok": True, "created": True, "presets": made}
+    finally:
+        stop_child(child, grace=20)
+
+
+def reset_password(cfg):
+    path = db_path(cfg)
+    if not path.exists():
+        log("Open WebUI has no account yet: start it with START.bat and create one in the browser.")
+        return 1
+    with sqlite3.connect(str(path)) as conn:
+        row = conn.execute("SELECT id, email, name FROM \"user\" WHERE role = 'admin' ORDER BY created_at LIMIT 1").fetchone()
+    if not row:
+        log("No admin account was found.")
+        return 1
+    user_id, email, name = row
+    log(f"New password for {name} ({email}).")
+    while True:
+        first = getpass.getpass("  New password: ")
+        if len(first) < 8:
+            log("  Use at least 8 characters.")
+            continue
+        if len(first.encode("utf-8")) > 72:
+            log("  Use at most 72 bytes.")
+            continue
+        if getpass.getpass("  Again: ") != first:
+            log("  The two did not match. Try again.")
+            continue
+        break
+    import bcrypt  # installed with Open WebUI
+
+    hashed = bcrypt.hashpw(first.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+    with sqlite3.connect(str(path)) as conn:
+        # A new session stamp signs out every browser that was signed in.
+        conn.execute("UPDATE auth SET password = ?, session_stamp = ? WHERE id = ?", (hashed, str(uuid.uuid4()), user_id))
+        conn.commit()
+    log(f"Done. Sign in as {email} with the new password.")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+def main(argv):
+    if "--" in argv:
+        split = argv.index("--")
+        own, extra = argv[1:split], argv[split + 1:]
+    else:
+        own, extra = argv[1:], []
+    parser = argparse.ArgumentParser(description="Qwen4 + Open WebUI helper")
+    parser.add_argument("command", choices=["probe", "launch", "has-account", "first-run", "reset-password"])
+    parser.add_argument("files", nargs="*")
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--open-browser", action="store_true")
+    opts = parser.parse_args(own)
+
+    if opts.command == "probe":
+        try:
+            result = probe(opts.files)
+        except Exception as exc:
+            result = {"ok": False, "error": str(exc)}
+        print(json.dumps(result))
+        return 0 if result.get("ok") else 1
+
+    if not opts.config:
+        parser.error("--config is required")
+    cfg = load_config(opts.config)
+    if opts.command == "launch":
+        return launch(cfg, extra, opts.open_browser or bool(cfg.get("open_browser")))
+    if opts.command == "has-account":
+        return 0 if count_users(cfg) > 0 else 1
+    if opts.command == "first-run":
+        try:
+            result = first_run(cfg)
+        except Exception as exc:
+            result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        print(json.dumps(result))
+        return 0 if result.get("ok") else 1
+    if opts.command == "reset-password":
+        return reset_password(cfg)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

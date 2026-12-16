@@ -1,0 +1,176 @@
+# Qwen4 abliterated + Open WebUI, tuned for the RTX 5090 (Windows 11)
+
+A one-click build that runs the abliterated (uncensored) **Qwen4-35B-A3B** on a single RTX 5090, with **[Open WebUI](https://github.com/open-webui/open-webui)** as the only interface. There's no TextGen: llama.cpp's own server runs the model, and Open WebUI is the chat app on top.
+
+| | |
+|---|---|
+| **Model** | **Qwen4-35B-A3B abliterated** by huihui-ai, at **UD-Q4_K_XL**. It's a mixture-of-experts model with about 3B active parameters. It reads images and thinks before it answers. |
+| **Engine** | The newest official **llama.cpp** build for Windows + CUDA 13 (`llama-server`). Qwen4 needs build b12973 or newer. |
+| **Speed** | About **200-250 tokens/s** with Qwen4's built-in MTP head (speculative decoding). |
+| **Context** | **131,072 tokens** (128K), f16 KV cache. |
+| **App** | **Open WebUI 0.14**: chats and folders, image upload, documents, web search, code, memory, and a phone-friendly page. It runs on a private Python inside the install folder, and nothing is installed system-wide. |
+| **Fixes built in** | Long answers such as webpages no longer stop half-way, and thinking is capped so you always get an answer. These are the same fixes as in the TextGen build. |
+| **Access** | Any browser on your home network, at `http://<this PC's IP>:8080`, with Open WebUI's own sign-in. llama-server stays on this PC. |
+| **Already have TextGen5090 with Qwen4?** | The installer reuses those model files through hard links, so there's no second 37 GB download and no extra disk space. |
+
+## Install
+
+1. **Update the NVIDIA driver** to a current Game Ready or Studio driver. `nvidia-smi` must show `CUDA Version: 13.x`; the installer checks this for you.
+2. Download this `qwen4-openwebui` folder and put it anywhere.
+3. Double-click **`INSTALL.bat`** and wait. It sets up:
+   - Python and Open WebUI, about 3 GB.
+   - llama.cpp, about 0.7 GB.
+   - Qwen4, about 37 GB. If TextGen5090 already has Qwen4, the installer links those files instead and downloads nothing.
+
+   Near the end it does three things:
+   - It asks you to **choose a password**. You sign in as **`admin@localhost`** with that password.
+   - It starts Open WebUI once to create your account and four presets. This takes 1-3 minutes.
+   - It asks Windows for permission to **add a firewall rule**, so your phone and laptop can connect. Click **Yes**.
+4. Start it with the **"Qwen4 Open WebUI"** desktop shortcut, or with `E:\Software\Qwen4-OpenWebUI\START.bat`. **Keep that window open.** When everything is loaded, it prints:
+   ```
+   Qwen4 + Open WebUI is ready. Open it in a browser:
+   On this PC:        http://127.0.0.1:8080
+   On your network:   http://192.168.1.20:8080   (phone, laptop, tablet...)
+                      http://GAMING-PC:8080
+   Sign in as admin@localhost with your password (RESET-PASSWORD.bat if forgotten).
+   ```
+5. Open one of those addresses and sign in. The browser stays signed in from then on.
+
+It installs to **`E:\Software\Qwen4-OpenWebUI`**. To use another folder, run for example `INSTALL.bat -InstallDir D:\AI\Qwen4-OpenWebUI`. Use an **NVMe SSD**.
+
+If Windows SmartScreen says "Windows protected your PC", click **More info > Run anyway**. The scripts are unsigned.
+
+**TextGen and this build** can both be installed, but run **one at a time**: each needs the whole 5090. Close the TextGen window before you start this one. They use different ports (TextGen 7860, this one 8080), so bookmarks don't clash.
+
+## Do these two things once, for full speed
+
+1. **NVIDIA Control Panel > Manage 3D settings > CUDA - Sysmem Fallback Policy > "Prefer No Sysmem Fallback".** Without this, Windows quietly moves part of the model into system RAM when VRAM gets tight, and the speed halves with no error.
+2. **Keep the 5090's VRAM for the model.** Close games and other GPU apps while chatting.
+
+## Using it
+
+**Pick a preset** in the model menu at the top of a chat. The installer creates four:
+
+| Preset | What it does | Use it for |
+|---|---|---|
+| **Qwen4 abliterated** (default) | Thinks first, with Qwen's thinking-mode settings (temperature 1.0, top_p 0.95, top_k 20). | Chat, questions, writing. |
+| **Qwen4 abliterated - Precise** | Thinks first, temperature 0.6. | **Webpages, code**, maths, exact answers. |
+| **Qwen4 abliterated - Quick** | Thinks briefly (reasoning effort *low*). | Faster answers that still reason. |
+| **Qwen4 abliterated - No thinking** | Answers at once, with Qwen's non-thinking settings (temperature 0.7, top_p 0.8, presence penalty 1.5). | Quick replies. It also writes the chat titles. |
+
+- **The thinking** shows as a fold-out (*Thought for 12 seconds*) above each answer. It is capped at 16,384 tokens; then Qwen4 is told to answer. Change the cap with `INSTALL-or-change-settings.bat -ThinkingBudget 32768`, or `0` for no cap.
+- **Images:** drag a photo, screenshot or scanned page into the chat box.
+- **Web search:** switch on **Web Search** in the chat box's menu. It uses DuckDuckGo, with no account or key. Only the search words leave your PC.
+- **Documents:** drop a PDF or text file into the chat, or build a Knowledge base under *Workspace > Knowledge*. The first time, Open WebUI downloads a small model (about 90 MB) for searching documents.
+- **Tools:** Open WebUI 0.14 lets the model use tools by itself: the time, your files and knowledge, past chats, memory, notes, web search and code. Tools meant for teams and automation are switched off in the presets. *Ask the user first* is also off, so a long answer isn't stopped for questions. Change a preset's tools under *Workspace > Models*: edit the preset, then go to *Builtin Tools*.
+- **More people:** sign-ups are off. To add family members, go to *Admin Panel > Users > +*. They get their own chats.
+- **Settings you change in Open WebUI** (*Admin Panel > Settings*) are kept, and win over the installer's defaults. The one exception is the connection to llama-server, which `START.bat` keeps pointing at the right port.
+
+Tags, follow-up suggestions and autocomplete are off. llama.cpp answers one request at a time, so they would make you wait after every reply. Turn them on under *Admin Panel > Settings > System Model* if you want them.
+
+## Opening it from other devices
+
+`START.bat` prints the addresses for your phone, laptop or tablet (`http://192.168.x.x:8080`). Open WebUI's sign-in protects the page. llama-server itself only listens on this PC.
+
+- **Firewall:** the installer adds the rule *Qwen4-OpenWebUI-LAN*. It opens port 8080, and only on **Private** and domain networks, never on public Wi-Fi.
+- **Network type:** Windows blocks other devices on networks marked **Public**. If it's your home network, set it to Private: *Settings > Network & internet > Wi-Fi or Ethernet > (your network) > Network profile type > Private*.
+- **This PC only:** run `INSTALL-or-change-settings.bat -LocalOnly`. `-Lan` turns network access back on.
+
+## The API
+
+- **On this PC, no key:** llama-server's OpenAI-compatible API is at `http://127.0.0.1:8081/v1`, with the model `Qwen4-35B-A3B-abliterated`. It's the fastest option for scripts and apps on this PC. Any API key works. To turn thinking off per request, send `"reasoning_effort": "off"`; `"low"` and `"high"` also work.
+- **From other devices:** use Open WebUI's API with a key. Create the key in *Settings > Profile > API keys*, and set the base URL to `http://<this PC's IP>:8080/api`. Its endpoints are `/api/chat/completions` and `/api/models`. The model names are `Qwen4-35B-A3B-abliterated`, `qwen4-precise`, `qwen4-quick` and `qwen4-no-thinking`.
+
+## What the installer sets, and why
+
+| Setting | Value | Why |
+|---|---|---|
+| Download | `huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF`, otherwise mradermacher's, prithivMLmods' or eightman999's copies | The abliterated Qwen4 builds. huihui-ai's are made from Unsloth's quants. |
+| Quant | **UD-Q4_K_XL** (about 36 GB on disk), otherwise Q4_K_M, then IQ4_XS | About 24.7 GB goes to the GPU. The rest is an 11 GB n-gram table that stays in system RAM; llama.cpp reads a few rows of it per token, so it costs no speed. |
+| Context | 131,072 tokens, f16 KV cache, `--parallel 1` | The fastest setup measured with MTP. For more, use `-ContextSize 262144 -CacheType q8_0`. |
+| MTP | built-in head, `--spec-type draft-mtp --spec-draft-n-max 2` | +45-65% tokens/s on an RTX 5090 laptop and a 3090. A depth of 2 beat 3 and 4. If the GGUF has no head, Unsloth's separate MTP head is used (`-md`). |
+| `--logit-bias 248044-inf` | blocks `<\|endoftext\|>` | Qwen4 has two end tokens. Deep into a long reply it sometimes picks `<\|endoftext\|>` and stops mid-webpage ([QwenLM/Qwen4#26](https://github.com/QwenLM/Qwen4/issues/26)). The turn still ends normally on `<\|im_end\|>`. |
+| `--reasoning-budget 16384` | at most 16K tokens of thinking | Past about 20K tokens Qwen4 can loop, or end while still thinking, with no answer. At the cap, the thinking is closed with Qwen's own sentence and the model answers. |
+| `--fit on --fit-target 1536` | keep 1.5 GB of VRAM free | If a game or browser holds VRAM, llama.cpp moves a few experts to the CPU instead of failing. |
+| Samplers | temperature 1.0, top_p 0.95, top_k 20, min_p 0 | Qwen's thinking-mode settings, as the server defaults. The presets override them where needed. |
+| Vision | `mmproj-Qwen4-35B-A3B-BF16.gguf` from `unsloth/Qwen4-35B-A3B-GGUF` | Its header is checked against the model before it's downloaded. |
+| Open WebUI timeout | none | Long webpages and long thinking can take minutes, and Open WebUI never cuts them off. |
+| Out of VRAM while loading | context halved, down to 16K | `START.bat` retries by itself and tells you. |
+
+**System RAM:** 32 GB is the comfortable minimum, because of the n-gram table (11 GB) plus Open WebUI (1-2 GB).
+
+## Installer options
+
+Run them with `INSTALL-or-change-settings.bat` in the install folder; they're remembered.
+
+| Option | What it does |
+|---|---|
+| `-ContextSize 65536` | Context length in tokens (default 131072). |
+| `-CacheType q8_0` | KV cache type: `fp16` (default), `q8_0`, `q4_0`. |
+| `-ThinkingBudget 32768` | Most thinking tokens before it must answer (default 16384; `0` = no cap). |
+| `-Quant Q5_K_M` | Download another quant. |
+| `-DraftMax 3` / `-NoMtp` / `-Mtp` | MTP depth, MTP off, MTP back on. |
+| `-NoVision` / `-Vision` | Text only (saves about 1 GB of VRAM) / images back on. |
+| `-Port 8090 -LlamaPort 8091` | Open WebUI's port and llama-server's port. |
+| `-LocalOnly` / `-Lan` | This PC only / network access back on. |
+| `-OpenBrowser` / `-NoOpenBrowser` | Open the browser on this PC when it's ready (off by default). |
+| `-AdminEmail me@home.lan` | The sign-in e-mail. It's used only when the account is created. |
+| `-ReuseFrom D:\TextGen5090` | Take the Qwen4 files from that TextGen5090 folder. `-ReuseFrom none` always downloads. |
+| `-OpenWebUIVersion latest` | Newest Open WebUI instead of the tested 0.14 line (or a version, e.g. `0.14.2`). |
+| `-LlamaCppVersion b13171` | Pin a llama.cpp build. |
+| `-Cuda 12.4` | For drivers without CUDA 13 (slower). |
+| `-NoFirewallRule`, `-NoShortcut`, `-SkipHashCheck`, `-Yes` | Skip the firewall rule / the desktop shortcut / checksum checks; `-Yes` asks nothing and generates a password. |
+
+**Extra llama-server flags for one start** go after `START.bat`, for example `START.bat -c 65536`. `--host`, `--port` and `--alias` are set by the launcher.
+
+## Updating
+
+Close the START window and run **`UPDATE.bat`**. It fetches the newest llama.cpp and the newest Open WebUI 0.14.x. Your model, chats, account and settings are kept.
+
+## Folder layout
+
+```
+E:\Software\Qwen4-OpenWebUI\
+  START.bat                       starts llama-server and Open WebUI
+  RESET-PASSWORD.bat              new password for your account
+  UPDATE.bat                      newest llama.cpp and Open WebUI
+  INSTALL-or-change-settings.bat  repairs the install or changes settings
+  config.json                     ports and llama-server flags (the installer rewrites it)
+  data\                           Open WebUI: chats, account, settings, uploads (webui.db)
+  models\                         Qwen4 (2 files), vision projector, MTP head if separate
+  llama.cpp\                      llama-server.exe and the CUDA DLLs
+  python\  venv\  uv\             Open WebUI's private Python
+  setup\                          a copy of this folder, plus state.json
+```
+
+To **back up your chats**, copy the `data` folder while it's stopped. To **uninstall**, delete the folder, the desktop shortcut and the firewall rule *Qwen4-OpenWebUI-LAN*. Model files linked from TextGen5090 stay in TextGen's folder.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `Port 8080 is in use` | It's already running in another window, or another app uses the port. Close it, or run `INSTALL-or-change-settings.bat -Port 8090 -LlamaPort 8091`. |
+| `llama-server stopped while loading the model` | Read the lines above it. *Out of memory*: close other GPU apps (and TextGen), or start with `START.bat -c 65536`. *unknown model architecture*: run `UPDATE.bat`. |
+| Open WebUI shows no model | `START.bat` must say *ready*. If you changed *Admin Panel > Settings > Connections*, the OpenAI connection must be `http://127.0.0.1:8081/v1`. Restarting `START.bat` puts the port back. |
+| Forgot the password | Run `RESET-PASSWORD.bat`. It signs out every browser. |
+| Phone or laptop can't connect | Check four things. (1) The START window says *ready*. (2) Both devices are on the same network; guest Wi-Fi and VPNs usually isolate devices. (3) The network is **Private** (see above). (4) The firewall rule exists: run `INSTALL-or-change-settings.bat` and click **Yes**. If Windows once asked to allow Python and you clicked *Cancel*, it added a blocking rule. Delete the *python* rules with a red icon in *Windows Defender Firewall > Advanced settings > Inbound Rules*. |
+| A webpage or long answer stops half-way | The `--logit-bias` fix above handles Qwen4's early stop. If you set **Max Tokens** in the chat controls, the answer stops there: clear it. Use the **Precise** preset for code and webpages. |
+| Only thinking, no answer | Start a new chat. If it keeps thinking for ages, use the **Quick** preset, or lower the cap with `-ThinkingBudget 8192`. |
+| "Model doesn't support images" | Vision is off. Run `INSTALL-or-change-settings.bat -Vision`. |
+| Much slower than 200 tokens/s | Watch Task Manager > GPU while chatting: nothing should be in *Shared GPU memory*. Set the Sysmem Fallback Policy (above) and close other GPU apps. |
+| The first start takes long | Open WebUI's first start sets up its database and downloads its document model. Later starts take about 20-40 seconds. |
+| `Drive E:\ is not available on this PC` | Choose another folder: `INSTALL.bat -InstallDir D:\Qwen4-OpenWebUI`. |
+| `Your driver supports CUDA 12.x` | Update the NVIDIA driver, or use `-Cuda 12.4`. |
+| Moved the install folder | Run `INSTALL-or-change-settings.bat` in the new place; it repairs the Python environment. |
+
+## About "abliterated"
+
+Abliteration removes the model's refusal behavior by projecting out the "refusal direction" from its weights. The model will answer requests the original Qwen4 declines. Everything runs locally: chats stay on your PC. The only things that go out are web searches, when you switch that on, and Open WebUI's check for new versions. What you generate and do with it is your responsibility.
+
+## Sources
+
+- Qwen4: [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B), abliterated by [huihui-ai](https://huggingface.co/huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF), quants, MTP head and vision projector from [Unsloth](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF). MTP and context measurements: <https://github.com/sudoingX/qwen4-35b-mtp>.
+- The early-stop token: [QwenLM/Qwen4#26](https://github.com/QwenLM/Qwen4/issues/26) and [jundot/omlx#6141](https://github.com/jundot/omlx/issues/6141).
+- llama.cpp: <https://github.com/ggml-org/llama.cpp>. Flags (`--reasoning-budget`, `--logit-bias`, `--fit`, MTP) were read from `common/arg.cpp` and the server source.
+- Open WebUI: <https://github.com/open-webui/open-webui> and [its environment variables](https://docs.openwebui.com/getting-started/env-configuration). The settings, first-admin creation, model presets and tool switches were read from the 0.14.0 source on PyPI.
+- uv (the private Python): <https://github.com/astral-sh/uv>.
