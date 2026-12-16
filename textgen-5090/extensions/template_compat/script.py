@@ -189,7 +189,10 @@ def patch_llama_server():
                 if token is not None:
                     bias = list(payload.get("logit_bias") or [])
                     if not any(entry and entry[0] == token for entry in bias):
-                        bias.append([token, False])  # false = never pick it
+                        # -100 = never pick it. Not false (-inf): llama.cpp
+                        # refuses requests with a grammar while an end token
+                        # is banned with -inf.
+                        bias.append([token, -100])
                     payload["logit_bias"] = bias
         except Exception:
             pass

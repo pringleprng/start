@@ -160,7 +160,10 @@ $Spec = [ordered]@{
     # tokens, and deep into a reply it picks <|endoftext|> (248044) instead of
     # ending its turn with <|im_end|>. Block that one; the turn still ends on
     # <|im_end|>. (QwenLM/Qwen4 issue 26, jundot/omlx issue 6141.)
-    LogitBias    = '248044-inf'
+    # -100, not -inf: llama.cpp refuses every request with a grammar (Open
+    # WebUI's tool calls) while an end token is banned with -inf. -100 is the
+    # usual "never pick it" value and passes that check.
+    LogitBias    = '248044-100'
     # Past about 20K tokens of thinking Qwen4 can loop, or end its turn while
     # still thinking (no answer). Cap the thinking and close it with Qwen's own
     # sentence, so the model writes its answer.
