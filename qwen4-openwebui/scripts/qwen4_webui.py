@@ -540,7 +540,7 @@ def launch(cfg, extra_args, open_browser, images=False):
 
     sync_saved_settings(cfg)
     upgrade_presets(cfg)
-    sync_image_connection(cfg, bool(images))
+    lora_count = sync_image_connection(cfg, bool(images))
     log("[launcher] Starting Open WebUI (about half a minute) and loading Qwen4 on the GPU...")
     webui = subprocess.Popen(webui_command(host, port), cwd=str(data), env=webui_env(cfg))
     llama = comfy = comfy_log = None
@@ -581,8 +581,11 @@ def launch(cfg, extra_args, open_browser, images=False):
             log("[launcher] Starting ComfyUI for image generation...")
             comfy, comfy_log = start_comfyui(img)
             if comfy is not None and wait_until_ready(int(img["port"]), comfy, "/system_stats", timeout=300):
-                label = img.get("label")
-                images_line = (f"Images: on{f' ({label})' if label else ''}. "
+                about = [img.get("label") or ""]
+                if lora_count:
+                    about.append(f"{lora_count} LoRA{'s' if lora_count > 1 else ''}")
+                about = ", ".join(a for a in about if a)
+                images_line = (f"Images: on{f' ({about})' if about else ''}. "
                                "Ask for one in any chat, e.g. \"make a picture of a flower\".")
             else:
                 if comfy is not None:  # else start_comfyui said why
@@ -708,6 +711,142 @@ def image_connection(cfg):
     }
 
 
+# LoRAs: every .safetensors file in comfyui\models\loras becomes a picture
+# model of its own in Open WebUI ("Z-Image Turbo + <LoRA>"), one ComfyUI
+# connection each, with its strength and trigger words from comfyui\loras.txt.
+LORA_CONNECTION_PREFIX = "qwen4-lora-"
+LORA_LIST = "loras.txt"
+LORA_LIST_HEADER = """\
+# LoRAs for pictures. Put a LoRA made for Z-Image Turbo (a .safetensors file)
+# in comfyui\\models\\loras and start START-WITH-IMAGES.bat again: it gets a
+# line here and shows up in Open WebUI as a picture model of its own,
+# "Z-Image Turbo + <its name>". To remove one, delete its file.
+#
+# Each line:   file | strength | trigger words
+#   strength       1.0 is as trained. Try 0.6-0.8 if it overdoes the look.
+#   trigger words  go in front of every picture prompt for this model. The
+#                  LoRA's download page says which, if it needs any.
+#
+# Two or more LoRAs in one model: join the files, and their strengths, with +
+#   pixel_art.safetensors + detailed_eyes.safetensors | 0.8 + 0.5 | pixel art
+# Edit with Notepad; changes apply at the next START-WITH-IMAGES.bat.
+
+"""
+
+
+def read_lora_list(img):
+    """The LoRA models to offer: [{"id", "model", "files", "strengths",
+    "trigger"}], from comfyui/loras.txt plus a new line for each LoRA file
+    it does not mention yet."""
+    base = Path(img["base_dir"])
+    folder = base / "models" / "loras"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        files = sorted((p.name for p in folder.iterdir()
+                        if p.is_file() and p.suffix.lower() == ".safetensors"), key=str.casefold)
+    except OSError as exc:
+        log(f"[launcher] Could not read {folder}: {exc}")
+        return []
+    by_name = {name.casefold(): name for name in files}
+    path = base / LORA_LIST
+    try:
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+    except FileNotFoundError:
+        text = None
+    except OSError as exc:
+        log(f"[launcher] Could not read {path}: {exc}")
+        return []
+
+    entries, mentioned = [], set()
+    for number, raw in enumerate((text or "").splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = [part.strip() for part in line.split("|")]
+        wanted = [name.strip() for name in parts[0].split("+") if name.strip()]
+        mentioned.update(name.casefold() for name in wanted)
+        names = [by_name.get(name.casefold()) for name in wanted]
+        if not wanted or None in names:
+            missing = ", ".join(n for n, found in zip(wanted, names) if found is None) or parts[0]
+            log(f"[launcher] loras.txt line {number}: {missing} is not in comfyui\\models\\loras; skipped.")
+            continue
+        strengths = []
+        try:
+            strengths = [float(x) for x in (parts[1] if len(parts) > 1 else "").split("+") if x.strip()]
+        except ValueError:
+            log(f"[launcher] loras.txt line {number}: the strength '{parts[1]}' is not a number; using 1.0.")
+        if len(strengths) == 1:
+            strengths *= len(names)
+        if len(strengths) != len(names):
+            if strengths:
+                log(f"[launcher] loras.txt line {number}: give one strength, or one per file; using 1.0.")
+            strengths = [1.0] * len(names)
+        strengths = [max(-10.0, min(10.0, x)) for x in strengths]
+        trigger = "|".join(parts[2:]).strip()
+        entries.append({"files": names, "strengths": strengths, "trigger": trigger})
+
+    new = [name for name in files if name.casefold() not in mentioned]
+    if new:
+        lines = [f"{name} | 1.0 | " for name in new]
+        try:
+            with open(path, "a" if text is not None else "w", encoding="utf-8", newline="\r\n") as out:
+                if text is None:
+                    out.write(LORA_LIST_HEADER)
+                elif text and not text.endswith(("\n", "\r")):
+                    out.write("\n")
+                out.write("\n".join(lines) + "\n")
+        except OSError as exc:
+            log(f"[launcher] Could not write {path}: {exc}")
+        for name in new:
+            log(f"[launcher] New LoRA: {name}. Set its strength and trigger words in comfyui\\{LORA_LIST}.")
+            entries.append({"files": [name], "strengths": [1.0], "trigger": ""})
+    elif text is None:
+        try:
+            path.write_text(LORA_LIST_HEADER, encoding="utf-8", newline="\r\n")
+        except (OSError, TypeError):
+            pass
+
+    seen = set()
+    for entry in entries:
+        stems = [Path(name).stem for name in entry["files"]]
+        slug = re.sub(r"[^a-z0-9]+", "-", "-".join(stems).casefold()).strip("-")[:80] or "lora"
+        model = f"{IMAGE_MODEL_NAME} + " + " + ".join(stems)
+        ident, n = LORA_CONNECTION_PREFIX + slug, 2
+        while ident in seen:
+            ident, n = f"{LORA_CONNECTION_PREFIX}{slug}-{n}", n + 1
+        if n > 2:
+            model += f" ({n - 1})"
+        seen.add(ident)
+        entry.update(id=ident, model=model)
+    return entries
+
+
+def lora_connection(cfg, entry):
+    """A ComfyUI connection running our workflow with the entry's LoRAs
+    (LoraLoaderModelOnly, chained) and trigger words in front of the prompt."""
+    workflow = image_workflow(cfg["images"])
+    nodes = [dict(node) for node in IMAGE_WORKFLOW_NODES]
+    source = ["28", 0]
+    for index, (name, strength) in enumerate(zip(entry["files"], entry["strengths"])):
+        node_id = str(50 + index)
+        workflow[node_id] = {"class_type": "LoraLoaderModelOnly", "inputs": {
+            "model": source, "lora_name": name, "strength_model": strength}}
+        source = [node_id, 0]
+    workflow["11"]["inputs"]["model"] = source
+    if entry["trigger"]:
+        trigger = entry["trigger"]
+        workflow["49"] = {"class_type": "StringConcatenate", "inputs": {
+            "string_a": trigger, "string_b": "", "delimiter": " " if trigger[-1] in ".,;:" else ", "}}
+        workflow["27"]["inputs"]["text"] = ["49", 0]
+        for node in nodes:
+            if node["type"] == "prompt":
+                node.update(key="string_b", node_ids=["49"])
+    connection = image_connection(cfg)
+    connection.update(id=entry["id"], name="ComfyUI with LoRA (this PC)")
+    connection["config"].update(model_ids=[entry["model"]], workflow=json.dumps(workflow), nodes=nodes)
+    return connection
+
+
 def switch_picture_model(workflow_text, img):
     """The stored workflow with its UNETLoader set to config.json's picture
     model, or None when nothing changes. Only loaders of the installer's own
@@ -738,10 +877,13 @@ def sync_image_connection(cfg, enabled):
     or off (START.bat), adding it the first time. Other image connections and
     your own changes to this one (size, steps, workflow) are left alone, except
     that a workflow loading one of the installer's picture models is switched
-    to the one config.json names."""
+    to the one config.json names. The LoRA models (read_lora_list) are
+    rebuilt on every start with images and switched off with them. Returns
+    how many LoRA models are offered."""
     path = db_path(cfg)
     if not path.exists():
-        return
+        return 0
+    loras = read_lora_list(cfg["images"]) if enabled else []
     try:
         with sqlite3.connect(str(path), timeout=10) as conn:
             def get(key):
@@ -773,19 +915,43 @@ def sync_image_connection(cfg, enabled):
                     if workflow is not None:
                         ours["config"]["workflow"] = workflow
                         log(f"[launcher] Pictures now use {cfg['images'].get('label') or cfg['images']['unet']}.")
+                # LoRA models: kept (with your size or steps) while their files
+                # are there, rebuilt from loras.txt, dropped when they are gone.
+                old = {c.get("id"): c for c in connections if is_lora_connection(c)}
+                connections = [c for c in connections if not is_lora_connection(c)]
+                for entry in loras:
+                    fresh = lora_connection(cfg, entry)
+                    saved = old.get(entry["id"])
+                    if saved is not None:
+                        saved["url"], saved["name"] = fresh["url"], fresh["name"]
+                        settings = saved.setdefault("config", {})
+                        for key in ("enable", "model_ids", "workflow", "nodes"):
+                            settings[key] = fresh["config"][key]
+                        fresh = saved
+                    connections.append(fresh)
                 put("images.connections", connections)
                 put("image_generation.enable", True)
                 if not get("image_generation.default_model"):
                     put("image_generation.default_model", f"{IMAGE_CONNECTION_ID}:{IMAGE_MODEL_NAME}")
-            elif ours is not None and (ours.get("config") or {}).get("enable", True):
-                ours.setdefault("config", {})["enable"] = False
-                put("images.connections", connections)
-                if not any((c.get("config") or {}).get("enable", True) for c in connections
-                           if isinstance(c, dict) and c is not ours):
-                    put("image_generation.enable", False)
+            else:
+                mine = [c for c in connections if c is ours or is_lora_connection(c)]
+                if any((c.get("config") or {}).get("enable", True) for c in mine):
+                    for c in mine:
+                        c.setdefault("config", {})["enable"] = False
+                    put("images.connections", connections)
+                    if not any((c.get("config") or {}).get("enable", True) for c in connections
+                               if isinstance(c, dict) and not any(c is m for m in mine)):
+                        put("image_generation.enable", False)
             conn.commit()
     except sqlite3.Error as exc:
         log(f"[launcher] Could not update Open WebUI's image settings: {exc}")
+    if loras:
+        log(f"[launcher] LoRA picture models: {', '.join(entry['model'] for entry in loras)}.")
+    return len(loras)
+
+
+def is_lora_connection(connection):
+    return isinstance(connection, dict) and str(connection.get("id", "")).startswith(LORA_CONNECTION_PREFIX)
 
 
 def with_image_room(args, reserve_mb):

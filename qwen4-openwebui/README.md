@@ -94,6 +94,23 @@ Qwen4 can make pictures in your chats with **Z-Image Turbo**, a fast image model
 - **ComfyUI's own page** is at `http://127.0.0.1:8188`, on this PC only, if you want to build your own workflows. Pictures are saved in your chats and in `comfyui\output`.
 - **To remove it,** run `INSTALL-or-change-settings.bat -NoImageGen`, then delete the `comfyui` folder.
 
+### LoRAs: styles, characters and details
+
+A LoRA is a small add-on file (usually 50-400 MB) that teaches the picture model a style, a character, a kind of detail or a concept. Each one you add shows up as a picture model of its own.
+
+1. **Get one made for Z-Image Turbo.** On [Civitai](https://civitai.com/models), set the base-model filter to Z-Image Turbo; on Hugging Face, see [the LoRAs for Z-Image Turbo](https://huggingface.co/models?other=base_model:adapter:Tongyi-MAI/Z-Image-Turbo). LoRAs for SDXL, Pony, Flux or SD 1.5 don't work with it. Z-Image Turbo LoRAs also work with the NSFW v2 model, which is built on it.
+2. **Put the `.safetensors` file in `comfyui\models\loras`** (the folder is made at the first `START-WITH-IMAGES.bat`), then start `START-WITH-IMAGES.bat` again. The window lists your LoRA picture models.
+3. **Pick it in a chat:** **+**, then the arrow next to **Image**, then *Z-Image Turbo + <the LoRA's name>*. Ask for pictures as usual. To make it the default for a preset, edit the preset in *Workspace > Models* and set its *Default image model*: a clone of the Roleplay preset can draw every scene in your story's style.
+4. **Strength and trigger words** are in `comfyui\loras.txt`, which gets a line for each new LoRA. Open it with Notepad. Each line is `file | strength | trigger words`:
+   ```
+   pixel_art_style_z_image_turbo.safetensors | 0.8 | Pixel art style.
+   ```
+   - **Strength:** 1.0 is as trained. Lower it (0.6-0.8) if the LoRA overdoes its look or spoils faces.
+   - **Trigger words:** many LoRAs only switch on with a word or phrase, which their download page gives. Whatever you put here goes in front of every picture prompt for that model, so you and Qwen4 don't have to remember it.
+   - **Two or more LoRAs in one model:** join the files, and their strengths, with `+`: `pixel_art.safetensors + detailed_eyes.safetensors | 0.8 + 0.5 | pixel art`. Keep the strengths of combined LoRAs lower than you would for each alone.
+
+   Changes apply at the next `START-WITH-IMAGES.bat`. To remove a LoRA, delete its file.
+
 ## Add-ons: tools, functions, skills and connectors
 
 Open WebUI can do more than chat, and much of it is already in there.
@@ -201,6 +218,7 @@ E:\Software\Qwen4-OpenWebUI\
   python\  venv\  uv\             Open WebUI's private Python
   comfyui\                        image generation: ComfyUI (app, venv), Z-Image Turbo (models),
                                   pictures (output) and comfyui.log
+  comfyui\models\loras\            your LoRAs; comfyui\loras.txt sets their strength and trigger words
   setup\                          a copy of this folder, plus state.json
 ```
 
@@ -224,6 +242,8 @@ To **back up your chats**, copy the `data` folder while it's stopped. To **unins
 | No **Image** switch in the chat's **+** menu | Start with `START-WITH-IMAGES.bat`; `START.bat` switches pictures off. If that file is missing, image generation isn't installed: run `INSTALL-or-change-settings.bat -ImageGen`. |
 | `Images: ComfyUI did not start` | The START window shows the last lines of `comfyui\comfyui.log`. Running `INSTALL-or-change-settings.bat -ImageGen` again checks and repairs ComfyUI. Qwen4 and Open WebUI keep working without pictures. |
 | Qwen4 makes pictures you didn't ask for | Switch **Image** off under **+** in that chat. To keep it off, edit the preset in *Workspace > Models* and untick *Image Generation* under *Default Features*. |
+| A LoRA isn't in the image model list | It must be a `.safetensors` file directly in `comfyui\models\loras` (not in a subfolder), and `START-WITH-IMAGES.bat` must be started again after you add it. A line in `loras.txt` with a misspelt file name is skipped, and the START window says which. |
+| A LoRA makes no difference, or garbles pictures | It was probably made for another model (SDXL, Flux, Pony...); `comfyui\comfyui.log` then shows *lora key not loaded*. Check its trigger words in `loras.txt`, and try a lower strength. |
 | A picture fails with *out of memory* | Close other GPU apps, or keep more VRAM free: `INSTALL-or-change-settings.bat -ImageVram 12`. |
 | Roleplay replies break character or are bland | Use the **Roleplay** preset, not the others: their assistant prompt pulls Qwen4 out of a story. Put the character and setting in a clone of the Roleplay preset (see *Roleplay and stories*). |
 | Much slower than 200 tokens/s | Watch Task Manager > GPU while chatting: nothing should be in *Shared GPU memory*. Set the Sysmem Fallback Policy (above) and close other GPU apps. |
@@ -245,4 +265,4 @@ Abliteration removes the model's refusal behavior by projecting out the "refusal
 - Open WebUI: <https://github.com/open-webui/open-webui> and [its environment variables](https://docs.openwebui.com/getting-started/env-configuration). The settings, first-admin creation, model presets and tool switches were read from the 0.14.0 source on PyPI.
 - uv (the private Python): <https://github.com/astral-sh/uv>.
 - Roleplay settings: Qwen's advice on presence penalty in the [Qwen4-35B-A3B model card](https://huggingface.co/Qwen/Qwen4-35B-A3B), a writing fine-tune's report that presence penalty 1.5 stops Qwen4's repetition loops ([canarybuilds](https://huggingface.co/canarybuilds/Qwen4-35B-A3B-Breakthrough-Writer-GGUF)), and llama-server's DRY sampler ([server README](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)).
-- Pictures: [ComfyUI](https://github.com/comfyanonymous/ComfyUI), its [Z-Image Turbo template](https://github.com/Comfy-Org/workflow_templates) and [model files](https://huggingface.co/Comfy-Org/Z-Image-Turbo), and [Z-Image Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) by Tongyi-MAI. The NSFW option: [tewea/z_image_turbo_bf16_nsfw](https://huggingface.co/tewea/z_image_turbo_bf16_nsfw) (file `z_image_turbo_bf16_nsfw_v2.safetensors`; its author's own workflow uses the same text encoder and VAE, with cfg 1). Open WebUI's ComfyUI connection was read from its 0.14.0 source.
+- Pictures: [ComfyUI](https://github.com/comfyanonymous/ComfyUI), its [Z-Image Turbo template](https://github.com/Comfy-Org/workflow_templates) and [model files](https://huggingface.co/Comfy-Org/Z-Image-Turbo), and [Z-Image Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) by Tongyi-MAI. LoRAs use ComfyUI's own *LoraLoaderModelOnly* and *Concatenate Text* nodes; ComfyUI 0.49.2 was checked to apply every weight of real Z-Image Turbo LoRAs from Hugging Face. The NSFW option: [tewea/z_image_turbo_bf16_nsfw](https://huggingface.co/tewea/z_image_turbo_bf16_nsfw) (file `z_image_turbo_bf16_nsfw_v2.safetensors`; its author's own workflow uses the same text encoder and VAE, with cfg 1). Open WebUI's ComfyUI connection was read from its 0.14.0 source.
