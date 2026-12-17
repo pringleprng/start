@@ -27,6 +27,7 @@
     .\install.ps1 -ContextSize 65536        # change a setting (remembered)
     .\install.ps1 -LocalOnly                # this PC only
     .\install.ps1 -ImageGen                 # add image generation (ComfyUI + Z-Image Turbo)
+    .\install.ps1 -ImageModel nsfw          # pictures with the community Z-Image Turbo NSFW v2 instead
 #>
 [CmdletBinding()]
 param(
@@ -103,6 +104,12 @@ param(
     # (the files stay). Remembered.
     [switch]$ImageGen,
     [switch]$NoImageGen,
+
+    # The picture model: 'standard' (Comfy-Org's Z-Image Turbo, default) or
+    # 'nsfw' (the community "Z-Image Turbo NSFW v2", uncensored, 12.6 GB).
+    # Implies -ImageGen. Remembered.
+    [ValidateSet('', 'standard', 'nsfw')]
+    [string]$ImageModel = '',
 
     # GB of VRAM Qwen4 leaves free for the image model with
     # START-WITH-IMAGES.bat (default 10). Remembered.
@@ -201,15 +208,31 @@ $Spec = [ordered]@{
 $ImageSpec = [ordered]@{
     ComfyVersion = 'v0.49.2'        # tested release of github.com/comfyanonymous/ComfyUI
     Python       = '3.12'
-    Repo         = 'Comfy-Org/Z-Image-Turbo'
     Files        = @(
-        [ordered]@{ Key = 'unet'; Dir = 'diffusion_models'; Path = 'split_files/diffusion_models/z_image_turbo_int8_convrot.safetensors' },
-        [ordered]@{ Key = 'clip'; Dir = 'text_encoders'; Path = 'split_files/text_encoders/qwen_3_4b_fp8_mixed.safetensors' },
-        [ordered]@{ Key = 'vae'; Dir = 'vae'; Path = 'split_files/vae/ae.safetensors' }
+        [ordered]@{ Key = 'clip'; Dir = 'text_encoders'; Repo = 'Comfy-Org/Z-Image-Turbo'; Path = 'split_files/text_encoders/qwen_3_4b_fp8_mixed.safetensors' },
+        [ordered]@{ Key = 'vae'; Dir = 'vae'; Repo = 'Comfy-Org/Z-Image-Turbo'; Path = 'split_files/vae/ae.safetensors' }
     )
     ReserveGB    = 10
     Port         = 8188
 }
+
+# The picture model itself (-ImageModel). Both are Z-Image Turbo diffusion
+# models for the same text encoder and VAE. The NSFW v2 fine-tune is a
+# community upload (Apache-2.0) in bf16; its size and SHA-256 are fixed here,
+# so only the file this installer was checked with is accepted. Full-size
+# models are loaded as fp8 unless -ImageVram leaves room for them (FullVramGB).
+$ImageModels = [ordered]@{
+    standard = [ordered]@{
+        Label = 'Z-Image Turbo'; Repo = 'Comfy-Org/Z-Image-Turbo'
+        Path = 'split_files/diffusion_models/z_image_turbo_int8_convrot.safetensors'; Full = $false
+    }
+    nsfw     = [ordered]@{
+        Label = 'Z-Image Turbo NSFW v2'; Repo = 'tewea/z_image_turbo_bf16_nsfw'
+        Path = 'z_image_turbo_bf16_nsfw_v2.safetensors'; Full = $true
+        Size = 12566033952L; Sha256 = 'c011d23d83978ec8e6363ee619f142b5ab3b2bf4d3f5182579ffff603c5a8e9a'
+    }
+}
+$FullVramGB = 16
 
 $LlamaCppMinBuild = 12973      # first build that runs Qwen4 (architecture qwen4exp)
 $LlamaCppKnownGood = 'b13171'  # used when GitHub's API cannot be reached
@@ -1154,22 +1177,33 @@ function Install-ComfyUIEnv([string]$ComfyDir, [string]$AppDir) {
     return $py
 }
 
-function Save-ImageModels([string]$ComfyDir) {
-    $listed = Get-HfRepoFiles $ImageSpec.Repo
-    if (-not $listed) { Write-Note "Could not list $($ImageSpec.Repo) on Hugging Face; downloading without size and checksum checks." }
+function Save-ImageModels([string]$ComfyDir, $PictureModel) {
+    $files = @([ordered]@{ Key = 'unet'; Dir = 'diffusion_models'; Repo = $PictureModel.Repo; Path = $PictureModel.Path;
+            Size = $PictureModel['Size']; Sha256 = $PictureModel['Sha256'] }) + @($ImageSpec.Files)
+    $listings = @{}
     $plan = @()
     $needed = 0L
-    foreach ($f in $ImageSpec.Files) {
+    foreach ($f in $files) {
+        $repo = $f.Repo
+        if (-not $listings.ContainsKey($repo)) {
+            $listings[$repo] = Get-HfRepoFiles $repo
+            if (-not $listings[$repo]) { Write-Note "Could not list $repo on Hugging Face; downloading without its size and checksum checks." }
+        }
+        $listed = $listings[$repo]
         $info = $null
         if ($listed) {
             $info = $listed | Where-Object { $_.Path -eq $f.Path } | Select-Object -First 1
-            if (-not $info) { Stop-Install "$($f.Path) is no longer in $($ImageSpec.Repo) on Hugging Face. Look for a newer version of this installer." }
+            if (-not $info) { Stop-Install "$($f.Path) is no longer in $repo on Hugging Face. Look for a newer version of this installer." }
         }
         $dir = Join-Path $ComfyDir "models\$($f.Dir)"
         $leaf = ($f.Path -split '/')[-1]
         $dest = Join-Path $dir $leaf
-        $size = if ($info) { $info.Size } else { $null }
-        $sha = if ($info) { $info.Sha256 } else { $null }
+        # A size and checksum fixed in $ImageModels win over the listing.
+        $size = if ($f['Size']) { [long]$f['Size'] } elseif ($info) { $info.Size } else { $null }
+        $sha = if ($f['Sha256']) { $f['Sha256'] } elseif ($info) { $info.Sha256 } else { $null }
+        if ($f['Sha256'] -and $info -and $info.Sha256 -and $info.Sha256 -ne $f['Sha256']) {
+            Stop-Install "$leaf on Hugging Face ($repo) has changed since this installer was made, so it is not downloaded. Use -ImageModel standard, or look for a newer version of this installer."
+        }
         if ($size) {
             $have = 0L
             if (Test-Path $dest) { $have = (Get-Item $dest).Length }
@@ -1177,7 +1211,7 @@ function Save-ImageModels([string]$ComfyDir) {
             $missing = [long]$size - [long]$have
             if ($missing -gt 0) { $needed += $missing }
         }
-        $plan += [pscustomobject]@{ Key = $f.Key; Dir = $dir; Leaf = $leaf; Dest = $dest; Path = $f.Path; Size = $size; Sha256 = $sha }
+        $plan += [pscustomobject]@{ Key = $f.Key; Dir = $dir; Leaf = $leaf; Dest = $dest; Repo = $repo; Path = $f.Path; Size = $size; Sha256 = $sha }
     }
     if ($needed -gt 0) { Test-FreeSpace $ComfyDir ($needed + 2GB) }
 
@@ -1190,7 +1224,7 @@ function Save-ImageModels([string]$ComfyDir) {
             if ($item.Size) { $sizeText = ' (' + (Format-Size $item.Size) + ')' }
             Write-Info "Downloading $($item.Leaf)$sizeText"
         }
-        Invoke-Download -Url (Get-HfUrl $ImageSpec.Repo $item.Path) -Destination $item.Dest -ExpectedSize $item.Size -ExtraArgs @(Get-HfHeaderArgs)
+        Invoke-Download -Url (Get-HfUrl $item.Repo $item.Path) -Destination $item.Dest -ExpectedSize $item.Size -ExtraArgs @(Get-HfHeaderArgs)
         if ($fresh -and $item.Sha256 -and -not $SkipHashCheck) {
             Write-Info "Verifying SHA-256 of $($item.Leaf)..."
             $hash = (Get-FileHash -Path $item.Dest -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -1206,22 +1240,37 @@ function Save-ImageModels([string]$ComfyDir) {
 }
 
 function Install-ImageGen {
-    Write-Step 'Image generation: ComfyUI with Z-Image Turbo'
+    $pictureModel = $ImageModels[$ImgModel]
+    Write-Step "Image generation: ComfyUI with $($pictureModel.Label)"
     $comfyDir = Join-Path $InstallDir 'comfyui'
     New-Item -ItemType Directory -Force -Path $comfyDir | Out-Null
     $appDir = Install-ComfyUIApp $comfyDir
     Install-ComfyUIEnv $comfyDir $appDir | Out-Null
-    $names = Save-ImageModels $comfyDir
-    Write-Good "Z-Image Turbo is ready; START-WITH-IMAGES.bat keeps $ImgReserveGB GB of VRAM free for it."
+    $names = Save-ImageModels $comfyDir $pictureModel
+    # A full-size (bf16) model needs about 15 GB of VRAM; in less, ComfyUI
+    # loads it as fp8 (about half), which costs a little detail.
+    $weightDtype = if ($pictureModel.Full -and $ImgReserveGB -lt $FullVramGB) { 'fp8_e4m3fn' } else { 'default' }
+    Write-Good "$($pictureModel.Label) is ready; START-WITH-IMAGES.bat keeps $ImgReserveGB GB of VRAM free for it."
+    if ($weightDtype -ne 'default') {
+        Write-Info "It runs as fp8 in that room. -ImageVram $FullVramGB runs it at full precision, but Qwen4 gets slower."
+    }
+    foreach ($other in $ImageModels.Values) {
+        $otherFile = Join-Path $comfyDir ('models\diffusion_models\' + ($other.Path -split '/')[-1])
+        if ($other.Path -ne $pictureModel.Path -and (Test-Path $otherFile)) {
+            Write-Info "$($other.Label) is still in $otherFile ($(Format-Size (Get-Item $otherFile).Length)): delete it to free the space, or keep it to switch back without a download."
+        }
+    }
     return [ordered]@{
         python     = '{root}\comfyui\venv\Scripts\python.exe'
         main       = '{root}\comfyui\app\main.py'
         base_dir   = '{root}\comfyui'
         port       = $ImgPort
         reserve_mb = $ImgReserveGB * 1024
-        unet       = $names['unet']
-        clip       = $names['clip']
-        vae        = $names['vae']
+        unet         = $names['unet']
+        weight_dtype = $weightDtype
+        clip         = $names['clip']
+        vae          = $names['vae']
+        label        = $pictureModel.Label
     }
 }
 
@@ -1410,7 +1459,9 @@ $ModelQuant = if ($Quant) { $Quant } elseif (Get-SavedSetting 'quant') { [string
 $WebUIChoice = if ($OpenWebUIVersion) { $OpenWebUIVersion.Trim().TrimStart('v') } elseif (Get-SavedSetting 'open_webui_choice') { [string](Get-SavedSetting 'open_webui_choice') } else { '' }
 if ($WebUIChoice -eq 'default' -or $WebUIChoice -eq "$OpenWebUILine") { $WebUIChoice = '' }
 $SavedImages = Get-SavedSetting 'image_gen'
-$UseImages = if ($ImageGen) { $true } elseif ($NoImageGen) { $false } elseif ($null -ne $SavedImages) { [bool]$SavedImages } else { $null }
+if ($ImageModel -and $NoImageGen) { Stop-Install '-ImageModel and -NoImageGen do not go together.' }
+$UseImages = if ($ImageGen -or $ImageModel) { $true } elseif ($NoImageGen) { $false } elseif ($null -ne $SavedImages) { [bool]$SavedImages } else { $null }
+$ImgModel = if ($ImageModel) { $ImageModel } elseif ($ImageModels.Contains([string](Get-SavedSetting 'image_model'))) { [string](Get-SavedSetting 'image_model') } else { 'standard' }
 $ImgReserveGB = if ($ImageVram -gt 0) { $ImageVram } elseif (Get-SavedSetting 'image_vram') { [int](Get-SavedSetting 'image_vram') } else { $ImageSpec.ReserveGB }
 $ImgPort = if ($ComfyPort -gt 0) { $ComfyPort } elseif (Get-SavedSetting 'comfy_port') { [int](Get-SavedSetting 'comfy_port') } else { $ImageSpec.Port }
 if ($null -eq $UseImages) {
@@ -1566,7 +1617,7 @@ if ($UseImages) {
     $imagesCfg = Install-ImageGen
 }
 elseif ($NoImageGen -and (Test-Path (Join-Path $InstallDir 'comfyui'))) {
-    Write-Note "Image generation is off. Its files stay in $InstallDir\comfyui (about 20 GB): delete that folder to free the space, or use -ImageGen to switch it back on."
+    Write-Note "Image generation is off. Its files stay in $InstallDir\comfyui (20 GB or more): delete that folder to free the space, or use -ImageGen to switch it back on."
 }
 
 $Email = if ($AdminEmail) { $AdminEmail.Trim().ToLowerInvariant() } elseif (Get-SavedSetting 'admin_email') { [string](Get-SavedSetting 'admin_email') } else { 'admin@localhost' }
@@ -1608,7 +1659,7 @@ else {
 Write-Step 'Creating launchers'
 Write-Launchers
 Write-Good 'START.bat, RESET-PASSWORD.bat, UPDATE.bat, INSTALL-or-change-settings.bat'
-if ($UseImages) { Write-Good 'START-WITH-IMAGES.bat (Qwen4 + Open WebUI + ComfyUI)' }
+if ($UseImages) { Write-Good "START-WITH-IMAGES.bat (Qwen4 + Open WebUI + ComfyUI with $($ImageModels[$ImgModel].Label))" }
 
 Write-Step 'Network access'
 $firewallRule = Get-SavedSetting 'firewall_rule'
@@ -1643,6 +1694,7 @@ $stateOut = [ordered]@{
     admin_email       = $Email
     firewall_rule     = $firewallRule
     image_gen         = [bool]$UseImages
+    image_model       = $ImgModel
     image_vram        = $(if ($ImageVram -gt 0) { $ImageVram } else { Get-SavedSetting 'image_vram' })
     comfy_port        = $(if ($ComfyPort -gt 0) { $ComfyPort } else { Get-SavedSetting 'comfy_port' })
     model             = [ordered]@{
@@ -1675,7 +1727,7 @@ Write-Host "   Open WebUI $WebUIVersion"
 Write-Host ''
 Write-Host "   Start:    $InstallDir\START.bat  (or the desktop shortcut). Keep its window open."
 if ($UseImages) {
-    Write-Host "             With image generation: START-WITH-IMAGES.bat (Qwen4 leaves $ImgReserveGB GB of VRAM free;"
+    Write-Host "             With image generation: START-WITH-IMAGES.bat ($($ImageModels[$ImgModel].Label); Qwen4 leaves $ImgReserveGB GB of VRAM free;"
     Write-Host '             then ask for a picture in any chat, e.g. "make a picture of a flower").'
 }
 Write-Host "   Then open http://127.0.0.1:$WebPort in a browser (nothing opens by itself)."

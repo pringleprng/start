@@ -581,7 +581,9 @@ def launch(cfg, extra_args, open_browser, images=False):
             log("[launcher] Starting ComfyUI for image generation...")
             comfy, comfy_log = start_comfyui(img)
             if comfy is not None and wait_until_ready(int(img["port"]), comfy, "/system_stats", timeout=300):
-                images_line = "Images: on. Ask for one in any chat, e.g. \"make a picture of a flower\"."
+                label = img.get("label")
+                images_line = (f"Images: on{f' ({label})' if label else ''}. "
+                               "Ask for one in any chat, e.g. \"make a picture of a flower\".")
             else:
                 if comfy is not None:  # else start_comfyui said why
                     log("[launcher] ComfyUI did not start, so image generation is off. The end of its log:")
@@ -635,6 +637,12 @@ def launch(cfg, extra_args, open_browser, images=False):
 # ---------------------------------------------------------------------------
 IMAGE_CONNECTION_ID = "qwen4-comfyui"
 IMAGE_MODEL_NAME = "Z-Image Turbo"
+# The picture models the installer offers (-ImageModel). When the installer
+# switches between them, the launcher updates the stored workflow to match.
+IMAGE_MODEL_FILES = (
+    "z_image_turbo_int8_convrot.safetensors",   # standard (Comfy-Org)
+    "z_image_turbo_bf16_nsfw_v2.safetensors",   # nsfw (community fine-tune)
+)
 
 
 def image_workflow(img):
@@ -642,7 +650,8 @@ def image_workflow(img):
     image_z_image_turbo_int8) in ComfyUI's API format: 8 steps, cfg 1,
     res_multistep, AuraFlow shift 3, no negative prompt."""
     return {
-        "28": {"class_type": "UNETLoader", "inputs": {"unet_name": img["unet"], "weight_dtype": "default"}},
+        "28": {"class_type": "UNETLoader", "inputs": {
+            "unet_name": img["unet"], "weight_dtype": img.get("weight_dtype", "default")}},
         "30": {"class_type": "CLIPLoader", "inputs": {"clip_name": img["clip"], "type": "lumina2", "device": "default"}},
         "29": {"class_type": "VAELoader", "inputs": {"vae_name": img["vae"]}},
         "11": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["28", 0], "shift": 3}},
@@ -699,10 +708,37 @@ def image_connection(cfg):
     }
 
 
+def switch_picture_model(workflow_text, img):
+    """The stored workflow with its UNETLoader set to config.json's picture
+    model, or None when nothing changes. Only loaders of the installer's own
+    models are touched, so a model you picked yourself stays."""
+    try:
+        workflow = json.loads(workflow_text)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(workflow, dict):
+        return None
+    want = {"unet_name": img["unet"], "weight_dtype": img.get("weight_dtype", "default")}
+    changed = False
+    for node in workflow.values():
+        if not isinstance(node, dict) or node.get("class_type") != "UNETLoader":
+            continue
+        inputs = node.get("inputs")
+        if not isinstance(inputs, dict) or inputs.get("unet_name") not in IMAGE_MODEL_FILES + (img["unet"],):
+            continue
+        for key, value in want.items():
+            if inputs.get(key) != value:
+                inputs[key] = value
+                changed = True
+    return json.dumps(workflow) if changed else None
+
+
 def sync_image_connection(cfg, enabled):
     """Turns our ComfyUI connection in Open WebUI on (START-WITH-IMAGES.bat)
     or off (START.bat), adding it the first time. Other image connections and
-    your own changes to this one (size, steps, workflow) are left alone."""
+    your own changes to this one (size, steps, workflow) are left alone, except
+    that a workflow loading one of the installer's picture models is switched
+    to the one config.json names."""
     path = db_path(cfg)
     if not path.exists():
         return
@@ -733,6 +769,10 @@ def sync_image_connection(cfg, enabled):
                 else:
                     ours["url"] = image_connection(cfg)["url"]
                     ours.setdefault("config", {})["enable"] = True
+                    workflow = switch_picture_model(ours["config"].get("workflow"), cfg["images"])
+                    if workflow is not None:
+                        ours["config"]["workflow"] = workflow
+                        log(f"[launcher] Pictures now use {cfg['images'].get('label') or cfg['images']['unet']}.")
                 put("images.connections", connections)
                 put("image_generation.enable", True)
                 if not get("image_generation.default_model"):
