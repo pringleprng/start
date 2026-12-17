@@ -581,7 +581,7 @@ def launch(cfg, extra_args, open_browser, images=False):
             log("[launcher] Starting ComfyUI for image generation...")
             comfy, comfy_log = start_comfyui(img)
             if comfy is not None and wait_until_ready(int(img["port"]), comfy, "/system_stats", timeout=300):
-                images_line = "Images: on. In a chat, open + and switch on Image, then ask for a picture."
+                images_line = "Images: on. Ask for one in any chat, e.g. \"make a picture of a flower\"."
             else:
                 if comfy is not None:  # else start_comfyui said why
                     log("[launcher] ComfyUI did not start, so image generation is off. The end of its log:")
@@ -838,7 +838,8 @@ BUILTIN_CATEGORIES = (
 )
 # Version 3 added the Roleplay preset and switched past-chat search, notes
 # and a few team tools off in the other presets.
-PRESETS_VERSION = 3
+PRESETS_VERSION = 4
+DEFAULT_FEATURES = ("image_generation",)
 
 
 def presets(cfg):
@@ -850,7 +851,10 @@ def presets(cfg):
     def entry(model_id, name, description, params, base=alias, system=DIRECT_PROMPT, tools=builtin):
         return {
             "id": model_id, "base_model_id": base, "name": name,
-            "meta": {"description": description, "capabilities": caps, "builtinTools": tools},
+            # Image starts switched on in new chats, so "make a picture of..."
+            # just works; Open WebUI shows it only while ComfyUI runs.
+            "meta": {"description": description, "capabilities": caps, "builtinTools": tools,
+                     "defaultFeatureIds": list(DEFAULT_FEATURES)},
             "params": dict(params, system=system), "access_grants": PUBLIC, "is_active": True,
         }
 
@@ -909,8 +913,8 @@ def upgrade_presets(cfg):
     """Bring presets made by an earlier version up to date, once. Version 2:
     the direct-answer system prompt where a preset has none. Version 3: the
     Roleplay preset, and the newly unused tools off in the other presets.
-    Anything you set yourself is kept, and what you remove later is not put
-    back."""
+    Version 4: Image switched on by default in new chats. Anything you set
+    yourself is kept, and what you remove later is not put back."""
     path = db_path(cfg)
     marker = presets_marker(cfg)
     try:
@@ -919,8 +923,8 @@ def upgrade_presets(cfg):
         done = 1
     if done >= PRESETS_VERSION or not path.exists():
         return
-    ids = [cfg["alias"], "qwen4-precise", "qwen4-quick", NO_THINKING_ID]
-    prompts = tools = 0
+    ids = [cfg["alias"], "qwen4-precise", "qwen4-quick", NO_THINKING_ID, ROLEPLAY_ID]
+    prompts = tools = images = 0
     try:
         with sqlite3.connect(str(path), timeout=10) as conn:
             for model_id in ids:
@@ -932,16 +936,25 @@ def upgrade_presets(cfg):
                 if not isinstance(params, dict) or not isinstance(meta, dict):
                     continue
                 touched = False
-                if done < 2 and not params.get("system"):
+                general = model_id != ROLEPLAY_ID
+                if done < 2 and general and not params.get("system"):
                     params["system"] = DIRECT_PROMPT
                     prompts += 1
                     touched = True
-                if done < 3:
+                if done < 3 and general:
                     current = meta.get("builtinTools") if isinstance(meta.get("builtinTools"), dict) else {}
                     missing = {k: v for k, v in general_builtin_tools().items() if k not in current}
                     if missing:
                         meta["builtinTools"] = {**current, **missing}
                         tools += 1
+                        touched = True
+                if done < 4:
+                    features = meta.get("defaultFeatureIds")
+                    features = list(features) if isinstance(features, list) else []
+                    new = [f for f in DEFAULT_FEATURES if f not in features]
+                    if new:
+                        meta["defaultFeatureIds"] = features + new
+                        images += 1
                         touched = True
                 if touched:
                     conn.execute("UPDATE model SET params = ?, meta = ?, updated_at = ? WHERE id = ?",
@@ -960,6 +973,9 @@ def upgrade_presets(cfg):
     if tools:
         log(f"[launcher] Switched past-chat search and notes off in {tools} Qwen4 preset(s)"
             " (Workspace > Models > Builtin Tools).")
+    if images:
+        log(f"[launcher] Image now starts switched on in new chats ({images} Qwen4 preset(s));"
+            " it shows only with START-WITH-IMAGES.bat.")
     for name in added:
         log(f"[launcher] New preset: {name}.")
 

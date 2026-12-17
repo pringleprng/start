@@ -1676,7 +1676,7 @@ Write-Host ''
 Write-Host "   Start:    $InstallDir\START.bat  (or the desktop shortcut). Keep its window open."
 if ($UseImages) {
     Write-Host "             With image generation: START-WITH-IMAGES.bat (Qwen4 leaves $ImgReserveGB GB of VRAM free;"
-    Write-Host '             in a chat, open + and switch on Image, then ask for a picture).'
+    Write-Host '             then ask for a picture in any chat, e.g. "make a picture of a flower").'
 }
 Write-Host "   Then open http://127.0.0.1:$WebPort in a browser (nothing opens by itself)."
 if (-not $IsLocalOnly) { Write-Host '             Other devices: the "On your network" address that START.bat shows.' }

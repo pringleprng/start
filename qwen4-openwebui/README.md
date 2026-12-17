@@ -78,7 +78,7 @@ Use the **Roleplay** preset. Its system prompt tells Qwen4 to play the character
 - **Set the scene** in your first message: the characters, the place, and who you play.
 - **Characters you keep:** in *Workspace > Models*, open the **...** menu of *Qwen4 abliterated - Roleplay* and choose **Clone**. In the copy, change the name, and add your character at the end of the *System Prompt*: looks, personality, how they talk, the setting, and who you are. Leave the text that's already there; it keeps Qwen4 in character. Click **Save & Create**, and the character appears in the model menu.
 - **Out of character:** write in (brackets) or start with `OOC:`, for example `(make the next scene shorter)`.
-- **Pictures of a scene:** with image generation installed (below), switch on **Image** in the chat's **+** menu and ask for one.
+- **Pictures of a scene:** with image generation running (below), just ask for one.
 - **Very long stories** lose detail. When that happens, start a new chat that opens with a short summary of the story so far.
 
 ## Making pictures (optional)
@@ -86,7 +86,8 @@ Use the **Roleplay** preset. Its system prompt tells Qwen4 to play the character
 Qwen4 can make pictures in your chats with **Z-Image Turbo**, a fast image model that is good at photos and at text inside pictures. **ComfyUI** runs it on this PC.
 
 - **Add it:** answer **y** when the installer asks *Add image generation?*, or run `INSTALL-or-change-settings.bat -ImageGen` later. It downloads ComfyUI with its own Python and PyTorch, plus the Z-Image Turbo files, about 20 GB in all, into the `comfyui` folder.
-- **Start it** with **`START-WITH-IMAGES.bat`** or the *Qwen4 Open WebUI + Images* desktop shortcut, instead of `START.bat`. When the window says *Images: on*, open a chat, click **+** in the chat box, switch on **Image**, and ask, for example *draw a red fox in the snow at sunset*. Qwen4 writes the picture prompt, and the picture appears in the chat a few seconds later. The first picture after a start takes longer while the model loads.
+- **Start it** with **`START-WITH-IMAGES.bat`** or the *Qwen4 Open WebUI + Images* desktop shortcut, instead of `START.bat`. When the window says *Images: on*, just ask in any chat, the way you would in ChatGPT: *make a picture of a flower*, or *draw a red fox in the snow at sunset*. Qwen4 writes a detailed picture prompt, and the picture appears in the chat a few seconds later. Then ask for changes (*make it night time*) and Qwen4 makes a new one. The first picture after a start takes longer while the model loads.
+- **The Image switch** under **+** in the chat box starts on in every new chat while pictures are running. That lets Qwen4 make pictures when you ask. Switch it off in a chat where it shouldn't, or for good under *Workspace > Models*: edit the preset, then untick *Image Generation* under *Default Features*.
 - **Speed:** Qwen4 alone uses most of the 32 GB. `START-WITH-IMAGES.bat` keeps 10 GB of VRAM free for pictures, so llama.cpp moves part of Qwen4 to the CPU and Qwen4 writes more slowly. `START.bat` still runs Qwen4 at full speed, and switches the Image option off. If a picture fails with *out of memory*, keep more free with `INSTALL-or-change-settings.bat -ImageVram 12`.
 - **Picture size and steps** are under *Settings > Images & Videos*. The defaults, 1024x1024 and 8 steps, are what Z-Image Turbo is made for.
 - **ComfyUI's own page** is at `http://127.0.0.1:8188`, on this PC only, if you want to build your own workflows. Pictures are saved in your chats and in `comfyui\output`.
@@ -127,6 +128,7 @@ Open WebUI can do more than chat, and much of it is already in there.
 ## The API
 
 - **On this PC, no key:** llama-server's OpenAI-compatible API is at `http://127.0.0.1:8081/v1`, with the model `Qwen4-35B-A3B-abliterated`. It's the fastest option for scripts and apps on this PC. Any API key works. To turn thinking off per request, send `"reasoning_effort": "off"`; `"low"` and `"high"` also work.
+- **Subtitle Edit** ([free, Windows](https://github.com/SubtitleEdit/subtitleedit)) can translate subtitles with Qwen4. In *Auto-translate*, choose the engine **LM Studio (local LLM)**, and set the URL to `http://127.0.0.1:8080/api/chat/completions`, the API key to one from *Settings > Profile > API keys*, and the model to `qwen4-no-thinking`, so Qwen4 answers each line without thinking first. Its *llama.cpp (local LLM)* engine with *Use external server (URL)* and `http://127.0.0.1:8081/v1/chat/completions` also works, but there Qwen4 thinks before every batch, which is slower. To make subtitles from a video's speech first, use *Video > Audio to text (Whisper)* while the START window is closed: Whisper needs the GPU too.
 - **From other devices:** use Open WebUI's API with a key. Create the key in *Settings > Profile > API keys*, and set the base URL to `http://<this PC's IP>:8080/api`. Its endpoints are `/api/chat/completions` and `/api/models`. The model names are `Qwen4-35B-A3B-abliterated`, `qwen4-precise`, `qwen4-quick`, `qwen4-no-thinking` and `qwen4-roleplay`.
 
 ## What the installer sets, and why
@@ -219,6 +221,7 @@ To **back up your chats**, copy the `data` folder while it's stopped. To **unins
 | "Model doesn't support images" | Vision is off. Run `INSTALL-or-change-settings.bat -Vision`. |
 | No **Image** switch in the chat's **+** menu | Start with `START-WITH-IMAGES.bat`; `START.bat` switches pictures off. If that file is missing, image generation isn't installed: run `INSTALL-or-change-settings.bat -ImageGen`. |
 | `Images: ComfyUI did not start` | The START window shows the last lines of `comfyui\comfyui.log`. Running `INSTALL-or-change-settings.bat -ImageGen` again checks and repairs ComfyUI. Qwen4 and Open WebUI keep working without pictures. |
+| Qwen4 makes pictures you didn't ask for | Switch **Image** off under **+** in that chat. To keep it off, edit the preset in *Workspace > Models* and untick *Image Generation* under *Default Features*. |
 | A picture fails with *out of memory* | Close other GPU apps, or keep more VRAM free: `INSTALL-or-change-settings.bat -ImageVram 12`. |
 | Roleplay replies break character or are bland | Use the **Roleplay** preset, not the others: their assistant prompt pulls Qwen4 out of a story. Put the character and setting in a clone of the Roleplay preset (see *Roleplay and stories*). |
 | Much slower than 200 tokens/s | Watch Task Manager > GPU while chatting: nothing should be in *Shared GPU memory*. Set the Sysmem Fallback Policy (above) and close other GPU apps. |
