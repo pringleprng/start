@@ -29,6 +29,7 @@ It runs on the Python that the installer sets up for Open WebUI. Commands:
 """
 
 import argparse
+import copy
 import getpass
 import http.client
 import ipaddress
@@ -540,7 +541,7 @@ def launch(cfg, extra_args, open_browser, images=False):
 
     sync_saved_settings(cfg)
     upgrade_presets(cfg)
-    lora_count = sync_image_connection(cfg, bool(images))
+    picture_count, lora_count = sync_image_connection(cfg, bool(images))
     log("[launcher] Starting Open WebUI (about half a minute) and loading Qwen4 on the GPU...")
     webui = subprocess.Popen(webui_command(host, port), cwd=str(data), env=webui_env(cfg))
     llama = comfy = comfy_log = None
@@ -582,6 +583,8 @@ def launch(cfg, extra_args, open_browser, images=False):
             comfy, comfy_log = start_comfyui(img)
             if comfy is not None and wait_until_ready(int(img["port"]), comfy, "/system_stats", timeout=300):
                 about = [img.get("label") or ""]
+                if picture_count > 1:
+                    about.append(f"{picture_count} picture models")
                 if lora_count:
                     about.append(f"{lora_count} LoRA switch{'es' if lora_count > 1 else ''}")
                 about = ", ".join(a for a in about if a)
@@ -603,17 +606,18 @@ def launch(cfg, extra_args, open_browser, images=False):
         if open_browser:
             webbrowser.open(f"http://127.0.0.1:{port}/")
 
-        lora_state = lora_watch_state(cfg) if comfy is not None else None
+        watched = watch_state(cfg) if comfy is not None else None
         next_lora_check = time.monotonic() + 3
         while True:
             if comfy is not None and time.monotonic() >= next_lora_check:
-                # New or deleted LoRA files, or a changed "on in new chats":
-                # update the switches without a restart.
+                # New or deleted model or LoRA files, or a changed "on in new
+                # chats": update Open WebUI without a restart.
                 next_lora_check = time.monotonic() + 3
-                state = lora_watch_state(cfg)
-                if state != lora_state:
+                state = watch_state(cfg)
+                if state != watched:
+                    sync_picture_models(cfg)
                     sync_lora_switches(cfg, True)
-                    lora_state = lora_watch_state(cfg)
+                    watched = watch_state(cfg)
             if llama.poll() is not None:
                 log(f"[launcher] llama-server stopped (exit code {llama.returncode}); stopping Open WebUI too.")
                 return llama.returncode or 1
@@ -703,7 +707,7 @@ def image_connection(cfg):
         "config": {
             "enable": True,
             "capabilities": {"image_generation": True, "image_edit": False},
-            "model_ids": [IMAGE_MODEL_NAME],
+            "model_ids": [picture_label(img["unet"], img)],
             "access_grants": PUBLIC,
             "auth_type": "none",
             "headers": {},
@@ -721,6 +725,215 @@ def image_connection(cfg):
     }
 
 
+# Picture models. Every Z-Image model file in comfyui\models\diffusion_models
+# is a picture model in Open WebUI's Image model list (the arrow next to Image
+# in the chat's + menu): the one config.json names on our main connection, the
+# others on a connection each, with the same workflow and their own file.
+PICTURE_CONNECTION_PREFIX = "qwen4-picture-"
+PICTURE_LABELS = {
+    "z_image_turbo_int8_convrot.safetensors": "Z-Image Turbo",
+    "z_image_turbo_bf16_nsfw_v2.safetensors": "Z-Image Turbo NSFW v2",
+}
+FULL_VRAM_GB = 16          # a full-size (bf16) model runs as fp8 with less VRAM kept free
+_picture_info_cache = {}
+_picture_skipped = set()
+
+
+def picture_files(img):
+    folder = Path(img["base_dir"]) / "models" / "diffusion_models"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        return sorted((p for p in folder.iterdir() if p.is_file() and p.suffix.lower() == ".safetensors"),
+                      key=lambda p: p.name.casefold())
+    except OSError as exc:
+        log(f"[launcher] Could not read {folder}: {exc}")
+        return None
+
+
+def picture_model_info(path):
+    """{"full": bool} for a Z-Image model file (full: mostly bf16/fp16/fp32
+    weights, about 12 GB), None for any other kind of model, read from the
+    safetensors header only."""
+    try:
+        stat = path.stat()
+        key = (str(path), stat.st_size, stat.st_mtime_ns)
+        if key in _picture_info_cache:
+            return _picture_info_cache[key]
+        with open(path, "rb") as f:
+            length = struct.unpack("<Q", f.read(8))[0]
+            header = json.loads(f.read(length)) if 0 < length < 64 * 1024 * 1024 else {}
+    except (OSError, ValueError, struct.error):
+        return None
+    tensors = {k: v for k, v in header.items() if k != "__metadata__" and isinstance(v, dict)}
+    caption = [v for k, v in tensors.items() if k.endswith("cap_embedder.1.weight")]
+    info = None
+    # Z-Image: a caption embedder from Qwen3-4B (2560) to the model width (3840).
+    if caption and list(caption[0].get("shape") or [])[-2:] == [3840, 2560]:
+        sizes = {"F64": 8, "F32": 4, "I32": 4, "BF16": 2, "F16": 2}
+        weight = {}
+        for v in tensors.values():
+            count = 1
+            for d in v.get("shape") or []:
+                count *= int(d)
+            weight[v.get("dtype")] = weight.get(v.get("dtype"), 0) + count * sizes.get(v.get("dtype"), 1)
+        full = sum(n for d, n in weight.items() if d in ("BF16", "F16", "F32")) > sum(weight.values()) / 2
+        info = {"full": full}
+    _picture_info_cache[key] = info
+    return info
+
+
+def picture_label(name, img):
+    if name == img.get("unet") and img.get("label"):
+        return img["label"]
+    return PICTURE_LABELS.get(name) or Path(name).stem
+
+
+def set_unet(workflow_text, from_names, unet, weight_dtype):
+    """The workflow with the UNETLoaders that load one of from_names loading
+    unet instead; None if it cannot be read or has no such loader."""
+    try:
+        workflow = json.loads(workflow_text)
+    except (TypeError, ValueError):
+        return None
+    found = False
+    for node in workflow.values() if isinstance(workflow, dict) else []:
+        inputs = node.get("inputs") if isinstance(node, dict) else None
+        if node.get("class_type") == "UNETLoader" and isinstance(inputs, dict) \
+                and inputs.get("unet_name") in from_names:
+            inputs.update(unet_name=unet, weight_dtype=weight_dtype)
+            found = True
+    return json.dumps(workflow) if found else None
+
+
+def sync_picture_models(cfg):
+    """Our picture models in Open WebUI match the files in
+    comfyui\\models\\diffusion_models. Returns how many there are."""
+    img, path = cfg["images"], db_path(cfg)
+    files = picture_files(img)
+    if files is None or not path.exists():
+        return 1
+    main_label = picture_label(img["unet"], img)
+    reserve_gb = int(img.get("reserve_mb", 10240)) // 1024
+    wanted, labels = [], {main_label.casefold()}
+    for file in files:
+        if file.name == img["unet"]:
+            continue
+        info = picture_model_info(file)
+        if info is None:
+            if file.name not in _picture_skipped:
+                _picture_skipped.add(file.name)
+                log(f"[launcher] {file.name} is not a Z-Image model (or not a complete file), so it is"
+                    " not offered as a picture model.")
+            continue
+        label, number = picture_label(file.name, img), 2
+        while label.casefold() in labels:
+            label, number = f"{picture_label(file.name, img)} ({number})", number + 1
+        labels.add(label.casefold())
+        slug = re.sub(r"[^a-z0-9]+", "-", file.stem.casefold()).strip("-")[:60] or "model"
+        wanted.append({"id": PICTURE_CONNECTION_PREFIX + slug, "label": label, "file": file.name,
+                       "weight_dtype": "fp8_e4m3fn" if info["full"] and reserve_gb < FULL_VRAM_GB else "default"})
+    added, removed = [], []
+    try:
+        with sqlite3.connect(str(path), timeout=10) as conn:
+            row = conn.execute("SELECT value FROM config WHERE key = 'images.connections'").fetchone()
+            connections = json_list(row[0]) if row else []
+            main = next((c for c in connections if isinstance(c, dict) and c.get("id") == IMAGE_CONNECTION_ID), None)
+            if main is None:
+                return 1
+            settings = main.setdefault("config", {})
+            now = int(time.time())
+            # The main model is named after what it loads: references to its old
+            # name (the default picture model, presets) follow it. References to a
+            # picture model follow its file, also when that is now the main one.
+            old_ids = settings.get("model_ids") or []
+            settings["model_ids"] = [main_label]
+            main_ref = f"{IMAGE_CONNECTION_ID}:{main_label}"
+            new_refs = {img["unet"]: main_ref}
+            new_refs.update((e["file"], f"{e['id']}:{e['label']}") for e in wanted)
+            moved = {f"{IMAGE_CONNECTION_ID}:{i}": main_ref for i in old_ids}
+            existing = {c.get("id"): c for c in connections if is_picture_connection(c)}
+            gone = set()
+            for c in existing.values():
+                file = connection_unet(c)
+                for i in (c.get("config") or {}).get("model_ids") or []:
+                    if file in new_refs:
+                        moved[f"{c.get('id')}:{i}"] = new_refs[file]
+                    else:
+                        gone.add(c.get("id"))
+            moved = {old: new for old, new in moved.items() if old != new}
+            if moved:
+                found = conn.execute("SELECT value FROM config WHERE key = 'image_generation.default_model'").fetchone()
+                if found and json_value(found[0]) in moved:
+                    conn.execute("UPDATE config SET value = ?, updated_at = ? WHERE key = 'image_generation.default_model'",
+                                 (json.dumps(moved[json_value(found[0])]), now))
+                for model_id, meta in conn.execute("SELECT id, meta FROM model").fetchall():
+                    meta = json_dict(meta)
+                    if meta.get("imageModelId") in moved:
+                        meta["imageModelId"] = moved[meta["imageModelId"]]
+                        conn.execute("UPDATE model SET meta = ? WHERE id = ?", (json.dumps(meta), model_id))
+            connections = [c for c in connections if not is_picture_connection(c)]
+            for entry in wanted:
+                workflow = set_unet(settings.get("workflow"), IMAGE_MODEL_FILES + (img["unet"],),
+                                    entry["file"], entry["weight_dtype"])
+                if workflow is None:
+                    continue  # the main workflow was changed by hand: leave it at that
+                saved = existing.pop(entry["id"], None)
+                fresh = saved if saved is not None else copy.deepcopy(main)
+                fresh.update(id=entry["id"], name=main.get("name") or "ComfyUI (this PC)", url=main.get("url"))
+                fresh.setdefault("config", {}).update(
+                    enable=settings.get("enable", True), model_ids=[entry["label"]], workflow=workflow,
+                    nodes=copy.deepcopy(settings.get("nodes") or []))
+                connections.append(fresh)
+                if saved is None:
+                    added.append(entry["label"])
+            removed = [((c.get("config") or {}).get("model_ids") or ["?"])[0]
+                       for i, c in existing.items() if i in gone]
+            if existing or moved:
+                # LoRA mixes made on a model that is gone or renamed: made again as needed.
+                connections = [c for c in connections if not is_lora_connection(c)]
+            text = json.dumps(connections)
+            if row is None or text != row[0]:
+                conn.execute("UPDATE config SET value = ?, updated_at = ? WHERE key = 'images.connections'",
+                             (text, now))
+            conn.commit()
+    except sqlite3.Error as exc:
+        log(f"[launcher] Could not update the picture models: {exc}")
+        return 1
+    for label in added:
+        log(f"[launcher] New picture model: {label} (Image model list in the chat's + menu; reload the page).")
+    for label in removed:
+        log(f"[launcher] Picture model removed: {label} (its file is gone).")
+    return 1 + sum(1 for c in connections if is_picture_connection(c))
+
+
+def connection_unet(connection):
+    """The model file a connection's workflow loads, or None."""
+    try:
+        workflow = json.loads((connection.get("config") or {}).get("workflow") or "")
+    except (TypeError, ValueError):
+        return None
+    for node in workflow.values() if isinstance(workflow, dict) else []:
+        if isinstance(node, dict) and node.get("class_type") == "UNETLoader":
+            return (node.get("inputs") or {}).get("unet_name")
+    return None
+
+
+def is_picture_connection(connection):
+    return isinstance(connection, dict) and str(connection.get("id", "")).startswith(PICTURE_CONNECTION_PREFIX)
+
+
+def json_value(value):
+    try:
+        return json.loads(value) if isinstance(value, (str, bytes)) else value
+    except ValueError:
+        return value
+
+
+def json_list(value):
+    value = json_value(value)
+    return value if isinstance(value, list) else []
+
+
 # LoRA switches. Every .safetensors file in comfyui\models\loras gets an on/off
 # switch in the chat's + menu: a toggle filter in Open WebUI, made and removed
 # by the launcher as files come and go. While a switch is on (and the Image
@@ -728,7 +941,7 @@ def image_connection(cfg):
 # switches stack. Strength, trigger words and "on in new chats" are the
 # filter's settings (Admin Panel > Functions > the gear).
 LORA_FUNCTION_PREFIX = "qwen4_lora_"
-LORA_FILTER_VERSION = 1
+LORA_FILTER_VERSION = 2
 LORA_COMBO_PREFIX = "qwen4-loras-"       # made on demand by the filters
 OLD_LORA_CONNECTION_PREFIX = "qwen4-lora-"  # one picture model per LoRA (first LoRA version)
 OLD_LORA_LIST = "loras.txt"
@@ -750,6 +963,7 @@ from pydantic import BaseModel, Field
 LORA_FILE = __NAME_REPR__
 SWITCH_PREFIX = "qwen4_lora_"
 MAIN_CONNECTION = "qwen4-comfyui"
+PICTURE_PREFIX = "qwen4-picture-"
 COMBO_PREFIX = "qwen4-loras-"
 MAX_COMBOS = 12
 ICON = ("data:image/svg+xml;base64,"
@@ -798,7 +1012,13 @@ class Filter:
             pass
         if __id__ and on and __id__ != max(on):
             return body
-        reference = await use_loras(chosen)
+        # The picture model chosen for this chat, else the preset's, else the default.
+        picked = features.get("image_generation")
+        picked = picked.get("model") if isinstance(picked, dict) else None
+        if not picked:
+            model = metadata.get("model") if isinstance(metadata.get("model"), dict) else {}
+            picked = ((model.get("info") or {}).get("meta") or {}).get("imageModelId")
+        reference = await use_loras(chosen, picked)
         if reference:
             for feats in (metadata.get("features"), body.get("features")):
                 if isinstance(feats, dict):
@@ -806,15 +1026,22 @@ class Filter:
         return body
 
 
-async def use_loras(chosen):
-    """Our ComfyUI workflow with the chosen LoRAs, as a picture model of its own
-    (one per set of LoRAs); returns its reference for generate_image."""
+async def use_loras(chosen, picked=None):
+    """The chosen picture model's ComfyUI workflow (one of ours, else the main
+    one) with the chosen LoRAs, as a picture model of its own (one per model
+    and set of LoRAs); returns its reference for generate_image."""
     from open_webui.models.config import Config
 
     connections = await Config.get("images.connections")
     if not isinstance(connections, list):
         return None
-    main = next((c for c in connections if isinstance(c, dict) and c.get("id") == MAIN_CONNECTION), None)
+    if not picked:
+        picked = await Config.get("image_generation.default_model")
+    wanted = str(picked or "").split(":", 1)[0]
+    if wanted != MAIN_CONNECTION and not wanted.startswith(PICTURE_PREFIX):
+        wanted = MAIN_CONNECTION
+    ours = {c.get("id"): c for c in connections if isinstance(c, dict)}
+    main = ours.get(wanted) or ours.get(MAIN_CONNECTION)
     settings = (main or {}).get("config") or {}
     if not main or not settings.get("enable", True):
         return None
@@ -871,7 +1098,7 @@ async def use_loras(chosen):
                 joined.append(node_id)
             if joined:
                 spec.update(key="string_b", node_ids=joined)
-    combo_id = COMBO_PREFIX + hashlib.sha1("\n".join(n.casefold() for n in names).encode()).hexdigest()[:10]
+    combo_id = COMBO_PREFIX + hashlib.sha1("\n".join([main["id"]] + [n.casefold() for n in names]).encode()).hexdigest()[:10]
     base = (settings.get("model_ids") or ["Z-Image Turbo"])[0]
     model_id = f"{base} + LoRAs (" + " + ".join(n.rsplit(".", 1)[0] for n in names) + ")"
     combo = copy.deepcopy(main)
@@ -939,10 +1166,10 @@ def json_dict(value):
     return value if isinstance(value, dict) else {}
 
 
-def lora_watch_state(cfg):
-    """What the running launcher watches to update the switches: the LoRA
-    files, and each switch's "on in new chats" setting."""
-    files = lora_files(cfg["images"]) or []
+def watch_state(cfg):
+    """What the running launcher watches to update Open WebUI: the model and
+    LoRA files, and each LoRA switch's "on in new chats" setting."""
+    files = (picture_files(cfg["images"]) or []) + (lora_files(cfg["images"]) or [])
     state = [(p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in files if p.exists()]
     try:
         with sqlite3.connect(str(db_path(cfg)), timeout=5) as conn:
@@ -1106,11 +1333,11 @@ def sync_image_connection(cfg, enabled):
     or off (START.bat), adding it the first time. Other image connections and
     your own changes to this one (size, steps, workflow) are left alone, except
     that a workflow loading one of the installer's picture models is switched
-    to the one config.json names. Also syncs the LoRA switches (see
-    sync_lora_switches) and returns how many there are."""
+    to the one config.json names. Also syncs the other picture models and the
+    LoRA switches; returns (picture models, LoRA switches) offered."""
     path = db_path(cfg)
     if not path.exists():
-        return 0
+        return 0, 0
     try:
         with sqlite3.connect(str(path), timeout=10) as conn:
             def get(key):
@@ -1147,21 +1374,24 @@ def sync_image_connection(cfg, enabled):
                 put("images.connections", connections)
                 put("image_generation.enable", True)
                 if not get("image_generation.default_model"):
-                    put("image_generation.default_model", f"{IMAGE_CONNECTION_ID}:{IMAGE_MODEL_NAME}")
+                    put("image_generation.default_model",
+                        f"{IMAGE_CONNECTION_ID}:{picture_label(cfg['images']['unet'], cfg['images'])}")
             else:
                 lora_models = [c for c in connections if is_lora_connection(c)]
-                if lora_models or (ours is not None and (ours.get("config") or {}).get("enable", True)):
+                mine = [c for c in connections if c is ours or is_picture_connection(c)]
+                if lora_models or any((c.get("config") or {}).get("enable", True) for c in mine):
                     connections = [c for c in connections if not is_lora_connection(c)]
-                    if ours is not None:
-                        ours.setdefault("config", {})["enable"] = False
+                    for c in mine:
+                        c.setdefault("config", {})["enable"] = False
                     put("images.connections", connections)
                     if not any((c.get("config") or {}).get("enable", True) for c in connections
-                               if isinstance(c, dict) and c is not ours):
+                               if isinstance(c, dict) and not any(c is m for m in mine)):
                         put("image_generation.enable", False)
             conn.commit()
     except sqlite3.Error as exc:
         log(f"[launcher] Could not update Open WebUI's image settings: {exc}")
-    return sync_lora_switches(cfg, enabled)
+    pictures = sync_picture_models(cfg) if enabled else 0
+    return pictures, sync_lora_switches(cfg, enabled)
 
 
 def is_lora_connection(connection):

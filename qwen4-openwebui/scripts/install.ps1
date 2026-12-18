@@ -1257,7 +1257,7 @@ function Install-ImageGen {
     foreach ($other in $ImageModels.Values) {
         $otherFile = Join-Path $comfyDir ('models\diffusion_models\' + ($other.Path -split '/')[-1])
         if ($other.Path -ne $pictureModel.Path -and (Test-Path $otherFile)) {
-            Write-Info "$($other.Label) is still in $otherFile ($(Format-Size (Get-Item $otherFile).Length)): delete it to free the space, or keep it to switch back without a download."
+            Write-Info "$($other.Label) is still in $otherFile ($(Format-Size (Get-Item $otherFile).Length)): keep it to pick it in a chat (the arrow next to Image under +), or delete it to free the space."
         }
     }
     return [ordered]@{
