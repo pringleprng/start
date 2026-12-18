@@ -583,7 +583,7 @@ def launch(cfg, extra_args, open_browser, images=False):
             if comfy is not None and wait_until_ready(int(img["port"]), comfy, "/system_stats", timeout=300):
                 about = [img.get("label") or ""]
                 if lora_count:
-                    about.append(f"{lora_count} LoRA{'s' if lora_count > 1 else ''}")
+                    about.append(f"{lora_count} LoRA switch{'es' if lora_count > 1 else ''}")
                 about = ", ".join(a for a in about if a)
                 images_line = (f"Images: on{f' ({about})' if about else ''}. "
                                "Ask for one in any chat, e.g. \"make a picture of a flower\".")
@@ -603,7 +603,17 @@ def launch(cfg, extra_args, open_browser, images=False):
         if open_browser:
             webbrowser.open(f"http://127.0.0.1:{port}/")
 
+        lora_state = lora_watch_state(cfg) if comfy is not None else None
+        next_lora_check = time.monotonic() + 3
         while True:
+            if comfy is not None and time.monotonic() >= next_lora_check:
+                # New or deleted LoRA files, or a changed "on in new chats":
+                # update the switches without a restart.
+                next_lora_check = time.monotonic() + 3
+                state = lora_watch_state(cfg)
+                if state != lora_state:
+                    sync_lora_switches(cfg, True)
+                    lora_state = lora_watch_state(cfg)
             if llama.poll() is not None:
                 log(f"[launcher] llama-server stopped (exit code {llama.returncode}); stopping Open WebUI too.")
                 return llama.returncode or 1
@@ -711,140 +721,359 @@ def image_connection(cfg):
     }
 
 
-# LoRAs: every .safetensors file in comfyui\models\loras becomes a picture
-# model of its own in Open WebUI ("Z-Image Turbo + <LoRA>"), one ComfyUI
-# connection each, with its strength and trigger words from comfyui\loras.txt.
-LORA_CONNECTION_PREFIX = "qwen4-lora-"
-LORA_LIST = "loras.txt"
-LORA_LIST_HEADER = """\
-# LoRAs for pictures. Put a LoRA made for Z-Image Turbo (a .safetensors file)
-# in comfyui\\models\\loras and start START-WITH-IMAGES.bat again: it gets a
-# line here and shows up in Open WebUI as a picture model of its own,
-# "Z-Image Turbo + <its name>". To remove one, delete its file.
-#
-# Each line:   file | strength | trigger words
-#   strength       1.0 is as trained. Try 0.6-0.8 if it overdoes the look.
-#   trigger words  go in front of every picture prompt for this model. The
-#                  LoRA's download page says which, if it needs any.
-#
-# Two or more LoRAs in one model: join the files, and their strengths, with +
-#   pixel_art.safetensors + detailed_eyes.safetensors | 0.8 + 0.5 | pixel art
-# Edit with Notepad; changes apply at the next START-WITH-IMAGES.bat.
+# LoRA switches. Every .safetensors file in comfyui\models\loras gets an on/off
+# switch in the chat's + menu: a toggle filter in Open WebUI, made and removed
+# by the launcher as files come and go. While a switch is on (and the Image
+# switch too), the filter puts that LoRA into the picture workflow; several
+# switches stack. Strength, trigger words and "on in new chats" are the
+# filter's settings (Admin Panel > Functions > the gear).
+LORA_FUNCTION_PREFIX = "qwen4_lora_"
+LORA_FILTER_VERSION = 1
+LORA_COMBO_PREFIX = "qwen4-loras-"       # made on demand by the filters
+OLD_LORA_CONNECTION_PREFIX = "qwen4-lora-"  # one picture model per LoRA (first LoRA version)
+OLD_LORA_LIST = "loras.txt"
 
+LORA_FILTER_SOURCE = r'''"""
+title: LoRA: __STEM__
+author: Qwen4 launcher
+description: Adds the LoRA __NAME__ to pictures in chats where this switch is on.
+version: __VERSION__
 """
+# Made by START-WITH-IMAGES.bat for comfyui\models\loras\__NAME__ and removed
+# when that file is deleted. Changes to this code are replaced at the next start.
+import copy
+import hashlib
+import json
+
+from pydantic import BaseModel, Field
+
+LORA_FILE = __NAME_REPR__
+SWITCH_PREFIX = "qwen4_lora_"
+MAIN_CONNECTION = "qwen4-comfyui"
+COMBO_PREFIX = "qwen4-loras-"
+MAX_COMBOS = 12
+ICON = ("data:image/svg+xml;base64,"
+        "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIg"
+        "c3Ryb2tlPSJjdXJyZW50Q29sb3IiIHN0cm9rZS13aWR0aD0iMS41IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1s"
+        "aW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik0xMiAzIDIwIDcuNSAxMiAxMiA0IDcuNXoiLz48cGF0aCBkPSJNNCAxMmw4IDQu"
+        "NSA4LTQuNSIvPjxwYXRoIGQ9Ik00IDE2LjUgMTIgMjFsOC00LjUiLz48L3N2Zz4=")
 
 
-def read_lora_list(img):
-    """The LoRA models to offer: [{"id", "model", "files", "strengths",
-    "trigger"}], from comfyui/loras.txt plus a new line for each LoRA file
-    it does not mention yet."""
-    base = Path(img["base_dir"])
-    folder = base / "models" / "loras"
+class Filter:
+    class Valves(BaseModel):
+        strength: float = Field(
+            default=1.0, ge=-5.0, le=5.0,
+            description="1.0 is as trained. Try 0.6-0.8 if it overdoes its look or spoils faces.")
+        trigger_words: str = Field(
+            default="",
+            description="Words the LoRA needs (its download page says which). They go in front of every "
+                        "picture prompt while the switch is on.")
+        on_in_new_chats: bool = Field(
+            default=False,
+            description="Start new chats with this switch on, in every Qwen4 preset. Applied within a few "
+                        "seconds while START-WITH-IMAGES.bat runs; then reload the page.")
+
+    def __init__(self):
+        self.valves = self.Valves()
+        self.toggle = True
+        self.icon = ICON
+
+    async def inlet(self, body: dict, __metadata__: dict = None, __id__: str = None) -> dict:
+        metadata = __metadata__ if isinstance(__metadata__, dict) else {}
+        features = metadata.get("features")
+        if not isinstance(features, dict):
+            features = body.get("features")
+        if not isinstance(features, dict) or not features.get("image_generation"):
+            return body  # the Image switch is off in this chat
+        chosen = metadata.setdefault("qwen4_loras", {})
+        chosen[LORA_FILE] = {"strength": float(self.valves.strength), "trigger": self.valves.trigger_words.strip()}
+        # Switches run in the order of their IDs: the last one that is on
+        # builds the picture model with all of them.
+        on = [i for i in metadata.get("filter_ids") or [] if isinstance(i, str) and i.startswith(SWITCH_PREFIX)]
+        try:
+            from open_webui.models.functions import Functions
+
+            on = [f.id for f in await Functions.get_functions_by_ids(on) if f and f.is_active]
+        except Exception:
+            pass
+        if __id__ and on and __id__ != max(on):
+            return body
+        reference = await use_loras(chosen)
+        if reference:
+            for feats in (metadata.get("features"), body.get("features")):
+                if isinstance(feats, dict):
+                    feats["image_generation"] = {"model": reference}
+        return body
+
+
+async def use_loras(chosen):
+    """Our ComfyUI workflow with the chosen LoRAs, as a picture model of its own
+    (one per set of LoRAs); returns its reference for generate_image."""
+    from open_webui.models.config import Config
+
+    connections = await Config.get("images.connections")
+    if not isinstance(connections, list):
+        return None
+    main = next((c for c in connections if isinstance(c, dict) and c.get("id") == MAIN_CONNECTION), None)
+    settings = (main or {}).get("config") or {}
+    if not main or not settings.get("enable", True):
+        return None
+    try:
+        workflow = json.loads(settings.get("workflow") or "")
+    except ValueError:
+        return None
+    if not isinstance(workflow, dict):
+        return None
+    # The combo's model ID is no file name: leave the model the workflow loads.
+    nodes = [dict(n) for n in settings.get("nodes") or [] if isinstance(n, dict) and n.get("type") != "model"]
+    names = sorted(chosen, key=str.casefold)
+    taken = set(workflow)
+
+    def new_id():
+        number = 900
+        while str(number) in taken:
+            number += 1
+        taken.add(str(number))
+        return str(number)
+
+    loaders = [i for i, n in workflow.items() if isinstance(n, dict) and n.get("class_type") == "UNETLoader"]
+    if not loaders:
+        return None
+    added = set()
+    for loader in loaders:
+        source = [loader, 0]
+        for name in names:
+            node_id = new_id()
+            added.add(node_id)
+            workflow[node_id] = {"class_type": "LoraLoaderModelOnly", "inputs": {
+                "model": source, "lora_name": name, "strength_model": chosen[name]["strength"]}}
+            source = [node_id, 0]
+        for node_id, node in workflow.items():
+            if node_id in added or not isinstance(node, dict) or not isinstance(node.get("inputs"), dict):
+                continue
+            for key, value in node["inputs"].items():
+                if isinstance(value, list) and len(value) == 2 and str(value[0]) == str(loader) and value[1] == 0:
+                    node["inputs"][key] = source
+    words = ", ".join(chosen[n]["trigger"].rstrip(" ,") for n in names if chosen[n]["trigger"].rstrip(" ,"))
+    if words:
+        for spec in nodes:
+            if spec.get("type") != "prompt":
+                continue
+            key, joined = spec.get("key") or "text", []
+            for target in spec.get("node_ids") or []:
+                node = workflow.get(str(target))
+                if not isinstance(node, dict) or not isinstance(node.get("inputs"), dict):
+                    continue
+                node_id = new_id()
+                workflow[node_id] = {"class_type": "StringConcatenate", "inputs": {
+                    "string_a": words, "string_b": "", "delimiter": " " if words[-1] in ".;:!" else ", "}}
+                node["inputs"][key] = [node_id, 0]
+                joined.append(node_id)
+            if joined:
+                spec.update(key="string_b", node_ids=joined)
+    combo_id = COMBO_PREFIX + hashlib.sha1("\n".join(n.casefold() for n in names).encode()).hexdigest()[:10]
+    base = (settings.get("model_ids") or ["Z-Image Turbo"])[0]
+    model_id = f"{base} + LoRAs (" + " + ".join(n.rsplit(".", 1)[0] for n in names) + ")"
+    combo = copy.deepcopy(main)
+    combo.update(id=combo_id, name="ComfyUI with LoRA switches (this PC)")
+    combo["config"].update(enable=True, model_ids=[model_id], workflow=json.dumps(workflow), nodes=nodes)
+    kept = [c for c in connections if not (isinstance(c, dict) and c.get("id") == combo_id)]
+    combos = [c for c in kept if isinstance(c, dict) and str(c.get("id", "")).startswith(COMBO_PREFIX)]
+    for old in combos[:max(0, len(combos) - MAX_COMBOS + 1)]:
+        kept.remove(old)
+    await Config.upsert({"images.connections": kept + [combo]})
+    return f"{combo_id}:{model_id}"
+'''
+
+
+def lora_filter_source(name):
+    stem = Path(name).stem.replace('"', "'")
+    return (LORA_FILTER_SOURCE.replace("__NAME_REPR__", repr(name)).replace("__STEM__", stem)
+            .replace("__NAME__", name.replace('"', "'")).replace("__VERSION__", str(LORA_FILTER_VERSION)))
+
+
+def lora_files(img):
+    """The LoRA files in comfyui\\models\\loras (not in subfolders), or None."""
+    folder = Path(img["base_dir"]) / "models" / "loras"
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        files = sorted((p.name for p in folder.iterdir()
-                        if p.is_file() and p.suffix.lower() == ".safetensors"), key=str.casefold)
+        return sorted((p for p in folder.iterdir() if p.is_file() and p.suffix.lower() == ".safetensors"),
+                      key=lambda p: p.name.casefold())
     except OSError as exc:
         log(f"[launcher] Could not read {folder}: {exc}")
-        return []
-    by_name = {name.casefold(): name for name in files}
-    path = base / LORA_LIST
-    try:
-        text = path.read_text(encoding="utf-8-sig", errors="replace")
-    except FileNotFoundError:
-        text = None
-    except OSError as exc:
-        log(f"[launcher] Could not read {path}: {exc}")
-        return []
+        return None
 
-    entries, mentioned = [], set()
-    for number, raw in enumerate((text or "").splitlines(), 1):
+
+def read_old_lora_list(img):
+    """Strength and trigger words from the loras.txt of the first LoRA version,
+    to start the switches with: {file name (casefolded): valves}."""
+    try:
+        text = (Path(img["base_dir"]) / OLD_LORA_LIST).read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return {}
+    found = {}
+    for raw in text.splitlines():
         line = raw.strip()
-        if not line or line.startswith("#"):
+        if not line or line.startswith("#") or "|" not in line:
             continue
         parts = [part.strip() for part in line.split("|")]
-        wanted = [name.strip() for name in parts[0].split("+") if name.strip()]
-        mentioned.update(name.casefold() for name in wanted)
-        names = [by_name.get(name.casefold()) for name in wanted]
-        if not wanted or None in names:
-            missing = ", ".join(n for n, found in zip(wanted, names) if found is None) or parts[0]
-            log(f"[launcher] loras.txt line {number}: {missing} is not in comfyui\\models\\loras; skipped.")
+        if "+" in parts[0] or not parts[0]:
             continue
-        strengths = []
+        valves = {}
         try:
-            strengths = [float(x) for x in (parts[1] if len(parts) > 1 else "").split("+") if x.strip()]
-        except ValueError:
-            log(f"[launcher] loras.txt line {number}: the strength '{parts[1]}' is not a number; using 1.0.")
-        if len(strengths) == 1:
-            strengths *= len(names)
-        if len(strengths) != len(names):
-            if strengths:
-                log(f"[launcher] loras.txt line {number}: give one strength, or one per file; using 1.0.")
-            strengths = [1.0] * len(names)
-        strengths = [max(-10.0, min(10.0, x)) for x in strengths]
-        trigger = "|".join(parts[2:]).strip()
-        entries.append({"files": names, "strengths": strengths, "trigger": trigger})
-
-    new = [name for name in files if name.casefold() not in mentioned]
-    if new:
-        lines = [f"{name} | 1.0 | " for name in new]
-        try:
-            with open(path, "a" if text is not None else "w", encoding="utf-8", newline="\r\n") as out:
-                if text is None:
-                    out.write(LORA_LIST_HEADER)
-                elif text and not text.endswith(("\n", "\r")):
-                    out.write("\n")
-                out.write("\n".join(lines) + "\n")
-        except OSError as exc:
-            log(f"[launcher] Could not write {path}: {exc}")
-        for name in new:
-            log(f"[launcher] New LoRA: {name}. Set its strength and trigger words in comfyui\\{LORA_LIST}.")
-            entries.append({"files": [name], "strengths": [1.0], "trigger": ""})
-    elif text is None:
-        try:
-            path.write_text(LORA_LIST_HEADER, encoding="utf-8", newline="\r\n")
-        except (OSError, TypeError):
+            valves["strength"] = max(-5.0, min(5.0, float(parts[1])))
+        except (IndexError, ValueError):
             pass
-
-    seen = set()
-    for entry in entries:
-        stems = [Path(name).stem for name in entry["files"]]
-        slug = re.sub(r"[^a-z0-9]+", "-", "-".join(stems).casefold()).strip("-")[:80] or "lora"
-        model = f"{IMAGE_MODEL_NAME} + " + " + ".join(stems)
-        ident, n = LORA_CONNECTION_PREFIX + slug, 2
-        while ident in seen:
-            ident, n = f"{LORA_CONNECTION_PREFIX}{slug}-{n}", n + 1
-        if n > 2:
-            model += f" ({n - 1})"
-        seen.add(ident)
-        entry.update(id=ident, model=model)
-    return entries
+        trigger = "|".join(parts[2:]).strip()
+        if trigger:
+            valves["trigger_words"] = trigger
+        found[parts[0].casefold()] = valves
+    return found
 
 
-def lora_connection(cfg, entry):
-    """A ComfyUI connection running our workflow with the entry's LoRAs
-    (LoraLoaderModelOnly, chained) and trigger words in front of the prompt."""
-    workflow = image_workflow(cfg["images"])
-    nodes = [dict(node) for node in IMAGE_WORKFLOW_NODES]
-    source = ["28", 0]
-    for index, (name, strength) in enumerate(zip(entry["files"], entry["strengths"])):
-        node_id = str(50 + index)
-        workflow[node_id] = {"class_type": "LoraLoaderModelOnly", "inputs": {
-            "model": source, "lora_name": name, "strength_model": strength}}
-        source = [node_id, 0]
-    workflow["11"]["inputs"]["model"] = source
-    if entry["trigger"]:
-        trigger = entry["trigger"]
-        workflow["49"] = {"class_type": "StringConcatenate", "inputs": {
-            "string_a": trigger, "string_b": "", "delimiter": " " if trigger[-1] in ".,;:" else ", "}}
-        workflow["27"]["inputs"]["text"] = ["49", 0]
-        for node in nodes:
-            if node["type"] == "prompt":
-                node.update(key="string_b", node_ids=["49"])
-    connection = image_connection(cfg)
-    connection.update(id=entry["id"], name="ComfyUI with LoRA (this PC)")
-    connection["config"].update(model_ids=[entry["model"]], workflow=json.dumps(workflow), nodes=nodes)
-    return connection
+def json_dict(value):
+    try:
+        value = json.loads(value) if isinstance(value, (str, bytes)) and value else value
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def lora_watch_state(cfg):
+    """What the running launcher watches to update the switches: the LoRA
+    files, and each switch's "on in new chats" setting."""
+    files = lora_files(cfg["images"]) or []
+    state = [(p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in files if p.exists()]
+    try:
+        with sqlite3.connect(str(db_path(cfg)), timeout=5) as conn:
+            rows = conn.execute("SELECT id, valves FROM function WHERE id LIKE ?",
+                                (LORA_FUNCTION_PREFIX + "%",)).fetchall()
+        state += sorted((fid, bool(json_dict(valves).get("on_in_new_chats"))) for fid, valves in rows)
+    except sqlite3.Error:
+        pass
+    return state
+
+
+def sync_lora_switches(cfg, enabled):
+    """Makes Open WebUI's LoRA switches match the files in comfyui\\models\\loras
+    (enabled: START-WITH-IMAGES.bat), or hides them all (START.bat). Returns
+    how many switches are shown."""
+    path, img = db_path(cfg), cfg.get("images")
+    if not img or not path.exists():
+        return 0
+    files = lora_files(img) if enabled else []
+    if files is None:
+        return 0
+    old_list = read_old_lora_list(img) if enabled else {}
+    presets_ids = [cfg["alias"], "qwen4-precise", "qwen4-quick", NO_THINKING_ID, ROLEPLAY_ID]
+    now = int(time.time())
+    added, removed, start_on, start_off, presets_changed, active_count = [], [], set(), set(), False, 0
+    try:
+        with sqlite3.connect(str(path), timeout=10) as conn:
+            existing = {}
+            for fid, name, meta, valves, content, active in conn.execute(
+                    "SELECT id, name, meta, valves, content, is_active FROM function WHERE id LIKE ?",
+                    (LORA_FUNCTION_PREFIX + "%",)):
+                meta = json_dict(meta)
+                if meta.get("qwen4_lora_file"):
+                    existing[meta["qwen4_lora_file"].casefold()] = {
+                        "id": fid, "name": name, "meta": meta, "valves": json_dict(valves),
+                        "content": content, "active": bool(active)}
+            taken = {row[0] for row in conn.execute("SELECT id FROM function")}
+            admin = conn.execute("SELECT id FROM user WHERE role = 'admin' ORDER BY created_at LIMIT 1").fetchone()
+            kept = set()
+            for file in files:
+                key = file.name.casefold()
+                source = lora_filter_source(file.name)
+                title = f"LoRA: {file.stem}"
+                description = f"Adds {file.name} to pictures in chats where this switch is on."
+                manifest = {"title": title, "author": "Qwen4 launcher", "description": description,
+                            "version": str(LORA_FILTER_VERSION)}
+                row = existing.get(key)
+                if row is None:
+                    if admin is None:
+                        continue
+                    slug = re.sub(r"[^a-z0-9]+", "_", file.stem.casefold()).strip("_")[:40] or "lora"
+                    fid, number = LORA_FUNCTION_PREFIX + slug, 2
+                    while fid in taken:
+                        fid, number = f"{LORA_FUNCTION_PREFIX}{slug}_{number}", number + 1
+                    taken.add(fid)
+                    meta = {"description": description, "manifest": manifest, "toggle": True,
+                            "qwen4_lora_file": file.name, "qwen4_start_on": False}
+                    valves = old_list.get(key, {})
+                    conn.execute(
+                        "INSERT INTO function (id, user_id, name, type, content, meta, valves, is_active, is_global,"
+                        " updated_at, created_at, version_id) VALUES (?, ?, ?, 'filter', ?, ?, ?, 1, 1, ?, ?, NULL)",
+                        (fid, admin[0], title, source, json.dumps(meta), json.dumps(valves), now, now))
+                    row = {"id": fid, "meta": meta, "valves": valves}
+                    added.append(file.name)
+                    active = True
+                else:
+                    # Turned off under Settings > Functions: stays off. Hidden by
+                    # START.bat: back on.
+                    active = row["active"] or bool(row["meta"].get("qwen4_hidden"))
+                    meta = {**row["meta"], "description": description, "manifest": manifest, "toggle": True,
+                            "qwen4_lora_file": file.name}
+                    meta.pop("qwen4_hidden", None)
+                    if (row["content"] != source or active != row["active"] or row["name"] != title
+                            or meta != row["meta"]):
+                        conn.execute("UPDATE function SET name = ?, content = ?, meta = ?, is_active = ?,"
+                                     " is_global = 1, updated_at = ? WHERE id = ?",
+                                     (title, source, json.dumps(meta), int(active), now, row["id"]))
+                    row["meta"] = meta
+                kept.add(key)
+                active_count += bool(active)
+                # "On in new chats": put into, or take out of, the presets'
+                # Default Filters when the setting changes.
+                want = bool(row["valves"].get("on_in_new_chats"))
+                if want != bool(row["meta"].get("qwen4_start_on")):
+                    (start_on if want else start_off).add(row["id"])
+                    row["meta"]["qwen4_start_on"] = want
+                    conn.execute("UPDATE function SET meta = ? WHERE id = ?", (json.dumps(row["meta"]), row["id"]))
+            for key, row in existing.items():
+                if key in kept:
+                    continue
+                if enabled:  # its file is gone
+                    conn.execute("DELETE FROM function WHERE id = ?", (row["id"],))
+                    conn.execute("DELETE FROM function_history WHERE function_id = ?", (row["id"],))
+                    start_off.add(row["id"])
+                    removed.append(row["meta"]["qwen4_lora_file"])
+                elif row["active"]:  # START.bat: no pictures, so no switches
+                    row["meta"]["qwen4_hidden"] = True
+                    conn.execute("UPDATE function SET is_active = 0, meta = ?, updated_at = ? WHERE id = ?",
+                                 (json.dumps(row["meta"]), now, row["id"]))
+            if start_on or start_off:
+                for model_id in presets_ids:
+                    found = conn.execute("SELECT meta FROM model WHERE id = ?", (model_id,)).fetchone()
+                    if not found:
+                        continue
+                    meta = json_dict(found[0])
+                    ids = [i for i in meta.get("defaultFilterIds") or [] if isinstance(i, str)]
+                    new = [i for i in ids if i not in start_off] + sorted(i for i in start_on if i not in ids)
+                    if new != ids:
+                        meta["defaultFilterIds"] = new
+                        conn.execute("UPDATE model SET meta = ?, updated_at = ? WHERE id = ?",
+                                     (json.dumps(meta), now, model_id))
+                        presets_changed = True
+            conn.commit()
+    except sqlite3.Error as exc:
+        log(f"[launcher] Could not update the LoRA switches: {exc}")
+        return 0
+    for name in added:
+        log(f"[launcher] New LoRA switch: {name} (in the chat's + menu; reload the page).")
+    for name in removed:
+        log(f"[launcher] LoRA switch removed: {name} (its file is gone).")
+    if presets_changed:
+        log("[launcher] Updated which LoRA switches are on in new chats (reload the page).")
+    old = Path(img["base_dir"]) / OLD_LORA_LIST
+    if enabled and old.exists() and len(kept) == len(files):
+        try:
+            old.replace(old.with_name(OLD_LORA_LIST + ".old"))
+            log("[launcher] loras.txt is no longer used: its strengths and trigger words are now each LoRA's"
+                " settings in Open WebUI (Admin Panel > Functions > the gear). Renamed it loras.txt.old.")
+        except OSError:
+            pass
+    return active_count
 
 
 def switch_picture_model(workflow_text, img):
@@ -877,13 +1106,11 @@ def sync_image_connection(cfg, enabled):
     or off (START.bat), adding it the first time. Other image connections and
     your own changes to this one (size, steps, workflow) are left alone, except
     that a workflow loading one of the installer's picture models is switched
-    to the one config.json names. The LoRA models (read_lora_list) are
-    rebuilt on every start with images and switched off with them. Returns
-    how many LoRA models are offered."""
+    to the one config.json names. Also syncs the LoRA switches (see
+    sync_lora_switches) and returns how many there are."""
     path = db_path(cfg)
     if not path.exists():
         return 0
-    loras = read_lora_list(cfg["images"]) if enabled else []
     try:
         with sqlite3.connect(str(path), timeout=10) as conn:
             def get(key):
@@ -915,43 +1142,32 @@ def sync_image_connection(cfg, enabled):
                     if workflow is not None:
                         ours["config"]["workflow"] = workflow
                         log(f"[launcher] Pictures now use {cfg['images'].get('label') or cfg['images']['unet']}.")
-                # LoRA models: kept (with your size or steps) while their files
-                # are there, rebuilt from loras.txt, dropped when they are gone.
-                old = {c.get("id"): c for c in connections if is_lora_connection(c)}
+                # The LoRA switches make their picture models as needed: start clean.
                 connections = [c for c in connections if not is_lora_connection(c)]
-                for entry in loras:
-                    fresh = lora_connection(cfg, entry)
-                    saved = old.get(entry["id"])
-                    if saved is not None:
-                        saved["url"], saved["name"] = fresh["url"], fresh["name"]
-                        settings = saved.setdefault("config", {})
-                        for key in ("enable", "model_ids", "workflow", "nodes"):
-                            settings[key] = fresh["config"][key]
-                        fresh = saved
-                    connections.append(fresh)
                 put("images.connections", connections)
                 put("image_generation.enable", True)
                 if not get("image_generation.default_model"):
                     put("image_generation.default_model", f"{IMAGE_CONNECTION_ID}:{IMAGE_MODEL_NAME}")
             else:
-                mine = [c for c in connections if c is ours or is_lora_connection(c)]
-                if any((c.get("config") or {}).get("enable", True) for c in mine):
-                    for c in mine:
-                        c.setdefault("config", {})["enable"] = False
+                lora_models = [c for c in connections if is_lora_connection(c)]
+                if lora_models or (ours is not None and (ours.get("config") or {}).get("enable", True)):
+                    connections = [c for c in connections if not is_lora_connection(c)]
+                    if ours is not None:
+                        ours.setdefault("config", {})["enable"] = False
                     put("images.connections", connections)
                     if not any((c.get("config") or {}).get("enable", True) for c in connections
-                               if isinstance(c, dict) and not any(c is m for m in mine)):
+                               if isinstance(c, dict) and c is not ours):
                         put("image_generation.enable", False)
             conn.commit()
     except sqlite3.Error as exc:
         log(f"[launcher] Could not update Open WebUI's image settings: {exc}")
-    if loras:
-        log(f"[launcher] LoRA picture models: {', '.join(entry['model'] for entry in loras)}.")
-    return len(loras)
+    return sync_lora_switches(cfg, enabled)
 
 
 def is_lora_connection(connection):
-    return isinstance(connection, dict) and str(connection.get("id", "")).startswith(LORA_CONNECTION_PREFIX)
+    """The picture models made for LoRAs: by the switches, or by the first LoRA version."""
+    return isinstance(connection, dict) and str(connection.get("id", "")).startswith(
+        (LORA_COMBO_PREFIX, OLD_LORA_CONNECTION_PREFIX))
 
 
 def with_image_room(args, reserve_mb):
