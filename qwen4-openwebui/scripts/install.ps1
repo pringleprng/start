@@ -1087,6 +1087,41 @@ function Test-NetworkProfile {
 # ---------------------------------------------------------------------------
 # Image generation (optional): ComfyUI with Z-Image Turbo
 # ---------------------------------------------------------------------------
+# 7-Zip opens the RAR and 7z archives the archive tool reads (Windows' own
+# tar.exe cannot open solid RAR files). It is unpacked from the official MSI
+# into the install folder (msiexec /a): nothing is installed in Windows.
+$SevenZip = @{
+    Version = '26.06'; File = '7z2606-x64.msi'; Size = 2003456L
+    Sha256  = '6dc822569e777d9a3ecd5ffcbc22b55600af87e6c5d9810a64e8566cf5a4af9f'
+    Url     = 'https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.msi'
+}
+
+function Install-SevenZip([string]$Dir) {
+    $installed = @("$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe") |
+        Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if ($installed) { Write-Good "Archives in chats: uses your 7-Zip ($installed)"; return }
+    $exe = Get-ChildItem -Path $Dir -Filter 7z.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($exe) { Write-Good "Archives in chats: 7-Zip in $Dir"; return }
+    Write-Step 'Getting 7-Zip, so Qwen4 can open RAR and 7z archives in chats'
+    $msi = Join-Path ([System.IO.Path]::GetTempPath()) $SevenZip.File
+    try {
+        & curl.exe -L --fail --connect-timeout 30 -A $UserAgent -o $msi $SevenZip.Url
+        if ($LASTEXITCODE -ne 0) { throw "download failed (curl exit code $LASTEXITCODE)" }
+        $hash = (Get-FileHash -Path $msi -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($hash -ne $SevenZip.Sha256) { throw 'the download is not the file this installer was tested with' }
+        New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+        $proc = Start-Process -FilePath 'msiexec.exe' -Wait -PassThru -WindowStyle Hidden `
+            -ArgumentList @('/a', "`"$msi`"", '/qn', "TARGETDIR=`"$Dir`"")
+        $exe = Get-ChildItem -Path $Dir -Filter 7z.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $exe) { throw "msiexec exit code $($proc.ExitCode)" }
+        Write-Good "7-Zip $($SevenZip.Version): $($exe.FullName)"
+    } catch {
+        Write-Note "Could not get 7-Zip ($_). Zip and tar archives still work; for RAR and 7z, install 7-Zip from 7-zip.org."
+    } finally {
+        Remove-Item $msi -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Install-ComfyUIApp([string]$ComfyDir) {
     # ComfyUI's code goes to comfyui\app; its models, outputs and settings live
     # beside it (--base-directory), so a new version replaces only the code.
@@ -1505,6 +1540,7 @@ New-Item -ItemType Directory -Force -Path $ModelsDir, $TempDir | Out-Null
 $Python = Install-PythonEnv
 $WebUIVersion = Install-OpenWebUI $Python $WebUIChoice
 $LlamaCppTag = Install-LlamaCpp
+Install-SevenZip (Join-Path $InstallDir '7-zip')
 
 # --- The model --------------------------------------------------------------
 $prevModel = Get-SavedSetting 'model'

@@ -62,7 +62,7 @@ If Windows SmartScreen says "Windows protected your PC", click **More info > Run
 
 - **Straight answers:** every preset except Roleplay has a short **system prompt** that tells Qwen4 to answer the question you asked, in plain words, with no warnings and no explaining what a word means or where it comes from. Without it the abliterated model often dodges a touchy or slang question, for example by giving the Latin origin of a crude word instead of answering. Change or remove the prompt under *Workspace > Models*: edit the preset, change *System Prompt*, then click *Save & Update*. Each preset has its own prompt.
 - **The thinking** shows as a fold-out (*Thought for 12 seconds*) above each answer. It is capped at 16,384 tokens; then Qwen4 is told to answer. Change the cap with `INSTALL-or-change-settings.bat -ThinkingBudget 32768`, or `0` for no cap.
-- **Images:** drag a photo, screenshot or scanned page into the chat box. Small images are enlarged first, so small text and icons come out right. For dense pages and full-page screenshots, `START.bat --image-max-tokens 4096` reads big images with nearly twice the pixels (the default is 2116 image tokens). It needs more VRAM; if `START.bat` then runs out of memory, leave it off.
+- **Images:** drag a photo, screenshot or scanned page into the chat box. Small images are enlarged first, so small text and icons come out right. For dense pages and full-page screenshots, `START.bat --image-max-tokens 4096` reads big images with nearly twice the pixels (the default is 2116 image tokens). It needs more VRAM; if `START.bat` then runs out of memory, leave it off. For many pictures, or a whole archive of them, see *Many pictures, and whole archives* below.
 - **Web search:** switch on **Web Search** in the chat box's menu. It uses DuckDuckGo, with no account or key. Only the search words leave your PC.
 - **Documents:** drop a PDF or text file into the chat, or build a Knowledge base under *Workspace > Knowledge*. The first time, Open WebUI downloads a small model (about 90 MB) for searching documents.
 - **Tools:** Open WebUI 0.14 lets the model use tools by itself: the time, your files and knowledge, memory, web search and code. Every tool a preset has is described to Qwen4 with every message, which costs time on each reply, so the presets keep only these. Past-chat search, notes, and the tools meant for teams and automation are off. *Ask the user first* is also off, so a long answer isn't stopped for questions. Change a preset's tools under *Workspace > Models*: edit the preset, then go to *Builtin Tools*.
@@ -80,6 +80,26 @@ Use the **Roleplay** preset. Its system prompt tells Qwen4 to play the character
 - **Out of character:** write in (brackets) or start with `OOC:`, for example `(make the next scene shorter)`.
 - **Pictures of a scene:** with image generation running (below), just ask for one.
 - **Very long stories** lose detail. When that happens, start a new chat that opens with a short summary of the story so far.
+
+### Many pictures, and whole archives
+
+**Many pictures in one chat.** Pictures are sent to Qwen4 at full size. Open WebUI sends every picture in a chat again with each message, and llama-server refuses any request over 100 MB (the *HTTP 413* error). The **Pictures and archives for Qwen4** filter stops that from happening. While a chat fits, it changes nothing. Only when the next request would go over the limit does it scale the oldest pictures down, and only to the size Qwen4 reads anyway: llama.cpp scales every picture to about 1.5 megapixels before Qwen4 sees it (more with `--image-max-tokens`). So Qwen4 sees exactly what it saw before. The filter also turns phone photos that were saved sideways upright, at full size, because llama.cpp ignores that flag.
+
+A chat can then go on until Qwen4's memory, 131,072 tokens, is full. Each picture takes about 1,000 to 2,100 tokens, so that is roughly 50 pictures with their answers. After that, llama-server says the request *exceeds the available context size*: start a new chat, or use an archive (below), which has no such limit. Settings: your name at the bottom left > **Settings > Functions**, then the gear next to the filter. *Keep pictures* sends only the most recent pictures, so a chat can go on forever.
+
+**A whole archive or folder of pictures.** Attach a **zip, cbz, rar, cbr, 7z or tar** file with **+**, and ask, for example: *Translate all the pictures in this archive into English*, or *Transcribe the text on every page*. Qwen4 hands the job to the **Pictures in archives and folders** tool. The tool unpacks the archive and gives Qwen4 one picture at a time, with your instruction, so each picture gets Qwen4's full attention. The number of pictures has no limit except time; each takes about as long as asking about that picture on its own.
+
+- **The results** fill a panel in the chat while it works, with a thumbnail and the answer for each picture, in page order (*page2* before *page10*). **Save as text** downloads them all. Every run is also saved in the `picture-results` folder.
+- **A folder on this PC** works too, for your admin account: *Translate every picture in E:\Manga\Vol 1*. A folder or archive on the PC is not uploaded, so it can be as big as you like.
+- **Follow-up questions** about the results work in the same chat; Qwen4 has them all.
+- **Settings:** *Workspace > Tools*, the gear next to *Pictures in archives and folders*:
+  - **Thinking:** off by default. On is sometimes better on hard pages, but much slower.
+  - **Max Answer Tokens:** the longest answer per picture, 4,096.
+  - **Max Pictures:** at most this many per run, 2,000.
+  - **Results Folder:** where each run is saved.
+- **On or off:** the tool is on in every preset except Roleplay. Switch it off in a chat under **+ > Tools**, or in a preset under *Workspace > Models*.
+- **RAR and 7z** are opened with 7-Zip. The installer unpacks the official 7-Zip into the `7-zip` folder, unless 7-Zip is already installed. Windows' own unpacker can't open every RAR.
+- **Archives inside the archive** are opened too, two levels deep. **Password-protected archives** can't be opened: unpack them yourself, then give the folder.
 
 ## Making pictures (optional)
 
@@ -181,6 +201,8 @@ Open WebUI can do more than chat, and much of it is already in there.
 | `--fit on --fit-target 1536` | keep 1.5 GB of VRAM free | If a game or browser holds VRAM, llama.cpp moves a few experts to the CPU instead of failing. |
 | Samplers | temperature 1.0, top_p 0.95, top_k 20, min_p 0 | Qwen's thinking-mode settings, as the server defaults. The presets override them where needed. |
 | Vision | `mmproj-Qwen4-35B-A3B-BF16.gguf` from `unsloth/Qwen4-35B-A3B-GGUF` | Its header is checked against the model before it's downloaded. |
+| Pictures in chats | the *Pictures and archives for Qwen4* filter and the *Pictures in archives and folders* tool | Keep chats with many pictures under llama-server's 100 MB request limit, and read archives and folders of pictures one picture at a time. |
+| Archives | 7-Zip 26.06, unpacked from its official MSI into `7-zip` (2 MB) | Opens RAR and 7z for the archive tool. Skipped when 7-Zip is already installed. |
 | Open WebUI timeout | none | Long webpages and long thinking can take minutes, and Open WebUI never cuts them off. |
 | Out of VRAM while loading | context halved, down to 16K | `START.bat` retries by itself and tells you. |
 | Roleplay preset | thinking off, temperature 0.85, top_p 0.9, top_k 40, min_p 0.05, presence penalty 1.5, DRY 0.8 | Thinking makes a story partner slow to answer and more like an assistant. A higher temperature and top_k give more varied wording, and min_p cuts off the nonsense words that would come with it. Presence penalty 1.5 is Qwen's own advice against repetition, and DRY stops the same phrases from coming back in long stories. |
@@ -238,6 +260,9 @@ E:\Software\Qwen4-OpenWebUI\
                                   pictures (output) and comfyui.log
   comfyui\models\diffusion_models\ picture models: each is a choice next to Image in the + menu
   comfyui\models\loras\            your LoRAs: each gets a switch in the chat's + menu
+  picture-results\                the archive tool's results, one text file per run
+  7-zip\                          7-Zip, for RAR and 7z archives (unless 7-Zip is installed)
+  temp\                           archives being unpacked (emptied after each run)
   setup\                          a copy of this folder, plus state.json
 ```
 
@@ -257,6 +282,9 @@ To **back up your chats**, copy the `data` folder while it's stopped. To **unins
 | A webpage or long answer stops half-way | The `--logit-bias` fix above handles Qwen4's early stop. If you set **Max Tokens** in the chat controls, the answer stops there: clear it. Use the **Precise** preset for code and webpages. |
 | Answers dodge the question, lecture, or explain the word instead | Abliterated models sometimes answer a safer version of the question (see *About "abliterated"*). The presets' system prompt (*Using it*, above) handles most of this. If your presets were made by an older zip, run the newest zip's `INSTALL.bat` (nothing is downloaded again): the next `START.bat` adds the prompt to every preset that has none. If it still dodges: ask again more plainly ("in plain English, what does X mean?"), try the **No thinking** preset, or press **Regenerate**. Your own instructions can go in the preset's *System Prompt* too. |
 | Only thinking, no answer | Start a new chat. If it keeps thinking for ages, use the **Quick** preset, or lower the cap with `-ThinkingBudget 8192`. |
+| *HTTP 413* or *Provider returned HTTP 413* | The request was over llama-server's 100 MB limit, which is easy with many pictures in a chat. The *Pictures and archives for Qwen4* filter prevents it. If it still happens, check that the filter is switched on under *Settings > Functions*. If it isn't listed, run the newest zip's `INSTALL.bat` once. |
+| *The request exceeds the available context size* | The chat filled Qwen4's memory (131,072 tokens). Start a new chat. For many pictures, put them in an archive or folder and use the archive tool (*Many pictures, and whole archives*), or set *Keep pictures* on the filter. |
+| Qwen4 doesn't open the archive | Ask with the word *archive*, *zip* or *folder* in it, and check that the tool is on under **+ > Tools**. For RAR and 7z, 7-Zip must be in the `7-zip` folder or installed: run `INSTALL-or-change-settings.bat` once, or install it from [7-zip.org](https://www.7-zip.org/). |
 | "Model doesn't support images" | Vision is off. Run `INSTALL-or-change-settings.bat -Vision`. |
 | No **Image** switch in the chat's **+** menu | Start with `START-WITH-IMAGES.bat`; `START.bat` switches pictures off. If that file is missing, image generation isn't installed: run `INSTALL-or-change-settings.bat -ImageGen`. |
 | `Images: ComfyUI did not start` | The START window shows the last lines of `comfyui\comfyui.log`. Running `INSTALL-or-change-settings.bat -ImageGen` again checks and repairs ComfyUI. Qwen4 and Open WebUI keep working without pictures. |
@@ -285,4 +313,5 @@ Abliteration removes the model's refusal behavior by projecting out the "refusal
 - Open WebUI: <https://github.com/open-webui/open-webui> and [its environment variables](https://docs.openwebui.com/getting-started/env-configuration). The settings, first-admin creation, model presets and tool switches were read from the 0.14.0 source on PyPI.
 - uv (the private Python): <https://github.com/astral-sh/uv>.
 - Roleplay settings: Qwen's advice on presence penalty in the [Qwen4-35B-A3B model card](https://huggingface.co/Qwen/Qwen4-35B-A3B), a writing fine-tune's report that presence penalty 1.5 stops Qwen4's repetition loops ([canarybuilds](https://huggingface.co/canarybuilds/Qwen4-35B-A3B-Breakthrough-Writer-GGUF)), and llama-server's DRY sampler ([server README](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)).
+- Many pictures: llama-server's 100 MB request limit is cpp-httplib's `CPPHTTPLIB_PAYLOAD_MAX_LENGTH`, which llama.cpp does not change and has no option for. The 46x46-token image default is in llama.cpp's `tools/mtmd` code. The pictures filter and the archive tool are an Open WebUI filter and tool made by the launcher. Archives: [7-Zip](https://github.com/ip7z/7zip/releases) 26.06, from its official MSI, checked against its SHA-256.
 - Pictures: [ComfyUI](https://github.com/comfyanonymous/ComfyUI), its [Z-Image Turbo template](https://github.com/Comfy-Org/workflow_templates) and [model files](https://huggingface.co/Comfy-Org/Z-Image-Turbo), and [Z-Image Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) by Tongyi-MAI. Picture models: the launcher reads each file's header and offers the ones with Z-Image's caption embedder (Qwen3-4B, 2560 wide, into the 3840-wide model), each as its own ComfyUI connection in Open WebUI's image model list. LoRA switches are Open WebUI toggle filters made by the launcher; they add ComfyUI's own *LoraLoaderModelOnly* and *Concatenate Text* nodes to the workflow; ComfyUI 0.49.2 was checked to apply every weight of real Z-Image Turbo LoRAs from Hugging Face. The NSFW option: [tewea/z_image_turbo_bf16_nsfw](https://huggingface.co/tewea/z_image_turbo_bf16_nsfw) (file `z_image_turbo_bf16_nsfw_v2.safetensors`; its author's own workflow uses the same text encoder and VAE, with cfg 1). Open WebUI's ComfyUI connection was read from its 0.14.0 source.
