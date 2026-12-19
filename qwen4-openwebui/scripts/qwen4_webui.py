@@ -254,7 +254,9 @@ def webui_env(cfg):
         # unless the installer's -NoLanFetch is used. Servers on this PC itself
         # (llama-server, ComfyUI) stay out of its reach.
         "ENABLE_WEB_SEARCH": "True",
-        "WEB_SEARCH_ENGINE": "duckduckgo",
+        # Your own SearXNG with -SearxngUrl (see sync_searxng), else DuckDuckGo.
+        "WEB_SEARCH_ENGINE": "searxng" if searxng_query_url(cfg) else "duckduckgo",
+        "SEARXNG_QUERY_URL": searxng_query_url(cfg),
         "ENABLE_LOCAL_WEB_FETCH": "False" if cfg.get("lan_fetch") is False else "True",
         "WEB_FETCH_FILTER_LIST": THIS_PC_BLOCKS,
         # Accounts: the installer creates yours; nobody else can sign up
@@ -297,6 +299,60 @@ LLAMA_CONNECTION = {"enable": True, "provider": "llama.cpp"}
 THIS_PC_BLOCKS = "!127.0.0.0/8,!::1,!localhost,!0.0.0.0/8"
 # Titles and other background tasks without thinking (llama.cpp: any model).
 TITLE_PARAMS = {"reasoning_effort": "off"}
+
+
+def searxng_query_url(cfg):
+    """Open WebUI's SearXNG Query URL for the installer's -SearxngUrl, or ""."""
+    url = str(cfg.get("searxng_url") or "").strip().rstrip("/")
+    if not url:
+        return ""
+    if "://" not in url:
+        url = "https://" + url
+    return url if url.endswith("/search") or "?" in url else url + "/search"
+
+
+def sync_searxng(cfg):
+    """With -SearxngUrl, Open WebUI's Web Search uses that SearXNG (for pages,
+    and image search for pictures): set once per address, so a choice you make
+    later in Admin Panel > Settings > Web Search stays. Without it any more,
+    the search goes back to DuckDuckGo if it still uses the address given."""
+    path = db_path(cfg)
+    if not path.exists():
+        return
+    marker = Path(cfg["data_dir"]) / "qwen4-searxng.txt"
+    try:
+        applied = marker.read_text(encoding="utf-8").strip() if marker.exists() else ""
+    except OSError:
+        applied = ""
+    wanted = searxng_query_url(cfg)
+    if wanted == applied:
+        return
+    now, back = int(time.time()), False
+    try:
+        with sqlite3.connect(str(path), timeout=10) as conn:
+            def put(key, value):
+                text = json.dumps(value)
+                if conn.execute("UPDATE config SET value = ?, updated_at = ? WHERE key = ?", (text, now, key)).rowcount == 0:
+                    conn.execute("INSERT INTO config (key, value, updated_at) VALUES (?, ?, ?)", (key, text, now))
+            if wanted:
+                put("web.search.engine", "searxng")
+                put("web.search.searxng_query_url", wanted)
+            else:
+                row = conn.execute("SELECT value FROM config WHERE key = 'web.search.searxng_query_url'").fetchone()
+                engine = conn.execute("SELECT value FROM config WHERE key = 'web.search.engine'").fetchone()
+                if row and json.loads(row[0]) == applied and engine and json.loads(engine[0]) == "searxng":
+                    put("web.search.engine", "duckduckgo")
+                    back = True
+            conn.commit()
+        if wanted:
+            marker.write_text(wanted, encoding="utf-8")
+            log(f"[launcher] Web Search now uses your SearXNG ({wanted}), for pages and pictures.")
+        else:
+            marker.unlink(missing_ok=True)
+            if back:
+                log("[launcher] Web Search uses DuckDuckGo again.")
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        log(f"[launcher] Could not set SearXNG for Web Search: {exc}")
 
 
 def sync_saved_settings(cfg):
@@ -744,6 +800,7 @@ def launch(cfg, extra_args, open_browser, images=False):
         env["LLAMA_CACHE"] = str(data / "llama-cache")
 
     sync_saved_settings(cfg)
+    sync_searxng(cfg)
     sync_system_model(cfg)
     upgrade_presets(cfg)
     add_extra_presets(cfg)
@@ -1667,7 +1724,7 @@ def is_lora_connection(connection):
 # never refused. It also keeps archives out of Open WebUI's document search.
 
 PICTURES_FILTER_ID = "qwen4_pictures"
-PICTURES_FILTER_VERSION = 4
+PICTURES_FILTER_VERSION = 5
 PICTURES_FILTER_TITLE = "Pictures and archives for Qwen4"
 PICTURES_FILTER_SOURCE = r'''"""
 title: Pictures and archives for Qwen4
@@ -1699,6 +1756,7 @@ LEFT_OUT = "[An earlier picture was left out here to keep the chat within the mo
 MODELS = __MODELS__
 DEFAULT_MODEL = next(iter(MODELS))
 TOOL_ID, TOOL_FUNCTION = "__TOOL_ID__", "__TOOL_FUNCTION__"
+IMAGE_SEARCH_ID = "__IMAGE_SEARCH_ID__"
 HANDED = ("[{n} pictures are attached to this message: more than the model can look at in one go. To do what the"
           " user asks with them, call the {tool} tool with the user's instruction and source \"attached"
           " pictures\"; it reads every picture one at a time. To put a translation onto the pictures themselves,"
@@ -1783,6 +1841,7 @@ class Filter:
 
     async def inlet(self, body: dict, __metadata__: dict = None, __model__: dict = None) -> dict:
         self._move_archives(body, __metadata__)
+        self._web_only_tools(body)
         return await asyncio.to_thread(self._apply, body, __metadata__, __model__)
 
     async def request(self, body: dict, __metadata__: dict = None, __model__: dict = None) -> dict:
@@ -1801,6 +1860,15 @@ class Filter:
         if found == DEFAULT_MODEL:
             limits["read_mp"] = float(self.valves.read_megapixels)
         return limits
+
+    @staticmethod
+    def _web_only_tools(body):
+        """Image search goes to the web, so like Open WebUI's own web tools it
+        is offered only while Web Search is switched on in the chat."""
+        features = body.get("features") if isinstance(body.get("features"), dict) else {}
+        tools = body.get("tool_ids")
+        if isinstance(tools, list) and IMAGE_SEARCH_ID in tools and not features.get("web_search"):
+            tools[:] = [t for t in tools if t != IMAGE_SEARCH_ID]
 
     def _move_archives(self, body, metadata):
         """Archives are not documents: Open WebUI would search their bytes as
@@ -3375,6 +3443,336 @@ ARCHIVE_TOOL_SPECS = [{
 }]
 
 
+# ---------------------------------------------------------------------------
+# Image search: pictures from the web with your SearXNG (its "images"
+# category), shown in the chat. Offered while Web Search is switched on in a
+# chat (the pictures filter leaves it out otherwise).
+# ---------------------------------------------------------------------------
+IMAGE_SEARCH_TOOL_ID = "qwen4_image_search"
+IMAGE_SEARCH_TOOL_TITLE = "Image search (SearXNG)"
+IMAGE_SEARCH_TOOL_FUNCTION = "search_images"
+IMAGE_SEARCH_TOOL_VERSION = 1
+IMAGE_SEARCH_TOOL_SOURCE = r'''"""
+title: Image search (SearXNG)
+author: Qwen4 launcher
+description: Finds pictures on the web with your SearXNG and shows them in the chat, while Web Search is switched on.
+version: __VERSION__
+"""
+# Made by the Qwen4 launcher. Changes to this code are replaced at the next
+# start; the settings (the gear) are kept.
+import asyncio
+import base64
+import io
+import ipaddress
+import os
+import socket
+import time
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
+
+from pydantic import BaseModel, Field
+
+# SearXNG's bot detection turns away "python-requests" and asks for these.
+SEARCH_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; qwen4-openwebui image search)",
+                  "Accept": "text/html", "Accept-Language": "en-US,en;q=0.5"}
+# Picture hosts often refuse anything that doesn't look like a browser.
+PICTURE_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)"
+                                 " Chrome/131.0.0.0 Safari/537.36",
+                   "Accept": "image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8"}
+KINDS = {"JPEG": ("image/jpeg", ".jpg"), "PNG": ("image/png", ".png"), "GIF": ("image/gif", ".gif"),
+         "WEBP": ("image/webp", ".webp")}
+LARGEST_SIDE = 2048  # bigger pictures are made smaller for the chat
+
+
+def search_address(address):
+    """SearXNG's search address from https://host, https://host/search or
+    Open WebUI's query URL (https://host/search?q=<query>)."""
+    address = (address or "").strip()
+    if not address:
+        return ""
+    if "://" not in address:
+        address = "https://" + address
+    parts = urllib.parse.urlsplit(address)
+    path = parts.path.rstrip("/")
+    if not path.endswith("/search"):
+        path += "/search"
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, "", ""))
+
+
+def on_the_internet(url):
+    """True for an http(s) address whose host is on the public internet: a
+    search result can't make Open WebUI open things on this PC or network."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            return False
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        for info in socket.getaddrinfo(parts.hostname, port, proto=socket.IPPROTO_TCP):
+            if not ipaddress.ip_address(info[4][0].split("%")[0]).is_global:
+                return False
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def fetch_picture(url, referer, max_bytes, deadline):
+    """(bytes, PIL picture) of a picture address, or None."""
+    import requests
+    from PIL import Image
+
+    if url.startswith("data:image/"):
+        head, _, data = url.partition(",")
+        raw = base64.b64decode(data) if ";base64" in head else urllib.parse.unquote_to_bytes(data)
+    else:
+        headers = dict(PICTURE_HEADERS)
+        if referer:
+            headers["Referer"] = referer
+        for _ in range(5):  # redirects, each one checked
+            if not on_the_internet(url):
+                return None
+            response = requests.get(url, headers=headers, timeout=(6, 12), stream=True, allow_redirects=False)
+            if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("Location"):
+                url = urllib.parse.urljoin(url, response.headers["Location"])
+                response.close()
+                continue
+            break
+        else:
+            return None
+        with response:
+            if response.status_code != 200:
+                return None
+            data = bytearray()
+            for chunk in response.iter_content(65536):
+                data += chunk
+                if len(data) > max_bytes or time.monotonic() > deadline:
+                    return None
+            raw = bytes(data)
+    picture = Image.open(io.BytesIO(raw))
+    picture.load()
+    return raw, picture
+
+
+def for_the_chat(raw, picture):
+    """(bytes, content type, ending, (width, height)): the picture as it is,
+    or smaller and as JPEG/PNG when it is very large or of another kind."""
+    width, height = picture.size
+    kind = (picture.format or "").upper()
+    if kind in KINDS and max(width, height) <= LARGEST_SIDE and len(raw) <= 8_000_000:
+        return (raw,) + KINDS[kind] + ((width, height),)
+    alpha = picture.mode in ("RGBA", "LA", "P") and "transparency" in picture.info or picture.mode in ("RGBA", "LA")
+    copy = picture.convert("RGBA" if alpha else "RGB")
+    copy.thumbnail((LARGEST_SIDE, LARGEST_SIDE))
+    out = io.BytesIO()
+    if alpha:
+        copy.save(out, "PNG", optimize=True)
+        return out.getvalue(), "image/png", ".png", (width, height)
+    copy.save(out, "JPEG", quality=90)
+    return out.getvalue(), "image/jpeg", ".jpg", (width, height)
+
+
+class Tools:
+    class Valves(BaseModel):
+        searxng_url: str = Field(
+            default="",
+            description="Another SearXNG for pictures, such as https://search.example.com. Empty: the SearXNG Query"
+                        " URL in Admin Panel > Settings > Web Search.")
+        pictures: int = Field(default=6, ge=1, le=30,
+                              description="How many pictures a search shows, unless you ask for another number.")
+        safe_search: int = Field(default=0, ge=0, le=2,
+                                 description="SearXNG's safe search: 0 off, 1 moderate, 2 strict.")
+        min_size: int = Field(default=200, ge=0, le=4000,
+                              description="Skip pictures smaller than this many pixels on their longer side (icons, logos).")
+        max_download_mb: int = Field(default=15, ge=1, le=200,
+                                     description="Larger pictures are skipped (SearXNG's small preview is shown instead).")
+        only_with_web_search: bool = Field(
+            default=True,
+            description="Search only in chats where Web Search is switched on (under + in the chat box).")
+
+    def __init__(self):
+        self.valves = self.Valves()
+
+    async def search_images(
+        self,
+        query: str,
+        count: int = 0,
+        __user__: dict = None,
+        __metadata__: dict = None,
+        __event_emitter__=None,
+        __request__=None,
+        __chat_id__: str = None,
+        __message_id__: str = None,
+    ) -> str:
+        """
+        Searches the web for existing pictures (photos, artwork, wallpapers, products, people, places, memes...) with the user's SearXNG and shows them in the chat. Use it when the user asks to see, find, show or look up pictures or images of something from the web. To make a new picture, use image generation instead. Afterwards say briefly what was found and from where; don't repeat the picture links.
+        :param query: What to search for, as you would type it into an image search.
+        :param count: How many pictures to show; 0 for the usual number.
+        """
+        async def status(text, done=False):
+            if __event_emitter__:
+                await __event_emitter__({"type": "status", "data": {"description": text, "done": done}})
+
+        features = (__metadata__ or {}).get("features") or {}
+        if self.valves.only_with_web_search and not features.get("web_search"):
+            return ("Web Search is switched off in this chat, so no pictures were searched. Tell the user to switch"
+                    " on Web Search under + in the chat box and ask again.")
+        query = (query or "").strip()
+        if not query:
+            return "No search words were given."
+        address = await self._address()
+        if not address:
+            return ("No SearXNG address is set. Tell the user to enter it in Workspace > Tools > Image search"
+                    " (SearXNG) > the gear > Searxng Url, or as the SearXNG Query URL in Admin Panel > Settings >"
+                    " Web Search, or by running INSTALL-or-change-settings.bat -SearxngUrl https://their.searxng.address")
+        want = max(1, min(int(count or self.valves.pictures), 30))
+        host = urllib.parse.urlsplit(address).hostname or address
+        await status(f"Searching pictures of {query} with SearXNG ({host})")
+        try:
+            candidates = await asyncio.to_thread(self._candidates, address, query, want * 3)
+        except LookupError as exc:
+            await status(str(exc), done=True)
+            return f"{exc} Tell the user this."
+        except Exception as exc:
+            await status(f"SearXNG could not be reached: {exc}", done=True)
+            return f"SearXNG at {address} could not be reached ({exc}). Tell the user this."
+        if not candidates:
+            await status("No pictures found", done=True)
+            return f"SearXNG found no pictures for \"{query}\". Suggest other search words."
+        await status(f"Getting {want} of {len(candidates)} pictures")
+        pictures = await asyncio.to_thread(self._download, candidates, want)
+        if not pictures:
+            await status("The pictures could not be downloaded", done=True)
+            return (f"SearXNG found {len(candidates)} pictures for \"{query}\", but none could be downloaded (the"
+                    " sites refused or were too slow). Suggest trying again or other search words.")
+        user = dict(__user__ or {})
+        shown = await self._show(__request__, user, __chat_id__, __message_id__, pictures, __event_emitter__)
+        await status(f"{shown} pictures of {query}", done=True)
+        lines = [f"Showed {shown} pictures for \"{query}\" from SearXNG; they are in the chat above your answer."
+                 " Don't repeat their links or put them in your answer: say in a sentence or two what they show"
+                 " (from their titles), mention the source sites, and offer to search for more or for something"
+                 " else. The pictures:"]
+        for number, (candidate, _, _, _, size) in enumerate(pictures[:shown], 1):
+            where = urllib.parse.urlsplit(candidate["page"]).hostname or candidate["page"] or "unknown site"
+            lines.append(f"{number}. {candidate['title'] or 'untitled'} ({size[0]}x{size[1]}, from {where};"
+                         f" page: {candidate['page'] or 'none'})")
+        return "\n".join(lines)
+
+    async def _address(self):
+        if self.valves.searxng_url.strip():
+            return search_address(self.valves.searxng_url)
+        url = ""
+        try:
+            from open_webui.models.config import Config
+
+            url = await Config.get("web.search.searxng_query_url") or ""
+        except Exception:
+            pass
+        return search_address(url or os.environ.get("SEARXNG_QUERY_URL", ""))
+
+    def _candidates(self, address, query, enough):
+        import requests
+
+        found, seen = [], set()
+        for page in (1, 2, 3):
+            params = {"q": query, "format": "json", "categories": "images", "pageno": page,
+                      "safesearch": self.valves.safe_search}
+            response = requests.get(address, params=params, headers=SEARCH_HEADERS, timeout=(10, 40))
+            if response.status_code == 403:
+                raise LookupError("SearXNG answered 403 Forbidden: its JSON answers are switched off. In SearXNG's"
+                                  " settings.yml, add json to search: formats (- html and - json), then restart it.")
+            if response.status_code == 429:
+                raise LookupError("SearXNG answered 429 Too Many Requests: its limiter turned the search away. In"
+                                  " SearXNG's settings.yml set server: limiter: false, or let this PC's address"
+                                  " through in its limiter.toml (pass_ip).")
+            response.raise_for_status()
+            results = response.json().get("results") or []
+            for item in results:
+                picture = str(item.get("img_src") or "")
+                preview = str(item.get("thumbnail_src") or "")
+                picture = "https:" + picture if picture.startswith("//") else picture
+                preview = "https:" + preview if preview.startswith("//") else preview
+                key = picture or preview
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                found.append({"title": " ".join(str(item.get("title") or "").split())[:150],
+                              "page": str(item.get("url") or ""), "picture": picture, "preview": preview})
+            if len(found) >= enough or not results:
+                break
+        return found
+
+    def _download(self, candidates, want):
+        """The first pictures that can be downloaded, in SearXNG's order:
+        [(candidate, bytes, content type, ending, (width, height))]."""
+        max_bytes = int(self.valves.max_download_mb) * 1024 * 1024
+        deadline = time.monotonic() + 45
+
+        def one(candidate):
+            for url, smallest in ((candidate["picture"], self.valves.min_size),
+                                  (candidate["preview"], min(self.valves.min_size, 120))):
+                if not url or time.monotonic() > deadline:
+                    continue
+                try:
+                    got = fetch_picture(url, candidate["page"], max_bytes, min(deadline, time.monotonic() + 25))
+                    if got and max(got[1].size) >= smallest:
+                        return (candidate,) + for_the_chat(*got)
+                except Exception:
+                    continue
+            return None
+
+        chosen = []
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for start in range(0, len(candidates), want * 2):
+                batch = candidates[start:start + want * 2]
+                chosen += [p for p in pool.map(one, batch) if p]
+                if len(chosen) >= want or time.monotonic() > deadline:
+                    break
+        return chosen[:want]
+
+    async def _show(self, request, user, chat_id, message_id, pictures, emit):
+        """Shows the pictures in the chat, as Open WebUI shows the pictures it
+        makes; returns how many."""
+        if not emit:
+            return 0
+        files = []
+        try:
+            from open_webui.models.users import UserModel
+            from open_webui.routers.images import upload_image
+
+            if request is None:
+                raise RuntimeError("no request")
+            saved = chat_id and message_id and not str(chat_id).startswith("local:")
+            for candidate, data, kind, ending, _ in pictures:
+                name = "".join(c for c in candidate["title"] if c.isalnum() or c in " -_")[:60].strip() or "picture"
+                _, image = await upload_image(request, data, kind, {"chat_id": chat_id, "message_id": message_id}
+                                              if saved else {}, UserModel(**user), name=name)
+                files.append({"type": "image", **image})
+        except Exception as exc:
+            print(f"[qwen4 image search] could not add the pictures to the chat's files ({exc}); showing copies.")
+            files = []
+            for candidate, data, kind, ending, _ in pictures:
+                url = f"data:{kind};base64," + base64.b64encode(data).decode("ascii")
+                files.append({"type": "image", "url": url, "name": candidate["title"] or "picture"})
+        if files:
+            await emit({"type": "files", "data": {"files": files}})
+        return len(files)
+'''
+# What Open WebUI 0.14 makes of the tool above (its tools/create), stored with it.
+IMAGE_SEARCH_TOOL_SPECS = [{'name': 'search_images',
+  'description': 'Searches the web for existing pictures (photos, artwork, wallpapers, products, people, '
+                 "places, memes...) with the user's SearXNG and shows them in the chat. Use it when the user "
+                 'asks to see, find, show or look up pictures or images of something from the web. To make a '
+                 'new picture, use image generation instead. Afterwards say briefly what was found and from '
+                 "where; don't repeat the picture links.",
+  'parameters': {'properties': {'query': {'description': 'What to search for, as you would type it into an '
+                                                         'image search.',
+                                          'type': 'string'},
+                                'count': {'default': 0,
+                                          'description': 'How many pictures to show; 0 for the usual number.',
+                                          'type': 'integer'}},
+                 'required': ['query'],
+                 'type': 'object'}}]
+
+
 def int_arg(args, names, default):
     try:
         return int(arg_value(list(args or []), names)[1])
@@ -3436,7 +3834,8 @@ def model_limits(cfg, llama_args):
 def upsert_function_row(conn, table, row_id, values, now):
     """Inserts or updates one of our functions or tools; returns "added",
     "updated" or None. Keeps the user's settings (valves) and on/off."""
-    found = conn.execute(f"SELECT content, name, meta FROM {table} WHERE id = ?", (row_id,)).fetchone()
+    found = conn.execute(f"SELECT content, name, meta{', specs' if 'specs' in values else ''} FROM {table}"
+                         " WHERE id = ?", (row_id,)).fetchone()
     if found is None:
         admin = conn.execute("SELECT id FROM user WHERE role = 'admin' ORDER BY created_at LIMIT 1").fetchone()
         if admin is None:
@@ -3448,7 +3847,8 @@ def upsert_function_row(conn, table, row_id, values, now):
         return "added"
     old_meta = json_dict(found[2])
     new_meta = {**old_meta, **json_dict(values.get("meta"))}
-    if found[0] != values["content"] or found[1] != values["name"] or new_meta != old_meta:
+    specs_differ = "specs" in values and json_list(found[3]) != json.loads(values["specs"])
+    if found[0] != values["content"] or found[1] != values["name"] or new_meta != old_meta or specs_differ:
         sets = {**values, "meta": json.dumps(new_meta), "updated_at": now}
         conn.execute(f"UPDATE {table} SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
                      list(sets.values()) + [row_id])
@@ -3457,8 +3857,8 @@ def upsert_function_row(conn, table, row_id, values, now):
 
 
 def sync_picture_helpers(cfg, llama_args):
-    """Installs or updates the pictures filter and the archive tool, and
-    offers the tool in the Qwen4 presets once."""
+    """Installs or updates the pictures filter, the archive tool and image
+    search, and offers the tools in the Qwen4 presets once."""
     path = db_path(cfg)
     if not path.exists():
         return
@@ -3467,7 +3867,8 @@ def sync_picture_helpers(cfg, llama_args):
     filter_source = (PICTURES_FILTER_SOURCE.replace("__VERSION__", str(PICTURES_FILTER_VERSION))
                      .replace("__READ_MP__", repr(image_read_megapixels(llama_args)))
                      .replace("__MODELS__", json.dumps(limits))
-                     .replace("__TOOL_ID__", ARCHIVE_TOOL_ID).replace("__TOOL_FUNCTION__", ARCHIVE_TOOL_FUNCTION))
+                     .replace("__TOOL_ID__", ARCHIVE_TOOL_ID).replace("__TOOL_FUNCTION__", ARCHIVE_TOOL_FUNCTION)
+                     .replace("__IMAGE_SEARCH_ID__", IMAGE_SEARCH_TOOL_ID))
     tool_source = (ARCHIVE_TOOL_SOURCE.replace("__VERSION__", str(ARCHIVE_TOOL_VERSION))
                    .replace("__LLAMA_URL__", f"http://127.0.0.1:{cfg['llama_port']}/v1/chat/completions")
                    .replace("__MODELS__", json.dumps(sampling))
@@ -3531,6 +3932,28 @@ def sync_picture_helpers(cfg, llama_args):
         log(f"[launcher] Could not add the archive tool: {exc}")
         return
 
+    image_tool, offer = None, [(ARCHIVE_TOOL_ID, "qwen4_archive_tool"), (IMAGE_SEARCH_TOOL_ID, "qwen4_image_search")]
+    try:
+        with sqlite3.connect(str(path), timeout=10) as conn:
+            image_tool = upsert_function_row(conn, "tool", IMAGE_SEARCH_TOOL_ID, {
+                "name": IMAGE_SEARCH_TOOL_TITLE,
+                "content": IMAGE_SEARCH_TOOL_SOURCE.replace("__VERSION__", str(IMAGE_SEARCH_TOOL_VERSION)),
+                "specs": json.dumps(IMAGE_SEARCH_TOOL_SPECS),
+                "meta": json.dumps(meta(IMAGE_SEARCH_TOOL_TITLE, "Finds pictures on the web with your SearXNG and"
+                                        " shows them in the chat, while Web Search is switched on.",
+                                        IMAGE_SEARCH_TOOL_VERSION))}, now)
+            if image_tool == "added":
+                conn.execute("INSERT INTO access_grant (id, resource_type, resource_id, principal_type,"
+                             " principal_id, permission, created_at) VALUES (?, 'tool', ?, 'user', '*', 'read', ?)",
+                             (str(uuid.uuid4()), IMAGE_SEARCH_TOOL_ID, now))
+            conn.commit()
+        if image_tool == "added":
+            log("[launcher] Added image search: with Web Search on, ask Qwen4 to find pictures of something"
+                " (it uses the SearXNG set in Admin Panel > Settings > Web Search).")
+    except sqlite3.Error as exc:
+        log(f"[launcher] Could not add the image search tool: {exc}")
+        offer.pop()
+
     try:
         with sqlite3.connect(str(path), timeout=10) as conn:
             # Offered in each preset once; a preset it was taken out of stays without it.
@@ -3539,17 +3962,22 @@ def sync_picture_helpers(cfg, llama_args):
                 if not found:
                     continue
                 preset = json_dict(found[0])
-                if preset.get("qwen4_archive_tool"):
-                    continue
                 tools = [t for t in preset.get("toolIds") or [] if isinstance(t, str)]
-                if ARCHIVE_TOOL_ID not in tools:
-                    tools.append(ARCHIVE_TOOL_ID)
-                preset.update(toolIds=tools, qwen4_archive_tool=True)
-                conn.execute("UPDATE model SET meta = ?, updated_at = ? WHERE id = ?",
-                             (json.dumps(preset), now, model_id))
+                changed = False
+                for tool_id, marker in offer:
+                    if preset.get(marker):
+                        continue
+                    if tool_id not in tools:
+                        tools.append(tool_id)
+                    preset[marker] = True
+                    changed = True
+                if changed:
+                    preset["toolIds"] = tools
+                    conn.execute("UPDATE model SET meta = ?, updated_at = ? WHERE id = ?",
+                                 (json.dumps(preset), now, model_id))
             conn.commit()
     except sqlite3.Error as exc:
-        log(f"[launcher] Could not add the archive tool to the presets: {exc}")
+        log(f"[launcher] Could not add the archive and image search tools to the presets: {exc}")
 
 
 def with_image_room(args, reserve_mb):

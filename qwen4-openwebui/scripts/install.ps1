@@ -35,6 +35,7 @@
     .\install.ps1 -ExtraModels medgemma-abliterated  # MedGemma 2 without refusals
     .\install.ps1 -ExtraModels +qwen4-heretic  # add Qwen4 Heretic v3 to the extra models you have
     .\install.ps1 -QwenModel heretic        # make Heretic v3 the main Qwen4 instead
+    .\install.ps1 -SearxngUrl https://search.example.com  # Web Search and image search with your SearXNG
 #>
 [CmdletBinding()]
 param(
@@ -153,6 +154,12 @@ param(
     # -NoLanFetch: the public web only. -LanFetch: back on. Remembered.
     [switch]$NoLanFetch,
     [switch]$LanFetch,
+
+    # Your own SearXNG (such as https://search.example.com) for Web Search and
+    # image search in Open WebUI, instead of DuckDuckGo. 'none': back to
+    # DuckDuckGo. Remembered.
+    [ValidatePattern('^$|^(?i:none)$|^(?i:https?://)?[^\s/?#:]+(:\d+)?(/\S*)?$')]
+    [string]$SearxngUrl = '',
 
     # Newest llama.cpp and Open WebUI (within the chosen line); keeps the
     # model, chats, account and settings.
@@ -1791,6 +1798,7 @@ if ($null -eq $UseImages) {
     }
 }
 $UseLanFetch = if ($NoLanFetch) { $false } elseif ($LanFetch) { $true } elseif ($null -ne (Get-SavedSetting 'lan_fetch')) { [bool](Get-SavedSetting 'lan_fetch') } else { $true }
+$UseSearxng = if ($SearxngUrl -eq 'none') { '' } elseif ($SearxngUrl) { $SearxngUrl.Trim() } else { [string](Get-SavedSetting 'searxng_url') }
 $SavedExtras = Get-SavedSetting 'extra_models'
 if ($ExtraModels) {
     $ExtraKeys = @(ConvertTo-ExtraList $ExtraModels)
@@ -2027,6 +2035,7 @@ $config = [ordered]@{
     open_browser = $DoOpenBrowser
     lan_fetch    = $UseLanFetch
 }
+if ($UseSearxng) { $config['searxng_url'] = $UseSearxng }
 if ($extraCfg.Count -gt 0) { $config['extra_models'] = @($extraCfg) }
 if ($imagesCfg) { $config['images'] = $imagesCfg }
 Write-Utf8NoBom $ConfigPath ($config | ConvertTo-Json -Depth 6)
@@ -2094,6 +2103,7 @@ $stateOut = [ordered]@{
     extra_models      = ($ExtraKeys -join ',')
     extra_files       = $ExtraFiles
     lan_fetch         = $UseLanFetch
+    searxng_url       = $UseSearxng
     model             = [ordered]@{
         file           = $model.File
         parts          = $partNames
