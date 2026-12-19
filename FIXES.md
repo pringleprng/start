@@ -9,8 +9,8 @@ git log --oneline --grep='^\[DumbTube\]'          # all DumbTube commits
 grep -rn "\[DumbTube\]" --include=*.java .         # every hook inside upstream files
 ```
 
-**Base:** all changes were last applied to upstream release **32.99** (a SmartTube beta tag, upstream
-commit `c056940aa`, 2026-12-17, versionCode 2489; it includes the stable release 32.97s of 2026-12-13;
+**Base:** all changes were last applied to upstream release **32.99s** (stable; the same commit as the
+32.99 beta, `c056940aa`, 2026-12-17, versionCode 2489; it includes the stable release 32.97s of 2026-12-13;
 before that 32.93+, 32.87+, 32.86+, 32.85, 32.83, 32.80s). The exact base is always the newest
 non-`[DumbTube]` commit: `git log -1 --invert-grep --grep='^\[DumbTube\]'`. Update the "Last applied to" column after each
 upstream merge (see [UPDATING.md](UPDATING.md)).
