@@ -651,9 +651,11 @@ def launch(cfg, extra_args, open_browser, images=False):
 
 
 # ---------------------------------------------------------------------------
-# Image generation: ComfyUI with Z-Image Turbo (optional, START-WITH-IMAGES.bat)
+# Image generation: ComfyUI with Z-Image Turbo (optional; START.bat starts it,
+# START-WITHOUT-IMAGES.bat does not)
 # ---------------------------------------------------------------------------
 IMAGE_CONNECTION_ID = "qwen4-comfyui"
+DEFAULT_PICTURE_SIZE = "1536x1536"  # the installer's -PictureSize
 IMAGE_MODEL_NAME = "Z-Image Turbo"
 # The picture models the installer offers (-ImageModel). When the installer
 # switches between them, the launcher updates the stored workflow to match.
@@ -695,6 +697,11 @@ IMAGE_WORKFLOW_NODES = [
 ]
 
 
+def picture_size(img):
+    size = str((img or {}).get("size") or "")
+    return size if re.fullmatch(r"\d{3,4}x\d{3,4}", size) else DEFAULT_PICTURE_SIZE
+
+
 def image_connection(cfg):
     """The ComfyUI connection in the shape Open WebUI 0.14 stores it
     (utils/images/connections.py, normalize_image_connection)."""
@@ -712,7 +719,7 @@ def image_connection(cfg):
             "access_grants": PUBLIC,
             "auth_type": "none",
             "headers": {},
-            "size": "1024x1024",
+            "size": picture_size(img),
             "edit_size": "",
             "steps": 8,
             "api_version": "",
@@ -953,7 +960,7 @@ author: Qwen4 launcher
 description: Adds the LoRA __NAME__ to pictures in chats where this switch is on.
 version: __VERSION__
 """
-# Made by START-WITH-IMAGES.bat for comfyui\models\loras\__NAME__ and removed
+# Made by START.bat for comfyui\models\loras\__NAME__ and removed
 # when that file is deleted. Changes to this code are replaced at the next start.
 import copy
 import hashlib
@@ -986,7 +993,7 @@ class Filter:
         on_in_new_chats: bool = Field(
             default=False,
             description="Start new chats with this switch on, in every Qwen4 preset. Applied within a few "
-                        "seconds while START-WITH-IMAGES.bat runs; then reload the page.")
+                        "seconds while START.bat runs with pictures; then reload the page.")
 
     def __init__(self):
         self.valves = self.Valves()
@@ -1184,7 +1191,7 @@ def watch_state(cfg):
 
 def sync_lora_switches(cfg, enabled):
     """Makes Open WebUI's LoRA switches match the files in comfyui\\models\\loras
-    (enabled: START-WITH-IMAGES.bat), or hides them all (START.bat). Returns
+    (enabled: START.bat), or hides them all (START-WITHOUT-IMAGES.bat). Returns
     how many switches are shown."""
     path, img = db_path(cfg), cfg.get("images")
     if not img or not path.exists():
@@ -1238,7 +1245,7 @@ def sync_lora_switches(cfg, enabled):
                     active = True
                 else:
                     # Turned off under Settings > Functions: stays off. Hidden by
-                    # START.bat: back on.
+                    # Pictures on again: back on.
                     active = row["active"] or bool(row["meta"].get("qwen4_hidden"))
                     meta = {**row["meta"], "description": description, "manifest": manifest, "toggle": True,
                             "qwen4_lora_file": file.name}
@@ -1266,7 +1273,7 @@ def sync_lora_switches(cfg, enabled):
                     conn.execute("DELETE FROM function_history WHERE function_id = ?", (row["id"],))
                     start_off.add(row["id"])
                     removed.append(row["meta"]["qwen4_lora_file"])
-                elif row["active"]:  # START.bat: no pictures, so no switches
+                elif row["active"]:  # START-WITHOUT-IMAGES.bat: no pictures, so no switches
                     row["meta"]["qwen4_hidden"] = True
                     conn.execute("UPDATE function SET is_active = 0, meta = ?, updated_at = ? WHERE id = ?",
                                  (json.dumps(row["meta"]), now, row["id"]))
@@ -1330,8 +1337,8 @@ def switch_picture_model(workflow_text, img):
 
 
 def sync_image_connection(cfg, enabled):
-    """Turns our ComfyUI connection in Open WebUI on (START-WITH-IMAGES.bat)
-    or off (START.bat), adding it the first time. Other image connections and
+    """Turns our ComfyUI connection in Open WebUI on (START.bat) or off
+    (START-WITHOUT-IMAGES.bat), adding it the first time. Other image connections and
     your own changes to this one (size, steps, workflow) are left alone, except
     that a workflow loading one of the installer's picture models is switched
     to the one config.json names. Also syncs the other picture models and the
@@ -1339,6 +1346,12 @@ def sync_image_connection(cfg, enabled):
     path = db_path(cfg)
     if not path.exists():
         return 0, 0
+    size_marker = Path(cfg["data_dir"]) / "qwen4-picture-size.txt"
+    try:
+        size_seen = size_marker.read_text(encoding="ascii").strip() or None
+    except (OSError, ValueError):
+        size_seen = None
+    size_applied = None
     try:
         with sqlite3.connect(str(path), timeout=10) as conn:
             def get(key):
@@ -1361,9 +1374,22 @@ def sync_image_connection(cfg, enabled):
                 connections = []
             ours = next((c for c in connections if isinstance(c, dict) and c.get("id") == IMAGE_CONNECTION_ID), None)
             if enabled:
+                want = picture_size(cfg["images"])
                 if ours is None:
                     connections.append(image_connection(cfg))
+                    size_applied = want
                 else:
+                    # The picture size: the installer's (-PictureSize), once; a size you
+                    # set in Open WebUI afterwards is kept.
+                    current = (ours.get("config") or {}).get("size")
+                    if (size_seen is None and current in (None, "", "1024x1024")) or \
+                            (size_seen is not None and size_seen != want and current != want):
+                        for c in connections:
+                            if c is ours or is_picture_connection(c):
+                                c.setdefault("config", {})["size"] = want
+                        log(f"[launcher] Pictures are now made at {want} pixels"
+                            " (INSTALL-or-change-settings.bat -PictureSize 2048x2048 changes it).")
+                    size_applied = want
                     ours["url"] = image_connection(cfg)["url"]
                     ours.setdefault("config", {})["enable"] = True
                     workflow = switch_picture_model(ours["config"].get("workflow"), cfg["images"])
@@ -1389,6 +1415,11 @@ def sync_image_connection(cfg, enabled):
                                if isinstance(c, dict) and not any(c is m for m in mine)):
                         put("image_generation.enable", False)
             conn.commit()
+        if size_applied and size_applied != size_seen:
+            try:
+                size_marker.write_text(size_applied, encoding="ascii")
+            except OSError:
+                pass
     except sqlite3.Error as exc:
         log(f"[launcher] Could not update Open WebUI's image settings: {exc}")
     pictures = sync_picture_models(cfg) if enabled else 0
@@ -1404,13 +1435,15 @@ def is_lora_connection(connection):
 # ---------------------------------------------------------------------------
 # Pictures in chats. Open WebUI puts every picture of a chat, at full size,
 # into every request, and llama-server refuses requests over 100 MB (HTTP
-# 413). The filter below sends pictures unchanged while a request fits; only
-# when one would not, it scales the oldest pictures down to the size Qwen4
-# reads anyway (llama.cpp scales every picture to at most --image-max-tokens).
-# It also keeps archives out of Open WebUI's document search, for the tool.
+# 413). The filter below sends pictures unchanged while a request fits. Only
+# when one would not, it goes through the oldest pictures: first scaled to the
+# size Qwen4 reads anyway (llama.cpp scales every picture to at most
+# --image-max-tokens) and saved as a high-quality JPEG, then at lower JPEG
+# quality, and as a last resort the oldest are left out, so the request is
+# never refused. It also keeps archives out of Open WebUI's document search.
 
 PICTURES_FILTER_ID = "qwen4_pictures"
-PICTURES_FILTER_VERSION = 1
+PICTURES_FILTER_VERSION = 2
 PICTURES_FILTER_TITLE = "Pictures and archives for Qwen4"
 PICTURES_FILTER_SOURCE = r'''"""
 title: Pictures and archives for Qwen4
@@ -1423,9 +1456,11 @@ version: __VERSION__
 import asyncio
 import base64
 import hashlib
+import html
 import io
 import json
 import math
+import re
 import threading
 from collections import OrderedDict
 
@@ -1434,11 +1469,45 @@ from pydantic import BaseModel, Field
 ARCHIVE_ENDINGS = (".zip", ".cbz", ".rar", ".cbr", ".7z", ".cb7", ".tar", ".cbt", ".tgz", ".tar.gz", ".tbz",
                    ".tbz2", ".tar.bz2", ".txz", ".tar.xz", ".tzst", ".tar.zst")
 LEFT_OUT = "[An earlier picture was left out here to keep the chat within Qwen4's limits.]"
+CONTEXT = __CONTEXT__  # Qwen4's memory for a chat, in tokens (llama-server -c, --parallel)
+MIN_TOKENS, MAX_TOKENS = __MIN_TOKENS__, __MAX_TOKENS__  # tokens per picture (--image-min/max-tokens)
+TOOL_ID, TOOL_FUNCTION = "__TOOL_ID__", "__TOOL_FUNCTION__"
+HANDED = ("[{n} pictures are attached to this message: more than Qwen4 can look at in one go. To do what the"
+          " user asks with them, call the {tool} tool with the user's instruction and source \"attached"
+          " pictures\"; it reads every picture one at a time.]")
+PASSED = ("[{n} pictures were attached here: more than Qwen4 can look at in one go. The {tool} tool (source"
+          " \"attached pictures\") reads them one at a time.]")
+TOO_MANY = ("[{n} more pictures were attached here but left out: more than Qwen4 can look at in one go. Tell the"
+            " user that the \"Pictures in archives and folders\" tool (under +) reads any number of pictures"
+            " one at a time.]")
+EARLIER_OUT = "[{n} pictures were attached here; they are left out now to keep the chat within Qwen4's memory.]"
+REMOVED = {"type": "text", "text": ""}
 
 
 def file_name(item):
     inner = item.get("file") if isinstance(item.get("file"), dict) else {}
     return str(item.get("name") or inner.get("filename") or (inner.get("meta") or {}).get("name") or "")
+
+
+def picture_names(message):
+    """The file names of a message's pictures: from its file list, or from the
+    <attached_files> list Open WebUI adds to its text."""
+    names = []
+    for item in message.get("files") or [] if isinstance(message, dict) else []:
+        if isinstance(item, dict) and (str(item.get("content_type") or "").startswith("image/")
+                                       or item.get("type") == "image"):
+            names.append(file_name(item) or str(item.get("url") or "").rsplit("/", 1)[-1])
+    if names:
+        return names
+    content = message.get("content") if isinstance(message, dict) else None
+    for part in content if isinstance(content, list) else []:
+        if isinstance(part, dict) and part.get("type") == "text":
+            for tag in re.findall(r"<file\b[^>]*>", part.get("text") or ""):
+                kind = re.search(r'content_type="([^"]*)"', tag)
+                name = re.search(r'name="([^"]*)"', tag)
+                if kind and kind.group(1).startswith("image/") and name:
+                    names.append(html.unescape(name.group(1)))
+    return names
 
 
 class Filter:
@@ -1447,7 +1516,8 @@ class Filter:
         request_limit_mb: float = Field(
             default=95.0, ge=10.0, le=100.0,
             description="llama-server refuses requests over 100 MB. Pictures are sent unchanged while a request"
-                        " stays under this; above it, the oldest are scaled down to the size Qwen4 reads.")
+                        " stays under this; above it, the oldest are made smaller (and left out if nothing else"
+                        " helps).")
         read_megapixels: float = Field(
             default=__READ_MP__, ge=0.3, le=50.0,
             description="The size Qwen4 reads each picture at (llama.cpp scales pictures to this anyway)."
@@ -1456,6 +1526,10 @@ class Filter:
             default=True,
             description="Turn photos the phone saved sideways (an EXIF rotation tag) upright, at full size."
                         " llama.cpp ignores the tag, so Qwen4 would see them sideways.")
+        answer_room: int = Field(
+            default=20000, ge=1000, le=200000,
+            description="Tokens of Qwen4's memory kept free for thinking and the answer. Pictures past the rest"
+                        " are left out, oldest first; a message with more than fit goes to the archive tool.")
         keep_pictures: int = Field(
             default=0, ge=0, le=10000,
             description="0 sends every picture of the chat. A number sends only that many of the most recent"
@@ -1464,15 +1538,27 @@ class Filter:
     def __init__(self):
         self.valves = self.Valves()
         self._cache = OrderedDict()
+        self._cache_chars = 0
         self._lock = threading.Lock()
+
+    def _remember(self, key, value):
+        """Converted pictures and picture sizes, up to about 500 MB."""
+        with self._lock:
+            old = self._cache.pop(key, None)
+            self._cache_chars -= len(old) if isinstance(old, str) else 0
+            self._cache[key] = value
+            self._cache_chars += len(value) if isinstance(value, str) else 0
+            while len(self._cache) > 1 and (self._cache_chars > 500_000_000 or len(self._cache) > 20000):
+                _, gone = self._cache.popitem(last=False)
+                self._cache_chars -= len(gone) if isinstance(gone, str) else 0
 
     async def inlet(self, body: dict, __metadata__: dict = None) -> dict:
         self._move_archives(body, __metadata__)
-        return await asyncio.to_thread(self._apply, body)
+        return await asyncio.to_thread(self._apply, body, __metadata__)
 
-    async def request(self, body: dict) -> dict:
+    async def request(self, body: dict, __metadata__: dict = None) -> dict:
         # Every call to the model, also the ones after a tool call.
-        return await asyncio.to_thread(self._apply, body)
+        return await asyncio.to_thread(self._apply, body, __metadata__)
 
     def _move_archives(self, body, metadata):
         """Archives are not documents: Open WebUI would search their bytes as
@@ -1495,14 +1581,16 @@ class Filter:
         if archives:
             metadata["qwen4_archives"] = archives
 
-    def _apply(self, body):
-        parts = []
-        for message in body.get("messages") or []:
+    def _apply(self, body, metadata=None):
+        messages = body.get("messages") or []
+        self._name_pictures(messages, metadata)
+        parts = []  # (message number, content, index)
+        for m, message in enumerate(messages):
             content = message.get("content") if isinstance(message, dict) else None
             if isinstance(content, list):
                 for i, part in enumerate(content):
                     if isinstance(part, dict) and part.get("type") in ("image_url", "input_image"):
-                        parts.append((content, i))
+                        parts.append((m, content, i))
         if not parts:
             return body
         keep = int(self.valves.keep_pictures)
@@ -1510,25 +1598,186 @@ class Filter:
         if keep and len(parts) > keep:
             step = max(1, keep // 2)  # in steps, so llama.cpp can reuse the start of the chat for a while
             drop = ((len(parts) - keep - 1) // step + 1) * step
-        for n, (content, i) in enumerate(parts[:drop]):
+        for _, content, i in parts[:drop]:
             content[i] = {"type": "text", "text": LEFT_OUT}
-        parts = parts[drop:]
+        parts = self._fit_memory(body, messages, parts[drop:], metadata)
         if self.valves.upright_photos:
             for content, i in parts:
-                self._set(content, i, self._convert(self._url(content[i]), shrink=False))
+                self._set(content, i, self._convert(self._url(content[i]), "upright"))
         sizes = [len(self._url(content[i]) or "") for content, i in parts]
-        rest = len(json.dumps(body.get("messages") or [], default=str)) - sum(sizes)
+        rest = len(json.dumps(messages, default=str)) - sum(sizes)
         limit = int(float(self.valves.request_limit_mb) * 1_000_000) - 300_000  # tools and settings
-        total = rest + sum(sizes)
-        for n, (content, i) in enumerate(parts):  # oldest first
-            if total <= limit:
-                break
-            url = self._url(content[i])
-            small = self._convert(url, shrink=True)
-            if small != url:
-                total -= len(url) - len(small)
-                self._set(content, i, small)
+        total = before = rest + sum(sizes)
+        if total > limit:
+            done = {"made smaller without visible change": 0, "sent at lower JPEG quality": 0, "left out": 0}
+            # Oldest first: 1) the size Qwen4 reads anyway, as a high-quality JPEG,
+            # 2) the same at lower JPEG quality, 3) as a last resort, leave the oldest out.
+            for mode, label in (("read", "made smaller without visible change"),
+                                ("squeeze", "sent at lower JPEG quality")):
+                for content, i in parts:
+                    if total <= limit:
+                        break
+                    url = self._url(content[i])
+                    small = self._convert(url, mode)
+                    if url and small and len(small) < len(url):
+                        total -= len(url) - len(small)
+                        self._set(content, i, small)
+                        done[label] += 1
+            for content, i in parts:
+                if total <= limit:
+                    break
+                if content[i].get("type") == "text":
+                    continue
+                total -= len(self._url(content[i]) or "") - len(LEFT_OUT)
+                content[i] = {"type": "text", "text": LEFT_OUT}
+                done["left out"] += 1
+            what = ", ".join(f"{n} {label}" for label, n in done.items() if n)
+            print(f"[qwen4 pictures] {len(parts)} pictures made the request {before / 1e6:.0f} MB (limit"
+                  f" {limit / 1e6:.0f} MB): {what or 'nothing could be made smaller'}; now {total / 1e6:.0f} MB.")
+        self._tidy(messages)
         return body
+
+    def _fit_memory(self, body, messages, parts, metadata):
+        """Keeps the pictures within Qwen4's memory (its context). A message with
+        more pictures than fit at all goes to the archive tool, which reads them
+        one at a time; otherwise the oldest pictures of earlier messages are left
+        out. Returns the pictures still sent, as (content, index)."""
+        last_user = max((m for m, msg in enumerate(messages) if isinstance(msg, dict) and msg.get("role") == "user"),
+                        default=-1)
+        answered = any(isinstance(msg, dict) and msg.get("role") in ("assistant", "tool")
+                       for msg in messages[last_user + 1:])
+        tool_ids = body.get("tool_ids") or (metadata or {}).get("tool_ids") or []
+        tool_on = TOOL_ID in tool_ids
+        cost = {}
+        chars = 0
+        for m, content, i in parts:
+            url = self._url(content[i]) or ""
+            chars += len(url)
+            cost[(id(content), i)] = self._tokens(url)
+        text_tokens = max(0, len(json.dumps(messages, default=str)) - chars) // 3
+        budget = CONTEXT - int(self.valves.answer_room) - text_tokens
+        groups = {}
+        for part in parts:
+            groups.setdefault(part[0], []).append(part)
+        kept, handed, cut = [], 0, 0
+        for m, group in groups.items():
+            need = sum(cost[(id(c), i)] for _, c, i in group)
+            if need <= budget or messages[m].get("role") != "user":
+                kept += group
+                continue
+            if metadata is not None:  # the latest such message wins
+                names = picture_names(messages[m])
+                if len(names) != len(group):
+                    names = [""] * len(group)
+                metadata["qwen4_pictures"] = [{"name": name, "url": self._url(c[i])}
+                                              for name, (_, c, i) in zip(names, group)]
+            if tool_on:
+                note = (HANDED if m == last_user and not answered else PASSED).format(n=len(group), tool=TOOL_FUNCTION)
+                first = 0
+                handed += len(group)
+            elif m == last_user:
+                room, first = budget, 0
+                for _, c, i in group:
+                    if cost[(id(c), i)] > room:
+                        break
+                    room -= cost[(id(c), i)]
+                    first += 1
+                kept += group[:first]
+                note = TOO_MANY.format(n=len(group) - first)
+                cut += len(group) - first
+            else:
+                note, first = EARLIER_OUT.format(n=len(group)), 0
+                cut += len(group)
+            for n, (_, c, i) in enumerate(group[first:]):
+                c[i] = {"type": "text", "text": note} if n == 0 else REMOVED
+        total = sum(cost[(id(c), i)] for _, c, i in kept)
+        order = [p for p in kept if p[0] != last_user] + [p for p in kept if p[0] == last_user]
+        out = set()
+        for m, c, i in order:
+            if total <= budget:
+                break
+            c[i] = {"type": "text", "text": LEFT_OUT}
+            total -= cost[(id(c), i)]
+            out.add((id(c), i))
+        if handed or cut or out:
+            what = [f"{handed} passed to the archive tool" if handed else "",
+                    f"{cut} left out (switch on the archive tool to read them all)" if cut else "",
+                    f"{len(out)} of the oldest left out" if out else ""]
+            print(f"[qwen4 pictures] {len(parts)} pictures need about {sum(cost.values())} tokens and"
+                  f" {max(budget, 0)} fit in Qwen4's memory: {', '.join(w for w in what if w)}.")
+        return [(c, i) for _, c, i in kept if (id(c), i) not in out]
+
+    @staticmethod
+    def _name_pictures(messages, metadata):
+        """Open WebUI lists the attached files in the message after the inlet:
+        the pictures handed to the tool get their file names from it."""
+        pictures = (metadata or {}).get("qwen4_pictures")
+        if not pictures or any(p.get("name") for p in pictures):
+            return
+        for message in reversed(messages):
+            content = message.get("content") if isinstance(message, dict) else None
+            if isinstance(content, list) and any(
+                    isinstance(p, dict) and re.match(r"\[\d+ pictures (are attached to this message|were attached here):",
+                                                     str(p.get("text") or "")) for p in content):
+                names = picture_names(message)
+                if len(names) == len(pictures):
+                    for picture, name in zip(pictures, names):
+                        picture["name"] = name
+                return
+
+    def _tokens(self, url):
+        """About how many tokens llama.cpp turns this picture into."""
+        size = self._size(url)
+        if not size:
+            return MAX_TOKENS + 2
+        return int(min(max(size[0] * size[1] / 1024, MIN_TOKENS), MAX_TOKENS)) + 2
+
+    def _size(self, url):
+        if not url or not url.startswith("data:") or ";base64," not in url[:200]:
+            return None
+        key = (hashlib.sha1(url.encode()).hexdigest(), "size")
+        with self._lock:
+            if key in self._cache:
+                self._cache.move_to_end(key)
+                return self._cache[key]
+        size = None
+        try:
+            from PIL import Image
+
+            data = url.split(",", 1)[1]
+            for chunk in (data[:400_000], data):  # the start is enough for most pictures
+                try:
+                    raw = base64.b64decode(chunk[: len(chunk) // 4 * 4])
+                    with self._lock:
+                        saved, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, None
+                        try:
+                            size = Image.open(io.BytesIO(raw)).size
+                        finally:
+                            Image.MAX_IMAGE_PIXELS = saved
+                    break
+                except Exception:
+                    continue
+        except Exception:
+            size = None
+        self._remember(key, size)
+        return size
+
+    @staticmethod
+    def _tidy(messages):
+        """Takes out the emptied places, and repeats of the same note."""
+        for message in messages:
+            content = message.get("content") if isinstance(message, dict) else None
+            if not isinstance(content, list):
+                continue
+            tidy = []
+            for part in content:
+                if part is REMOVED:
+                    continue
+                if tidy and isinstance(part, dict) and part.get("text") == LEFT_OUT and tidy[-1] == part:
+                    continue
+                tidy.append(part)
+            if len(tidy) != len(content):
+                content[:] = tidy
 
     @staticmethod
     def _url(part):
@@ -1545,29 +1794,46 @@ class Filter:
         if (value.get("url") if isinstance(value, dict) else value) != url:
             content[i] = {**part, "image_url": {**value, "url": url} if isinstance(value, dict) else url}
 
-    def _convert(self, url, shrink):
-        if not url or not url.startswith("data:image/") or ";base64," not in url[:100]:
+    def _convert(self, url, mode):
+        """mode: "upright" turns sideways photos upright at full size; "read"
+        scales to the size Qwen4 reads (as JPEG); "squeeze" does that at lower
+        quality."""
+        if not url or not url.startswith("data:") or ";base64," not in url[:200]:
             return url
-        key = (hashlib.sha1(url.encode()).hexdigest(), shrink, float(self.valves.read_megapixels))
+        key = (hashlib.sha1(url.encode()).hexdigest(), mode, float(self.valves.read_megapixels))
         with self._lock:
             if key in self._cache:
                 self._cache.move_to_end(key)
-                return self._cache[key]
-        result = url
+                return self._cache[key] or url  # None: unchanged
+        result = None
         try:
             from PIL import Image, ImageOps
 
             raw = base64.b64decode(url.split(",", 1)[1])
-            image = Image.open(io.BytesIO(raw))
-            width, height = image.size
+            with self._lock:  # long webtoon strips and big scans are over Pillow's usual pixel limit
+                saved, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, 2_000_000_000
+                try:
+                    image = Image.open(io.BytesIO(raw))
+                    width, height = image.size
+                finally:
+                    Image.MAX_IMAGE_PIXELS = saved
             sideways = image.format == "JPEG" and image.getexif().get(0x0112, 1) not in (0, 1)
             limit = int(float(self.valves.read_megapixels) * 1_000_000)
-            smaller = shrink and width * height > limit * 1.05
-            if sideways or smaller:
-                scale = math.sqrt(limit / (width * height)) if smaller else 1.0
+            smaller = mode != "upright" and width * height > limit * 1.05
+            # PNG, WebP and the like as a high-quality JPEG is often far smaller and looks the same.
+            if sideways or smaller or mode == "squeeze" or (mode == "read" and image.format != "JPEG"):
                 if smaller and image.format == "JPEG":
+                    scale = math.sqrt(limit / (width * height))
                     image.draft("RGB", (int(width * scale), int(height * scale)))  # faster for big photos
+                with self._lock:
+                    saved, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, 2_000_000_000
+                    try:
+                        image.load()
+                    finally:
+                        Image.MAX_IMAGE_PIXELS = saved
                 image = ImageOps.exif_transpose(image)
+                if getattr(image, "is_animated", False):
+                    image.seek(0)
                 if smaller:
                     width, height = image.size
                     scale = math.sqrt(limit / (width * height))
@@ -1581,20 +1847,20 @@ class Filter:
                 elif image.mode != "RGB":
                     image = image.convert("RGB")
                 out = io.BytesIO()
-                image.save(out, "JPEG", quality=95 if not smaller else 92, subsampling=0)
+                quality = {"upright": 95, "read": 92, "squeeze": 75}[mode]
+                image.save(out, "JPEG", quality=quality, subsampling=0 if quality > 80 else 2)
                 result = "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii")
-        except Exception as exc:  # not a picture Pillow can read: send it as it is
-            print(f"[qwen4 pictures] left a picture unchanged: {exc}")
-        with self._lock:
-            self._cache[key] = result
-            while len(self._cache) > 40:
-                self._cache.popitem(last=False)
-        return result
+        except Exception as exc:  # not a picture Pillow can read: sent as it is, or left out if too big
+            print(f"[qwen4 pictures] could not read a picture ({len(url) / 1e6:.1f} MB): {exc}")
+            for other in ("upright", "read", "squeeze"):
+                self._remember((key[0], other, key[2]), None)
+        self._remember(key, result)
+        return result or url
 '''
 
 
 ARCHIVE_TOOL_ID = "qwen4_archive_pictures"
-ARCHIVE_TOOL_VERSION = 1
+ARCHIVE_TOOL_VERSION = 2
 ARCHIVE_TOOL_TITLE = "Pictures in archives and folders"
 ARCHIVE_TOOL_FUNCTION = "read_pictures_in_archive"
 ARCHIVE_TOOL_SOURCE = r'''"""
@@ -1672,9 +1938,9 @@ class Tools:
         __event_emitter__=None,
     ) -> str:
         """
-        Opens an archive attached to the chat (zip, rar, 7z, tar, cbz, cbr) or a folder or archive on this PC, and handles every picture in it one at a time with your own vision, following the instruction. Use it whenever the user asks to translate, transcribe, describe or check all the pictures in an archive, a zip or a folder. Each picture's result is shown to the user as it is done. Afterwards, don't repeat the results: say in a sentence or two what was done and offer help.
+        Opens an archive attached to the chat (zip, rar, 7z, tar, cbz, cbr), a folder or archive on this PC, or the many pictures attached to a message, and handles every picture one at a time with your own vision, following the instruction. Use it whenever the user asks to translate, transcribe, describe or check all the pictures in an archive, a zip or a folder, or when a note says there are more pictures attached than you can look at in one go. Each picture's result is shown to the user as it is done. Afterwards, don't repeat the results: say in a sentence or two what was done and offer help.
         :param instruction: What to do with each picture, in the user's words, e.g. "Transcribe all the text and translate it into English".
-        :param source: Optional. The archive's file name in the chat, or a folder or archive path on this PC such as E:\\Manga\\Vol1. Leave empty for the archive attached most recently.
+        :param source: Optional. The archive's file name in the chat, "attached pictures" for the pictures attached to the message, or a folder or archive path on this PC such as E:\\Manga\\Vol1. Leave empty for the archive attached most recently.
         """
         async def status(text, done=False):
             if __event_emitter__:
@@ -1683,7 +1949,9 @@ class Tools:
         user = __user__ or {}
         work = None
         try:
-            found = await self._find_source(source, __metadata__ or {}, __files__ or [], user)
+            loose = self._loose_pictures(source, __metadata__ or {}, __files__ or [])
+            found = (f"{len(loose)} attached pictures", None) if loose else \
+                await self._find_source(source, __metadata__ or {}, __files__ or [], user)
             if isinstance(found, str):
                 await status(found, True)
                 return found
@@ -1691,7 +1959,10 @@ class Tools:
             await status(f"Opening {title}...")
             Path(self.valves.work_folder).mkdir(parents=True, exist_ok=True)
             work = Path(tempfile.mkdtemp(prefix="unpack-", dir=self.valves.work_folder))
-            if path.is_dir():
+            if loose:
+                root = work / "pictures"
+                await asyncio.to_thread(self._write_pictures, loose, root)
+            elif path.is_dir():
                 root = path
             else:
                 error = await asyncio.to_thread(self._unpack, path, work)
@@ -1738,6 +2009,39 @@ class Tools:
         finally:
             if work is not None:
                 shutil.rmtree(work, ignore_errors=True)
+
+    @staticmethod
+    def _loose_pictures(source, metadata, files):
+        """Pictures of a message with more than Qwen4 can look at in one go;
+        the pictures filter puts them in metadata["qwen4_pictures"]."""
+        loose = [p for p in metadata.get("qwen4_pictures") or [] if isinstance(p, dict) and p.get("url")]
+        source = (source or "").strip().strip('"').casefold()
+        if not loose or re.match(r"^([a-z]:[\\/]|\\\\|/|~)", source):
+            return []
+        archives = list(metadata.get("qwen4_archives") or []) + [
+            f for f in files if isinstance(f, dict) and file_name(f).casefold().endswith(ARCHIVE_ENDINGS)]
+        if not archives or "picture" in source or "attached" in source or "image" in source:
+            return loose
+        return []
+
+    @staticmethod
+    def _write_pictures(pictures, root):
+        root.mkdir(parents=True, exist_ok=True)
+        endings = {"jpeg": ".jpg", "jpg": ".jpg", "png": ".png", "webp": ".webp", "gif": ".gif", "bmp": ".bmp",
+                   "tiff": ".tif", "avif": ".avif", "heic": ".heic", "heif": ".heif"}
+        width = len(str(len(pictures)))
+        names = [re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", str(p.get("name") or "")).strip(" .") for p in pictures]
+        # By file name, read in name order (page2 before page10): uploads finish in any
+        # order. Without names, or with repeats, numbered in the order attached.
+        if not all(names) or len({n.casefold() for n in names}) != len(names):
+            names = [""] * len(pictures)
+        for n, (picture, name) in enumerate(zip(pictures, names), 1):
+            head, _, data = picture["url"].partition(",")
+            kind = head[5:].split(";")[0].split("/")[-1].casefold()
+            ending = endings.get(kind, ".png")
+            if name:
+                name = name if name.casefold().endswith(PICTURE_ENDINGS) else name + ending
+            (root / (name or f"Picture {n:0{width}d}{ending}")).write_bytes(base64.b64decode(data))
 
     async def _find_source(self, source, metadata, files, user):
         attached = list(metadata.get("qwen4_archives") or []) + [
@@ -1876,6 +2180,7 @@ class Tools:
         raw = path.read_bytes()
         from PIL import Image, ImageOps
 
+        Image.MAX_IMAGE_PIXELS = max(Image.MAX_IMAGE_PIXELS or 0, 1_000_000_000)  # long webtoon strips
         image = Image.open(io.BytesIO(raw))
         kind = image.format
         sideways = kind == "JPEG" and image.getexif().get(0x0112, 1) not in (0, 1)
@@ -1980,41 +2285,59 @@ class Tools:
             return None
 '''
 # What Open WebUI 0.14 makes of the tool above (its tools/create), stored with it.
-ARCHIVE_TOOL_SPECS = [{'name': 'read_pictures_in_archive',
-  'description': 'Opens an archive attached to the chat (zip, rar, 7z, tar, cbz, cbr) or a folder or archive '
-                 'on this PC, and handles every picture in it one at a time with your own vision, following '
-                 'the instruction. Use it whenever the user asks to translate, transcribe, describe or check '
-                 "all the pictures in an archive, a zip or a folder. Each picture's result is shown to the "
-                 "user as it is done. Afterwards, don't repeat the results: say in a sentence or two what "
-                 'was done and offer help.',
-  'parameters': {'properties': {'instruction': {'description': "What to do with each picture, in the user's "
-                                                               'words, e.g. "Transcribe all the text and '
-                                                               'translate it into English".',
-                                                'type': 'string'},
-                                'source': {'default': '',
-                                           'description': "Optional. The archive's file name in the chat, or "
-                                                          'a folder or archive path on this PC such as '
-                                                          'E:\\Manga\\Vol1. Leave empty for the archive '
-                                                          'attached most recently.',
-                                           'type': 'string'}},
-                 'required': ['instruction'],
-                 'type': 'object'}}]
+ARCHIVE_TOOL_SPECS = [{
+    "name": "read_pictures_in_archive",
+    "description": "Opens an archive attached to the chat (zip, rar, 7z, tar, cbz, cbr), a folder or archive on"
+                   " this PC, or the many pictures attached to a message, and handles every picture one at a time"
+                   " with your own vision, following the instruction. Use it whenever the user asks to translate,"
+                   " transcribe, describe or check all the pictures in an archive, a zip or a folder, or when a"
+                   " note says there are more pictures attached than you can look at in one go. Each picture's"
+                   " result is shown to the user as it is done. Afterwards, don't repeat the results: say in a"
+                   " sentence or two what was done and offer help.",
+    "parameters": {
+        "properties": {
+            "instruction": {"description": "What to do with each picture, in the user's words, e.g. \"Transcribe"
+                                           " all the text and translate it into English\".",
+                            "type": "string"},
+            "source": {"default": "",
+                       "description": "Optional. The archive's file name in the chat, \"attached pictures\" for the"
+                                      " pictures attached to the message, or a folder or archive path on this PC"
+                                      " such as E:\\Manga\\Vol1. Leave empty for the archive attached most"
+                                      " recently.",
+                       "type": "string"},
+        },
+        "required": ["instruction"],
+        "type": "object",
+    },
+}]
+
+
+def int_arg(args, names, default):
+    try:
+        return int(arg_value(list(args or []), names)[1])
+    except (TypeError, ValueError):
+        return default
+
+
+def image_token_limits(args):
+    """Tokens per picture for Qwen4 in llama.cpp: --image-min-tokens and
+    --image-max-tokens (Qwen-VL: 8 and 46x46 if not given)."""
+    low = max(1, int_arg(args, {"--image-min-tokens"}, 8))
+    high = max(1, int_arg(args, {"--image-max-tokens"}, 46 * 46))
+    return min(low, high), high
 
 
 def image_read_megapixels(args):
     """The size llama.cpp scales each picture to for Qwen4: --image-max-tokens
-    tokens (default 46x46) of 32x32 pixels. The last one given counts."""
-    tokens = 46 * 46
-    args = list(args or [])
-    for i, arg in enumerate(args):
-        value = arg.split("=", 1)[1] if arg.startswith("--image-max-tokens=") else \
-            (args[i + 1] if arg == "--image-max-tokens" and i + 1 < len(args) else None)
-        if value is not None:
-            try:
-                tokens = max(1, int(value))
-            except ValueError:
-                pass
-    return round(tokens * 32 * 32 / 1_000_000, 2)
+    tokens of 32x32 pixels."""
+    return round(image_token_limits(args)[1] * 32 * 32 / 1_000_000, 2)
+
+
+def context_per_chat(args):
+    """Qwen4's memory for one chat: -c divided by --parallel."""
+    ctx = int_arg(args, {"-c", "--ctx-size"}, 131072)
+    ctx = ctx if ctx > 0 else 262144  # 0: the model's own length
+    return max(4096, ctx // max(1, int_arg(args, {"-np", "--parallel"}, 1)))
 
 
 def upsert_function_row(conn, table, row_id, values, now):
@@ -2047,8 +2370,12 @@ def sync_picture_helpers(cfg, llama_args):
     if not path.exists():
         return
     root = Path(cfg["root"])
+    low, high = image_token_limits(llama_args)
     filter_source = (PICTURES_FILTER_SOURCE.replace("__VERSION__", str(PICTURES_FILTER_VERSION))
-                     .replace("__READ_MP__", repr(image_read_megapixels(llama_args))))
+                     .replace("__READ_MP__", repr(image_read_megapixels(llama_args)))
+                     .replace("__CONTEXT__", str(context_per_chat(llama_args)))
+                     .replace("__MIN_TOKENS__", str(low)).replace("__MAX_TOKENS__", str(high))
+                     .replace("__TOOL_ID__", ARCHIVE_TOOL_ID).replace("__TOOL_FUNCTION__", ARCHIVE_TOOL_FUNCTION))
     tool_source = (ARCHIVE_TOOL_SOURCE.replace("__VERSION__", str(ARCHIVE_TOOL_VERSION))
                    .replace("__LLAMA_URL__", f"http://127.0.0.1:{cfg['llama_port']}/v1/chat/completions")
                    .replace("__MODEL__", cfg["alias"])
@@ -2062,14 +2389,36 @@ def sync_picture_helpers(cfg, llama_args):
 
     now = int(time.time())
     presets_ids = [cfg["alias"], "qwen4-precise", "qwen4-quick", NO_THINKING_ID]  # not Roleplay
+    # The filter first and on its own, so a problem with the tool can't keep it out.
     try:
         with sqlite3.connect(str(path), timeout=10) as conn:
             done = upsert_function_row(conn, "function", PICTURES_FILTER_ID, {
                 "name": PICTURES_FILTER_TITLE, "type": "filter", "content": filter_source, "is_global": 1,
                 "meta": json.dumps(meta(PICTURES_FILTER_TITLE, "Keeps chats with many pictures working and hands"
                                         " archives to the archive tool.", PICTURES_FILTER_VERSION))}, now)
-            if done == "added":
-                log("[launcher] Added the pictures filter: chats with many pictures no longer fail with HTTP 413.")
+            conn.commit()
+            row = conn.execute("SELECT is_active, is_global, valves FROM function WHERE id = ?",
+                               (PICTURES_FILTER_ID,)).fetchone()
+        if row is None:
+            log("[launcher] Could not add the pictures filter yet (no admin account), so chats with many")
+            log("[launcher] pictures can fail with HTTP 413. It is added at the next start.")
+        elif not row[0] or not row[1]:
+            log("[launcher] The pictures filter is switched off (Settings > Functions), so chats with many")
+            log("[launcher] pictures can fail with HTTP 413. Switch on 'Pictures and archives for Qwen4' there.")
+        else:
+            try:
+                limit = float(json_dict(row[2]).get("request_limit_mb", 95.0))
+            except (TypeError, ValueError):
+                limit = 95.0
+            how = {"added": "added", "updated": f"updated to version {PICTURES_FILTER_VERSION}"}.get(done, "on")
+            log(f"[launcher] Pictures filter {how}: requests to Qwen4 are kept under {limit:g} MB"
+                " (llama-server refuses more with HTTP 413).")
+    except sqlite3.Error as exc:
+        log(f"[launcher] Could not add the pictures filter: {exc}")
+        log("[launcher] Chats with many pictures can fail with HTTP 413 until it is added.")
+
+    try:
+        with sqlite3.connect(str(path), timeout=10) as conn:
             tool_meta = meta(ARCHIVE_TOOL_TITLE, "Reads every picture in an archive or folder one at a time"
                              " and does what you ask with each.", ARCHIVE_TOOL_VERSION)
             done = upsert_function_row(conn, "tool", ARCHIVE_TOOL_ID, {
@@ -2079,8 +2428,16 @@ def sync_picture_helpers(cfg, llama_args):
                 conn.execute("INSERT INTO access_grant (id, resource_type, resource_id, principal_type,"
                              " principal_id, permission, created_at) VALUES (?, 'tool', ?, 'user', '*', 'read', ?)",
                              (str(uuid.uuid4()), ARCHIVE_TOOL_ID, now))
-                log("[launcher] Added the archive tool: attach a zip, rar or 7z of pictures and ask Qwen4 to"
-                    " translate them all.")
+            conn.commit()
+        if done == "added":
+            log("[launcher] Added the archive tool: attach a zip, rar or 7z of pictures and ask Qwen4 to"
+                " translate them all.")
+    except sqlite3.Error as exc:
+        log(f"[launcher] Could not add the archive tool: {exc}")
+        return
+
+    try:
+        with sqlite3.connect(str(path), timeout=10) as conn:
             # Offered in each preset once; a preset it was taken out of stays without it.
             for model_id in presets_ids:
                 found = conn.execute("SELECT meta FROM model WHERE id = ?", (model_id,)).fetchone()
@@ -2097,7 +2454,7 @@ def sync_picture_helpers(cfg, llama_args):
                              (json.dumps(preset), now, model_id))
             conn.commit()
     except sqlite3.Error as exc:
-        log(f"[launcher] Could not add the pictures filter and archive tool: {exc}")
+        log(f"[launcher] Could not add the archive tool to the presets: {exc}")
 
 
 def with_image_room(args, reserve_mb):
@@ -2327,7 +2684,7 @@ def upgrade_presets(cfg):
             " (Workspace > Models > Builtin Tools).")
     if images:
         log(f"[launcher] Image now starts switched on in new chats ({images} Qwen4 preset(s));"
-            " it shows only with START-WITH-IMAGES.bat.")
+            " it shows while image generation runs (START.bat).")
     for name in added:
         log(f"[launcher] New preset: {name}.")
 

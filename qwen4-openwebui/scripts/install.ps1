@@ -18,7 +18,7 @@
     8. Opens Open WebUI to your local network (its own sign-in) with a Windows
        Firewall rule for private networks. llama-server stays on this PC.
     9. Optional (-ImageGen): ComfyUI with Z-Image Turbo for image generation in
-       Open WebUI, started by START-WITH-IMAGES.bat.
+       Open WebUI, started with it by START.bat (START-WITHOUT-IMAGES.bat skips it).
 
 .EXAMPLE
     .\install.ps1                           # normal install
@@ -100,7 +100,7 @@ param(
     [switch]$NoFirewallRule,
 
     # Image generation: ComfyUI with Z-Image Turbo (about 20 GB on disk),
-    # started by START-WITH-IMAGES.bat. -NoImageGen switches it off again
+    # started by START.bat with the rest. -NoImageGen switches it off again
     # (the files stay). Remembered.
     [switch]$ImageGen,
     [switch]$NoImageGen,
@@ -111,10 +111,15 @@ param(
     [ValidateSet('', 'standard', 'nsfw')]
     [string]$ImageModel = '',
 
-    # GB of VRAM Qwen4 leaves free for the image model with
-    # START-WITH-IMAGES.bat (default 10). Remembered.
+    # GB of VRAM Qwen4 leaves free for the image model (default 10).
+    # Remembered.
     [ValidateRange(0, 24)]
     [int]$ImageVram = 0,
+
+    # Size of the pictures Z-Image makes: 1536x1536 (default), up to
+    # 2048x2048, or another shape such as 1344x768. Remembered.
+    [ValidatePattern('^$|^\d{3,4}x\d{3,4}$')]
+    [string]$PictureSize = '',
 
     # ComfyUI's port on 127.0.0.1 (default 8188). Remembered.
     [ValidateRange(0, 65535)]
@@ -191,9 +196,13 @@ $Spec = [ordered]@{
     LogitBias    = '248044-100'
     # Qwen-VL reads a small image (an icon, a cropped screenshot) with very
     # few tokens and gets its details wrong; llama.cpp warns about it and
-    # suggests 1024 (issue 16842). Small images are scaled up to that;
-    # large ones are unchanged, so the most VRAM used is the same.
+    # suggests 1024 (issue 16842). Small images are scaled up to that.
     ImageMinTokens = 1024
+    # Large pictures: llama.cpp scales each one to at most 46x46 tokens
+    # (2.2 megapixels) unless told otherwise; 4096 is Qwen-VL's own limit
+    # (4.2 megapixels), so small text in a big scan or photo stays readable.
+    # Costs more tokens per picture; llama.cpp's --fit counts the memory.
+    ImageMaxTokens = 4096
     # Past about 20K tokens of thinking Qwen4 can loop, or end its turn while
     # still thinking (no answer). Cap the thinking and close it with Qwen's own
     # sentence, so the model writes its answer.
@@ -214,6 +223,9 @@ $ImageSpec = [ordered]@{
     )
     ReserveGB    = 10
     Port         = 8188
+    # Larger than the usual 1024x1024 (2.4 megapixels); Z-Image Turbo makes
+    # pictures up to about 2048x2048. -PictureSize changes it.
+    Size         = '1536x1536'
 }
 
 # The picture model itself (-ImageModel). Both are Z-Image Turbo diffusion
@@ -1285,7 +1297,7 @@ function Install-ImageGen {
     # A full-size (bf16) model needs about 15 GB of VRAM; in less, ComfyUI
     # loads it as fp8 (about half), which costs a little detail.
     $weightDtype = if ($pictureModel.Full -and $ImgReserveGB -lt $FullVramGB) { 'fp8_e4m3fn' } else { 'default' }
-    Write-Good "$($pictureModel.Label) is ready; START-WITH-IMAGES.bat keeps $ImgReserveGB GB of VRAM free for it."
+    Write-Good "$($pictureModel.Label) is ready ($PicSize pictures); START.bat keeps $ImgReserveGB GB of VRAM free for it."
     if ($weightDtype -ne 'default') {
         Write-Info "It runs as fp8 in that room. -ImageVram $FullVramGB runs it at full precision, but Qwen4 gets slower."
     }
@@ -1306,6 +1318,7 @@ function Install-ImageGen {
         clip         = $names['clip']
         vae          = $names['vae']
         label        = $pictureModel.Label
+        size         = $PicSize
     }
 }
 
@@ -1354,7 +1367,7 @@ function New-WebUIAccount([string]$Email) {
 # Launchers
 # ---------------------------------------------------------------------------
 function Write-Launchers {
-    $start = @"
+    $plain = @"
 @echo off
 rem Starts Qwen4 (llama.cpp, on the GPU) and Open WebUI. Keep this window open;
 rem Ctrl+C or closing it stops both. Extra llama-server flags can be added,
@@ -1367,15 +1380,17 @@ echo.
 echo Qwen4 + Open WebUI has stopped.
 pause
 "@
-    Write-Ascii (Join-Path $InstallDir 'START.bat') $start
-
-    $withImages = Join-Path $InstallDir 'START-WITH-IMAGES.bat'
+    $withoutImages = Join-Path $InstallDir 'START-WITHOUT-IMAGES.bat'
+    $oldWithImages = Join-Path $InstallDir 'START-WITH-IMAGES.bat'  # earlier versions; START.bat does it now
+    if (Test-Path $oldWithImages) { Remove-Item $oldWithImages -Force }
     if ($UseImages) {
-        $startImages = @"
+        $start = @"
 @echo off
-rem Starts Qwen4, Open WebUI and ComfyUI (Z-Image Turbo) for image generation.
-rem Qwen4 leaves $ImgReserveGB GB of VRAM free for the image model, so it writes a
-rem little slower than with START.bat. Keep this window open; Ctrl+C stops all.
+rem Starts Qwen4 (llama.cpp, on the GPU), Open WebUI and ComfyUI (Z-Image Turbo)
+rem for image generation. Qwen4 leaves $ImgReserveGB GB of VRAM free for the image
+rem model; START-WITHOUT-IMAGES.bat gives Qwen4 the whole GPU. Keep this window
+rem open; Ctrl+C or closing it stops all. Extra llama-server flags can be
+rem added, e.g.  START.bat -c 65536
 setlocal
 cd /d "%~dp0"
 title Qwen4 + Open WebUI + images
@@ -1384,9 +1399,13 @@ echo.
 echo Qwen4 + Open WebUI has stopped.
 pause
 "@
-        Write-Ascii $withImages $startImages
+        Write-Ascii (Join-Path $InstallDir 'START.bat') $start
+        Write-Ascii $withoutImages ($plain -replace 'rem e\.g\.  START\.bat', 'rem e.g.  START-WITHOUT-IMAGES.bat' -replace '(?m)^rem Starts Qwen4 \(llama\.cpp, on the GPU\) and Open WebUI\.', 'rem Starts Qwen4 and Open WebUI without image generation (Qwen4 gets the whole GPU).')
     }
-    elseif (Test-Path $withImages) { Remove-Item $withImages -Force }
+    else {
+        Write-Ascii (Join-Path $InstallDir 'START.bat') $plain
+        if (Test-Path $withoutImages) { Remove-Item $withoutImages -Force }
+    }
 
     $reset = @"
 @echo off
@@ -1431,17 +1450,9 @@ pause
             if (Test-Path $icon) { $lnk.IconLocation = "$icon,0" }
             $lnk.Save()
             Write-Good 'Desktop shortcut: "Qwen4 Open WebUI"'
+            # Earlier versions had a second shortcut for pictures; START.bat starts them now.
             $imgLnkPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Qwen4 Open WebUI + Images.lnk'
-            if ($UseImages) {
-                $imgLnk = $shell.CreateShortcut($imgLnkPath)
-                $imgLnk.TargetPath = Join-Path $InstallDir 'START-WITH-IMAGES.bat'
-                $imgLnk.WorkingDirectory = $InstallDir
-                $imgLnk.Description = 'Qwen4 + Open WebUI with image generation (ComfyUI, Z-Image Turbo)'
-                if (Test-Path $icon) { $imgLnk.IconLocation = "$icon,0" }
-                $imgLnk.Save()
-                Write-Good 'Desktop shortcut: "Qwen4 Open WebUI + Images"'
-            }
-            elseif (Test-Path $imgLnkPath) { Remove-Item $imgLnkPath -Force }
+            if (Test-Path $imgLnkPath) { Remove-Item $imgLnkPath -Force }
         }
         catch {
             Write-Note "Could not create the desktop shortcut: $($_.Exception.Message)"
@@ -1498,6 +1509,7 @@ if ($ImageModel -and $NoImageGen) { Stop-Install '-ImageModel and -NoImageGen do
 $UseImages = if ($ImageGen -or $ImageModel) { $true } elseif ($NoImageGen) { $false } elseif ($null -ne $SavedImages) { [bool]$SavedImages } else { $null }
 $ImgModel = if ($ImageModel) { $ImageModel } elseif ($ImageModels.Contains([string](Get-SavedSetting 'image_model'))) { [string](Get-SavedSetting 'image_model') } else { 'standard' }
 $ImgReserveGB = if ($ImageVram -gt 0) { $ImageVram } elseif (Get-SavedSetting 'image_vram') { [int](Get-SavedSetting 'image_vram') } else { $ImageSpec.ReserveGB }
+$PicSize = if ($PictureSize) { $PictureSize } elseif ([string](Get-SavedSetting 'picture_size') -match '^\d{3,4}x\d{3,4}$') { [string](Get-SavedSetting 'picture_size') } else { $ImageSpec.Size }
 $ImgPort = if ($ComfyPort -gt 0) { $ComfyPort } elseif (Get-SavedSetting 'comfy_port') { [int](Get-SavedSetting 'comfy_port') } else { $ImageSpec.Port }
 if ($null -eq $UseImages) {
     # Not chosen yet: ask once (no questions with -Yes, and none on -Update).
@@ -1505,8 +1517,8 @@ if ($null -eq $UseImages) {
     if (-not $Yes -and -not $Update) {
         Write-Host ''
         Write-Host '   Image generation (optional): ComfyUI with Z-Image Turbo, used from Open WebUI.'
-        Write-Host '   About 20 GB on disk. START-WITH-IMAGES.bat then runs it beside Qwen4, which'
-        Write-Host '   writes a little slower while it leaves room on the GPU. START.bat stays as it is.'
+        Write-Host '   About 20 GB on disk. START.bat then runs it beside Qwen4, which writes a little'
+        Write-Host '   slower while it leaves room on the GPU (START-WITHOUT-IMAGES.bat: full speed).'
         $answer = Read-Choice '  Add image generation? (y/n)' @('y', 'n', 'yes', 'no') 'n'
         $UseImages = ($answer -like 'y*')
     }
@@ -1632,7 +1644,10 @@ $budget = if ($SavedBudget -ge 0) { $SavedBudget } else { $Spec.ReasoningBudget 
 
 # Paths start with {root}, the install folder, so a moved install still works.
 $la = @('-m', "{root}\models\$($model.File)")
-if ($mmprojFile -ne 'None') { $la += @('--mmproj', "{root}\models\$mmprojFile", '--image-min-tokens', "$($Spec.ImageMinTokens)") }
+if ($mmprojFile -ne 'None') {
+    $la += @('--mmproj', "{root}\models\$mmprojFile", '--image-min-tokens', "$($Spec.ImageMinTokens)",
+             '--image-max-tokens', "$($Spec.ImageMaxTokens)")
+}
 $la += @('-fa', 'on', '-c', "$ctx", '--parallel', '1')
 if ($cache -ne 'f16') { $la += @('-ctk', $cache, '-ctv', $cache) }
 $la += @('--fit', 'on', '--fit-target', $Spec.FitTarget)
@@ -1695,7 +1710,7 @@ else {
 Write-Step 'Creating launchers'
 Write-Launchers
 Write-Good 'START.bat, RESET-PASSWORD.bat, UPDATE.bat, INSTALL-or-change-settings.bat'
-if ($UseImages) { Write-Good "START-WITH-IMAGES.bat (Qwen4 + Open WebUI + ComfyUI with $($ImageModels[$ImgModel].Label))" }
+if ($UseImages) { Write-Good "START.bat starts ComfyUI with $($ImageModels[$ImgModel].Label) too; START-WITHOUT-IMAGES.bat skips it" }
 
 Write-Step 'Network access'
 $firewallRule = Get-SavedSetting 'firewall_rule'
@@ -1732,6 +1747,7 @@ $stateOut = [ordered]@{
     image_gen         = [bool]$UseImages
     image_model       = $ImgModel
     image_vram        = $(if ($ImageVram -gt 0) { $ImageVram } else { Get-SavedSetting 'image_vram' })
+    picture_size      = $(if ($PictureSize) { $PictureSize } else { Get-SavedSetting 'picture_size' })
     comfy_port        = $(if ($ComfyPort -gt 0) { $ComfyPort } else { Get-SavedSetting 'comfy_port' })
     model             = [ordered]@{
         file           = $model.File
@@ -1763,8 +1779,9 @@ Write-Host "   Open WebUI $WebUIVersion"
 Write-Host ''
 Write-Host "   Start:    $InstallDir\START.bat  (or the desktop shortcut). Keep its window open."
 if ($UseImages) {
-    Write-Host "             With image generation: START-WITH-IMAGES.bat ($($ImageModels[$ImgModel].Label); Qwen4 leaves $ImgReserveGB GB of VRAM free;"
-    Write-Host '             then ask for a picture in any chat, e.g. "make a picture of a flower").'
+    Write-Host "             It starts image generation too ($($ImageModels[$ImgModel].Label), $PicSize; Qwen4 leaves $ImgReserveGB GB"
+    Write-Host '             of VRAM free): ask for a picture in any chat, e.g. "make a picture of a flower".'
+    Write-Host '             START-WITHOUT-IMAGES.bat gives Qwen4 the whole GPU.'
 }
 Write-Host "   Then open http://127.0.0.1:$WebPort in a browser (nothing opens by itself)."
 if (-not $IsLocalOnly) { Write-Host '             Other devices: the "On your network" address that START.bat shows.' }
@@ -1781,6 +1798,6 @@ Write-Host ''
 
 if (-not $Yes) {
     $go = Read-Choice '  Start it now? (y/n)' @('y', 'n', 'yes', 'no') 'y'
-    $startBat = if ($UseImages) { 'START-WITH-IMAGES.bat' } else { 'START.bat' }
+    $startBat = 'START.bat'
     if ($go -like 'y*') { Start-Process -FilePath (Join-Path $InstallDir $startBat) -WorkingDirectory $InstallDir }
 }
