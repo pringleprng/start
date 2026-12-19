@@ -528,7 +528,7 @@ def filter_llama_args(args):
 
 
 # ---------------------------------------------------------------------------
-# Extra models (MedGemma 2, Gemma 4 abliterated). With any installed,
+# Extra models (Qwen4 Heretic v3, MedGemma 2, Gemma 4 abliterated). With any installed,
 # llama-server runs as a router: it loads the model a chat asks for, one at a
 # time (the last one is unloaded first), each with its own settings.
 # ---------------------------------------------------------------------------
@@ -596,8 +596,12 @@ def router_preset(cfg, qwen_args, extras, image_room_mb=None):
         if image_room_mb is not None:
             args = with_image_room(args, image_room_mb)
         extra_keys, left_out = ini_section(args)
+        # What the router's own command line already has (Qwen4's) counts for
+        # every model: only the rest is really left out.
+        given = {(rest[i], rest[i + 1]) for i in range(0, len(rest) - 1, 2)}
+        left_out = [name for name, value in zip(left_out[::2], left_out[1::2]) if (name, value) not in given]
         if left_out:
-            log(f"[launcher] {entry['id']}: {' '.join(left_out[::2])} left out (not possible in models.ini).")
+            log(f"[launcher] {entry['id']}: {' '.join(left_out)} left out (not possible in models.ini).")
         sections.append((entry["id"], extra_keys))
     lines = ["; Written by the Qwen4 launcher at every start: change config.json or run",
              "; INSTALL-or-change-settings.bat instead.", "version = 1", ""]
@@ -3676,6 +3680,12 @@ def with_futanari_note(system):
     return text.rstrip() + "\n\n" + FUTANARI_NOTE if text.strip() else FUTANARI_NOTE
 # The extra models' entries in the model list ("kind" comes from the installer).
 EXTRA_PRESETS = {
+    "qwen4-heretic": {
+        "description": "Qwen4-35B-A3B with its refusals removed by Heretic v3 (OS-Software), the build measured "
+                       "closest to the original Qwen4. Thinks before it answers, with the same settings as the "
+                       "default Qwen4. Picking it loads it in place of the other Qwen4 (about half a minute).",
+        "system": DIRECT_PROMPT,
+    },
     "medgemma": {
         "description": "Google's medical model (MedGemma 2 26B-A4B, not abliterated): medical questions, notes, "
                        "lab results and medical pictures such as X-rays or skin photos. It is not a doctor: check "
