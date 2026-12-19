@@ -19,6 +19,8 @@
        Firewall rule for private networks. llama-server stays on this PC.
     9. Optional (-ImageGen): ComfyUI with Z-Image Turbo for image generation in
        Open WebUI, started with it by START.bat (START-WITHOUT-IMAGES.bat skips it).
+   10. Optional (-ExtraModels): MedGemma 2 (Google's medical model) and an
+       abliterated Gemma 4, switchable in Open WebUI's model list.
 
 .EXAMPLE
     .\install.ps1                           # normal install
@@ -28,6 +30,7 @@
     .\install.ps1 -LocalOnly                # this PC only
     .\install.ps1 -ImageGen                 # add image generation (ComfyUI + Z-Image Turbo)
     .\install.ps1 -ImageModel nsfw          # pictures with the community Z-Image Turbo NSFW v2 instead
+    .\install.ps1 -ExtraModels medgemma,gemma  # add MedGemma 2 and Gemma 4 abliterated to the model list
 #>
 [CmdletBinding()]
 param(
@@ -124,6 +127,18 @@ param(
     # ComfyUI's port on 127.0.0.1 (default 8188). Remembered.
     [ValidateRange(0, 65535)]
     [int]$ComfyPort = 0,
+
+    # Extra models you can switch to in Open WebUI's model list (one runs at a
+    # time): 'medgemma' (MedGemma 2, Google's medical model), 'gemma' (Gemma 4
+    # abliterated), 'medgemma,gemma' for both, or 'none'. About 24 GB each.
+    # Remembered; asked once if not given.
+    [string]$ExtraModels = '',
+
+    # With Web Search switched on in a chat, the model can also open pages on
+    # your local network (192.168.x.x and the like; on by default).
+    # -NoLanFetch: the public web only. -LanFetch: back on. Remembered.
+    [switch]$NoLanFetch,
+    [switch]$LanFetch,
 
     # Newest llama.cpp and Open WebUI (within the chosen line); keeps the
     # model, chats, account and settings.
@@ -248,6 +263,39 @@ $FullVramGB = 16
 
 $LlamaCppMinBuild = 12973      # first build that runs Qwen4 (architecture qwen4exp)
 $LlamaCppKnownGood = 'b13171'  # used when GitHub's API cannot be reached
+
+# Extra models (-ExtraModels). Both are Gemma 4 26B-A4B mixtures of experts
+# (about 4B active, fast on a 5090) at Q6_K, about 23 GB, plus a 1.2 GB vision
+# projector. llama-server loads one model at a time and swaps on request.
+# Google's sampling (temperature 1.0, top_p 0.95, top_k 64) and an fp16 KV
+# cache: Gemma 4's 512-wide attention heads have no quantized flash-attention
+# kernel in every CUDA build (llama.cpp issue 24485), and its sliding-window
+# layers keep the fp16 cache small (about 3 GB at 128K).
+$ExtraModelCatalog = [ordered]@{
+    medgemma = [ordered]@{
+        Id = 'medgemma-2-26b-a4b'; Name = 'MedGemma 2 (medical)'
+        Label = 'MedGemma 2 26B-A4B, Google''s medical model'
+        # The llama.cpp project's own conversion of google/medgemma-2-26B-A4B-it.
+        Repo = 'ggml-org/medgemma-2-26B-A4B-it-GGUF'; TextGenProfile = 'medgemma'
+        Terms = 'https://developers.google.com/health-ai-developer-foundations/terms'
+    }
+    gemma    = [ordered]@{
+        Id = 'gemma-4-26b-a4b-abliterated'; Name = 'Gemma 4 abliterated'
+        Label = 'Gemma 4 26B-A4B abliterated (Heretic "ultra-uncensored", Apache-2.0)'
+        # 3 refusals in 100 test prompts against 100 for Google's original (model card).
+        Repo = 'llmfan46/gemma-4-26B-A4B-it-ultra-uncensored-heretic-GGUF'; TextGenProfile = ''
+        Terms = ''
+    }
+}
+$ExtraSpec = [ordered]@{
+    Quants         = @('Q6_K', 'Q5_K_M', 'Q4_K_M')
+    CtxSize        = 131072
+    FitTarget      = '2048'
+    # Gemma 4 reads a picture with 70 to 1120 tokens of 48x48 pixels; the
+    # default 280 is only 0.6 megapixels, too little for small text.
+    ImageMinTokens = 70
+    ImageMaxTokens = 1120
+}
 
 # ---------------------------------------------------------------------------
 # Output helpers
@@ -985,7 +1033,9 @@ function Get-VisionProjector([string]$ModelRepo, [long]$ModelEmbd) {
 # ---------------------------------------------------------------------------
 # Reusing the Qwen4 files of a TextGen5090 install
 # ---------------------------------------------------------------------------
-function Find-TextGenQwen4 {
+function Find-TextGenQwen4 { return (Find-TextGenModel 'qwen4' 'Qwen4') }
+
+function Find-TextGenModel([string]$TgProfile, [string]$What) {
     $dirs = @()
     if ($ReuseFrom) { $dirs += $ReuseFrom }
     else {
@@ -997,7 +1047,7 @@ function Find-TextGenQwen4 {
         $tgState = Join-Path $dir 'setup\state.json'
         if (-not (Test-Path -LiteralPath $tgState)) { continue }
         try { $tg = Get-Content -LiteralPath $tgState -Raw | ConvertFrom-Json } catch { continue }
-        $e = @($tg.installed | Where-Object { $_.profile -eq 'qwen4' }) | Select-Object -First 1
+        $e = @($tg.installed | Where-Object { $_.profile -eq $TgProfile }) | Select-Object -First 1
         if (-not $e) { continue }
         $models = Join-Path $dir 'user_data\models'
         $parts = @($e.model_parts | ForEach-Object { Join-Path $models $_ })
@@ -1014,7 +1064,7 @@ function Find-TextGenQwen4 {
         }
         return [pscustomobject]@{ Dir = $dir; Repo = $e.repo; Quant = $e.quant; Parts = $parts; Draft = $draft; Mmproj = $proj }
     }
-    if ($ReuseFrom) { Write-Note "No Qwen4 files of TextGen5090 were found in $ReuseFrom." }
+    if ($ReuseFrom) { Write-Note "No $What files of TextGen5090 were found in $ReuseFrom." }
     return $null
 }
 
@@ -1037,6 +1087,93 @@ function Copy-ModelFile([string]$Source) {
         Write-Good "Copied $leaf"
     }
     return $dest
+}
+
+# ---------------------------------------------------------------------------
+# Extra models
+# ---------------------------------------------------------------------------
+function ConvertTo-ExtraList([string]$Text) {
+    # 'medgemma,gemma', 'both', 'none' -> the catalog keys, in catalog order.
+    $words = @($Text.ToLowerInvariant() -split '[,;+\s]+' | Where-Object { $_ })
+    $keys = @()
+    foreach ($w in $words) {
+        if ($w -eq 'none') { continue }
+        elseif ($w -eq 'both' -or $w -eq 'all') { $keys += @($ExtraModelCatalog.Keys) }
+        elseif ($ExtraModelCatalog.Contains($w)) { $keys += $w }
+        else { Stop-Install "-ExtraModels: '$w' is not one of medgemma, gemma, both, none." }
+    }
+    return @($ExtraModelCatalog.Keys | Where-Object { $keys -contains $_ })
+}
+
+function Install-ExtraModel([string]$Key) {
+    # Returns the model's entry for config.json, or $null if it could not be set up.
+    $x = $ExtraModelCatalog[$Key]
+    Write-Step "Extra model: $($x.Label)"
+    $file = $null
+    $proj = $null
+    $prev = Get-SavedSetting 'extra_files'
+    if ($prev -and $prev.PSObject.Properties[$Key]) {
+        $p = $prev.$Key
+        if ($p.file -and (Test-Path -LiteralPath (Join-Path $ModelsDir $p.file))) { $file = [string]$p.file }
+        if ($p.mmproj -and (Test-Path -LiteralPath (Join-Path $ModelsDir $p.mmproj))) { $proj = [string]$p.mmproj }
+    }
+    if ($file) { Write-Good "Keeping the downloaded model ($file)" }
+    if (-not $file -and $x.TextGenProfile -and $ReuseFrom -ne 'none') {
+        $tg = Find-TextGenModel $x.TextGenProfile $x.Name
+        if ($tg) {
+            Write-Info "Using the files TextGen5090 already has ($($tg.Dir))"
+            $file = Split-Path (@($tg.Parts | ForEach-Object { Copy-ModelFile $_ })[0]) -Leaf
+            if (-not $proj -and $tg.Mmproj -and $UseVision) { $proj = Split-Path (Copy-ModelFile $tg.Mmproj) -Leaf }
+        }
+    }
+    if ((-not $file -or (-not $proj -and $UseVision)) -and -not $SkipModelDownload) {
+        $files = Get-HfRepoFiles $x.Repo
+        if (-not $files) {
+            Write-Note "https://huggingface.co/$($x.Repo) could not be reached; $($x.Name) is left out this time."
+            return $null
+        }
+        if (-not $file) {
+            $parts = $null
+            foreach ($q in $ExtraSpec.Quants) {
+                $parts = Find-QuantFiles $files $q
+                if ($parts) { break }
+            }
+            if (-not $parts) {
+                Write-Note "No $($ExtraSpec.Quants -join '/') GGUF in $($x.Repo) right now; $($x.Name) is left out."
+                return $null
+            }
+            $parts = @($parts)
+            while (-not (Test-HfAccess $x.Repo $parts[0].Path)) {
+                if (-not (Request-HfToken @($x.Repo))) { Write-Note "$($x.Name) is left out."; return $null }
+            }
+            $file = Split-Path (@(Save-ModelFiles ([pscustomobject]@{ Repo = $x.Repo; Parts = $parts }))[0]) -Leaf
+        }
+        if (-not $proj -and $UseVision) {
+            $projs = @($files | Where-Object { (($_.Path -split '/')[-1]) -match '(?i)mmproj.*\.gguf$' } |
+                Sort-Object { Get-PrecisionRank (($_.Path -split '/')[-1]) })
+            if ($projs.Count -gt 0) {
+                $proj = Split-Path (@(Save-ModelFiles ([pscustomobject]@{ Repo = $x.Repo; Parts = @($projs[0]) }))[0]) -Leaf
+            }
+            else { Write-Note "No vision projector in $($x.Repo); $($x.Name) runs text-only." }
+        }
+    }
+    if (-not $file) {
+        Write-Note "$($x.Name) is not downloaded (-SkipModelDownload); it is left out."
+        return $null
+    }
+    $xctx = if ($SavedCtx -gt 0) { [Math]::Min($SavedCtx, 262144) } else { $ExtraSpec.CtxSize }
+    $xa = @('-m', "{root}\models\$file")
+    if ($proj) {
+        $xa += @('--mmproj', "{root}\models\$proj", '--image-min-tokens', "$($ExtraSpec.ImageMinTokens)",
+                 '--image-max-tokens', "$($ExtraSpec.ImageMaxTokens)")
+    }
+    $xa += @('-fa', 'on', '-c', "$xctx", '--parallel', '1', '--fit', 'on', '--fit-target', $ExtraSpec.FitTarget,
+             '--jinja', '--temp', '1.0', '--top-p', '0.95', '--top-k', '64', '--min-p', '0.0')
+    $visionText = if ($proj) { 'on' } else { 'off' }
+    Write-Good ("{0}: context {1} tokens, vision {2}" -f $file, $xctx, $visionText)
+    if ($x.Terms) { Write-Info "Its use is covered by Google's terms: $($x.Terms)" }
+    $ExtraFiles[$Key] = [ordered]@{ file = $file; mmproj = $(if ($proj) { $proj } else { $null }) }
+    return [ordered]@{ id = $x.Id; name = $x.Name; kind = $Key; vision = [bool]$proj; llama_args = $xa }
 }
 
 # ---------------------------------------------------------------------------
@@ -1523,6 +1660,30 @@ if ($null -eq $UseImages) {
         $UseImages = ($answer -like 'y*')
     }
 }
+$UseLanFetch = if ($NoLanFetch) { $false } elseif ($LanFetch) { $true } elseif ($null -ne (Get-SavedSetting 'lan_fetch')) { [bool](Get-SavedSetting 'lan_fetch') } else { $true }
+$SavedExtras = Get-SavedSetting 'extra_models'
+if ($ExtraModels) { $ExtraKeys = @(ConvertTo-ExtraList $ExtraModels) }
+elseif ($null -ne $SavedExtras) { $ExtraKeys = @(ConvertTo-ExtraList ([string]$SavedExtras)) }
+else {
+    # Not chosen yet: ask once (no questions with -Yes, and none on -Update).
+    $ExtraKeys = @()
+    if (-not $Yes -and -not $Update) {
+        Write-Host ''
+        Write-Host '   Extra models (optional), to switch to in Open WebUI''s model list. One runs at a time;'
+        Write-Host '   picking one loads it in place of Qwen4 in about half a minute. About 24 GB each.'
+        Write-Host '     1) MedGemma 2 26B-A4B: Google''s medical model (questions, reports, X-rays...)'
+        Write-Host '     2) Gemma 4 26B-A4B abliterated: Google''s Gemma 4 without refusals'
+        Write-Host '     3) both'
+        Write-Host '     4) none'
+        $answer = Read-Choice '  Add which? (1/2/3/4)' @('1', '2', '3', '4') '4'
+        $ExtraKeys = @(ConvertTo-ExtraList (@{ '1' = 'medgemma'; '2' = 'gemma'; '3' = 'both'; '4' = 'none' }[$answer]))
+    }
+}
+$ExtraFiles = [ordered]@{}
+$prevExtraFiles = Get-SavedSetting 'extra_files'
+if ($prevExtraFiles) {
+    foreach ($k in $prevExtraFiles.PSObject.Properties.Name) { $ExtraFiles[$k] = $prevExtraFiles.$k }
+}
 if ($UseImages -and ($ImgPort -eq $WebPort -or $ImgPort -eq $ServerPort)) {
     Stop-Install "ComfyUI cannot use port $ImgPort, which Open WebUI or llama-server uses. Pick another with -ComfyPort."
 }
@@ -1662,6 +1823,20 @@ $la += @('--jinja',
     '--top-k', (Format-Num $Sampling.top_k), '--min-p', (Format-Num $Sampling.min_p),
     '--presence-penalty', (Format-Num $Sampling.presence_penalty))
 
+# --- Extra models (optional) -----------------------------------------------
+$extraCfg = @()
+foreach ($k in $ExtraKeys) {
+    $entry = Install-ExtraModel $k
+    if ($entry) { $extraCfg += $entry }
+}
+$removedExtras = @($ExtraFiles.Keys | Where-Object { $ExtraKeys -notcontains $_ })
+foreach ($k in $removedExtras) {
+    $f = $ExtraFiles[$k]
+    if ($f -and $f.file -and (Test-Path -LiteralPath (Join-Path $ModelsDir $f.file))) {
+        Write-Note "$($ExtraModelCatalog[$k].Name) is out of the model list; its files stay in $ModelsDir ($($f.file)). Delete them to free the space, or use -ExtraModels to add it back."
+    }
+}
+
 # --- Image generation (optional) ------------------------------------------
 $imagesCfg = $null
 if ($UseImages) {
@@ -1686,9 +1861,11 @@ $config = [ordered]@{
     admin_email  = $Email
     webui_name   = 'Qwen4'
     open_browser = $DoOpenBrowser
+    lan_fetch    = $UseLanFetch
 }
+if ($extraCfg.Count -gt 0) { $config['extra_models'] = @($extraCfg) }
 if ($imagesCfg) { $config['images'] = $imagesCfg }
-Write-Utf8NoBom $ConfigPath ($config | ConvertTo-Json -Depth 5)
+Write-Utf8NoBom $ConfigPath ($config | ConvertTo-Json -Depth 6)
 Write-Good "Settings written to $ConfigPath"
 
 # --- Account ----------------------------------------------------------------
@@ -1749,6 +1926,9 @@ $stateOut = [ordered]@{
     image_vram        = $(if ($ImageVram -gt 0) { $ImageVram } else { Get-SavedSetting 'image_vram' })
     picture_size      = $(if ($PictureSize) { $PictureSize } else { Get-SavedSetting 'picture_size' })
     comfy_port        = $(if ($ComfyPort -gt 0) { $ComfyPort } else { Get-SavedSetting 'comfy_port' })
+    extra_models      = ($ExtraKeys -join ',')
+    extra_files       = $ExtraFiles
+    lan_fetch         = $UseLanFetch
     model             = [ordered]@{
         file           = $model.File
         parts          = $partNames
@@ -1775,6 +1955,9 @@ Write-Host '  ================================================================' 
 Write-Host "   Model:    $($model.File)"
 Write-Host ("             llama.cpp {0}, context {1:N0} tokens, KV cache {2}, {3}, expected {4}" -f $LlamaCppTag, $ctx, $cache, $mtpText, $Spec.Speed)
 Write-Host ("             vision {0}, {1}" -f $visionText, $budgetText)
+if ($extraCfg.Count -gt 0) {
+    Write-Host ("   Extra:    {0}, in Open WebUI's model list (one runs at a time)" -f (($extraCfg | ForEach-Object { $_.name }) -join ', '))
+}
 Write-Host "   Open WebUI $WebUIVersion"
 Write-Host ''
 Write-Host "   Start:    $InstallDir\START.bat  (or the desktop shortcut). Keep its window open."
@@ -1789,6 +1972,7 @@ Write-Host "   Sign in:  $Email"
 if ($GeneratedPassword) { Write-Host "             Password: $GeneratedPassword   (RESET-PASSWORD.bat changes it)" -ForegroundColor Yellow }
 else { Write-Host '             with the password you chose (RESET-PASSWORD.bat if forgotten).' }
 Write-Host "   API:      http://127.0.0.1:$ServerPort/v1 on this PC, no key (model: $($Spec.Alias))."
+if ($extraCfg.Count -gt 0) { Write-Host ("             Apps must name the model; the others: {0}." -f (($extraCfg | ForEach-Object { $_.id }) -join ', ')) }
 Write-Host '             Other devices: Open WebUI''s API with a key from Settings > Profile.'
 Write-Host "   Update:   $InstallDir\UPDATE.bat"
 Write-Host ''

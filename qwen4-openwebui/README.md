@@ -10,6 +10,7 @@ A one-click build that runs the abliterated (uncensored) **Qwen4-35B-A3B** on a 
 | **Context** | **131,072 tokens** (128K), f16 KV cache. |
 | **App** | **Open WebUI 0.14**: chats and folders, image upload, documents, web search, code, memory, and a phone-friendly page. It runs on a private Python inside the install folder, and nothing is installed system-wide. |
 | **Fixes built in** | Long answers such as webpages no longer stop half-way, and thinking is capped so you always get an answer. These are the same fixes as in the TextGen build. |
+| **More models (optional)** | **MedGemma 2** (Google's medical model) and **Gemma 4 abliterated**, in the model menu next to Qwen4. One runs at a time; picking one loads it. See *Extra models*. |
 | **Access** | Any browser on your home network, at `http://<this PC's IP>:8080`, with Open WebUI's own sign-in. llama-server stays on this PC. |
 | **Already have TextGen5090 with Qwen4?** | The installer reuses those model files through hard links, so there's no second 37 GB download and no extra disk space. |
 
@@ -22,6 +23,7 @@ A one-click build that runs the abliterated (uncensored) **Qwen4-35B-A3B** on a 
    - llama.cpp, about 0.7 GB.
    - Qwen4, about 37 GB. If TextGen5090 already has Qwen4, the installer links those files instead and downloads nothing.
    - Only if you want it: image generation, about 20 GB more. The installer asks **Add image generation? (y/n)**; see *Making pictures* below.
+   - Only if you want them: MedGemma 2 and Gemma 4 abliterated, about 24 GB each. The installer asks **Add which? (1/2/3/4)**; see *Extra models* below.
 
    Near the end it does three things:
    - It asks you to **choose a password**. You sign in as **`admin@localhost`** with that password.
@@ -57,13 +59,13 @@ If Windows SmartScreen says "Windows protected your PC", click **More info > Run
 | **Qwen4 abliterated** (default) | Thinks first, with Qwen's thinking-mode settings (temperature 1.0, top_p 0.95, top_k 20). | Chat, questions, writing. |
 | **Qwen4 abliterated - Precise** | Thinks first, temperature 0.6. | **Webpages, code**, maths, exact answers. |
 | **Qwen4 abliterated - Quick** | Thinks briefly (reasoning effort *low*). | Faster answers that still reason. |
-| **Qwen4 abliterated - No thinking** | Answers at once, with Qwen's non-thinking settings (temperature 0.7, top_p 0.8, presence penalty 1.5). | Quick replies. It also writes the chat titles. |
+| **Qwen4 abliterated - No thinking** | Answers at once, with Qwen's non-thinking settings (temperature 0.7, top_p 0.8, presence penalty 1.5). | Quick replies. It also writes the chat titles (with extra models installed, each chat's own model does). |
 | **Qwen4 abliterated - Roleplay** | Answers at once and stays in character, with its own story prompt and livelier settings (see *Roleplay and stories*). | Roleplay, stories, characters. |
 
 - **Straight answers:** every preset except Roleplay has a short **system prompt** that tells Qwen4 to answer the question you asked, in plain words, with no warnings and no explaining what a word means or where it comes from. Without it the abliterated model often dodges a touchy or slang question, for example by giving the Latin origin of a crude word instead of answering. Change or remove the prompt under *Workspace > Models*: edit the preset, change *System Prompt*, then click *Save & Update*. Each preset has its own prompt.
 - **The thinking** shows as a fold-out (*Thought for 12 seconds*) above each answer. It is capped at 16,384 tokens; then Qwen4 is told to answer. Change the cap with `INSTALL-or-change-settings.bat -ThinkingBudget 32768`, or `0` for no cap.
 - **Images:** drag a photo, screenshot or scanned page into the chat box, or many at once. Qwen4 reads each picture at up to 4.2 megapixels (4,096 image tokens, Qwen-VL's own limit; llama.cpp's default is 2.2 megapixels), so small text on a full page or a big photo stays readable. Small images are enlarged first, so small text and icons come out right. For many pictures, or a whole archive of them, see *Many pictures, and whole archives* below.
-- **Web search:** switch on **Web Search** in the chat box's menu. It uses DuckDuckGo, with no account or key. Only the search words leave your PC.
+- **Web search and web pages:** off in every new chat. Switch on **Web Search** under **+** in the chat box, and the model can search the web and open pages by itself. Search uses DuckDuckGo, with no account or key. It can also open pages on your home network, such as a router, NAS or printer page: give it the address, e.g. *"what does http://192.168.1.20 say?"*. Servers on this PC itself (llama-server, ComfyUI) stay out of its reach. To keep it to the public web, run `INSTALL-or-change-settings.bat -NoLanFetch` (`-LanFetch` turns it back on). To have Web Search on in every new chat of a preset: *Workspace > Models*, edit the preset, tick *Web Search* under *Default Features*.
 - **Documents:** drop a PDF or text file into the chat, or build a Knowledge base under *Workspace > Knowledge*. The first time, Open WebUI downloads a small model (about 90 MB) for searching documents.
 - **Tools:** Open WebUI 0.14 lets the model use tools by itself: the time, your files and knowledge, memory, web search and code. Every tool a preset has is described to Qwen4 with every message, which costs time on each reply, so the presets keep only these. Past-chat search, notes, and the tools meant for teams and automation are off. *Ask the user first* is also off, so a long answer isn't stopped for questions. Change a preset's tools under *Workspace > Models*: edit the preset, then go to *Builtin Tools*.
 - **More people:** sign-ups are off. To add family members, open *User Management* in the user menu (bottom left) and click **Add User**. They get their own chats.
@@ -106,6 +108,31 @@ When the filter steps in, Open WebUI's log in the START window says what it did,
 - **On or off:** the tool is on in every preset except Roleplay. Switch it off in a chat under **+ > Tools**, or in a preset under *Workspace > Models*.
 - **RAR and 7z** are opened with 7-Zip. The installer unpacks the official 7-Zip into the `7-zip` folder, unless 7-Zip is already installed. Windows' own unpacker can't open every RAR.
 - **Archives inside the archive** are opened too, two levels deep. **Password-protected archives** can't be opened: unpack them yourself, then give the folder.
+
+## Extra models: MedGemma 2 and Gemma 4 abliterated (optional)
+
+Two more models can sit next to Qwen4 in the model menu at the top of a chat:
+
+| Model | What it is | Download |
+|---|---|---|
+| **MedGemma 2 (medical)** | [MedGemma 2 26B-A4B](https://developers.google.com/health-ai-developer-foundations/medgemma), Google's medical model, built on Gemma 4. It reads medical text (questions, notes, lab results, reports) and medical pictures (X-rays, skin photos, pathology slides and the like). It is **not** abliterated: it keeps Google's safety behavior. | Q6_K from [ggml-org](https://huggingface.co/ggml-org/medgemma-2-26B-A4B-it-GGUF), about 24 GB with its vision projector |
+| **Gemma 4 abliterated** | Google's Gemma 4 26B-A4B with its refusals removed: the ["ultra-uncensored heretic" version by llmfan46](https://huggingface.co/llmfan46/gemma-4-26B-A4B-it-ultra-uncensored-heretic-GGUF), Apache-2.0. Its model card reports 3 refusals in 100 test prompts, against 100 for Google's original. It reads pictures too. | Q6_K, about 24 GB with its vision projector |
+
+Both are mixture-of-experts models with about 4B active parameters, so they're fast on a 5090.
+
+**Add them:** run `INSTALL-or-change-settings.bat`. It asks once: **Add which? (1/2/3/4)**. Or name them: `INSTALL-or-change-settings.bat -ExtraModels medgemma,gemma` (or only `medgemma`, or only `gemma`). If TextGen5090 already has MedGemma 2, its files are linked instead of downloaded. `-ExtraModels none` takes them out of the menu again; the files stay in `models\` until you delete them.
+
+**Switch:** pick the model in the menu at the top of a chat and send your message. The first one loads the model in place of Qwen4, which takes about half a minute; going back to Qwen4 loads it again. Only one model runs at a time, because each needs most of the 32 GB. Each chat keeps the model you picked for it.
+
+- **Settings:** Google's recommended sampling (temperature 1.0, top_p 0.95, top_k 64), 128K context and an fp16 KV cache. Pictures are read at up to 2.6 megapixels (1,120 image tokens, Gemma 4's highest setting; its default of 280 is too few for small text).
+- **Gemma 4 abliterated** gets the same direct-answer system prompt as the Qwen4 presets. MedGemma gets none.
+- **Titles:** with extra models installed, each chat's own model writes its title, with thinking off, so a title never loads another model.
+- **Pictures, archives, web search and making pictures** work with them as with Qwen4.
+- **The API:** with extra models installed, llama-server picks the model by its name. Apps on port 8081 must send `"model": "Qwen4-35B-A3B-abliterated"` (or `medgemma-2-26b-a4b`, `gemma-4-26b-a4b-abliterated`); with no name or another name they get *model not found*. Open WebUI's API (port 8080) works as before.
+
+**An abliterated MedGemma?** There isn't one that llama.cpp can run: the few abliterated MedGemma 2 builds are for Apple's MLX or in NVFP4, not GGUF.
+
+**Please note:** MedGemma is made for research and for building health apps. It isn't a doctor and isn't cleared for diagnosis or treatment decisions. Check what it says, especially about medication and doses, and talk to a clinician about real health questions. Its use is covered by Google's [Health AI Developer Foundations terms](https://developers.google.com/health-ai-developer-foundations/terms).
 
 ## Making pictures (optional)
 
@@ -189,7 +216,7 @@ Open WebUI can do more than chat, and much of it is already in there.
 
 ## The API
 
-- **On this PC, no key:** llama-server's OpenAI-compatible API is at `http://127.0.0.1:8081/v1`, with the model `Qwen4-35B-A3B-abliterated`. It's the fastest option for scripts and apps on this PC. Any API key works. To turn thinking off per request, send `"reasoning_effort": "off"`; `"low"` and `"high"` also work.
+- **On this PC, no key:** llama-server's OpenAI-compatible API is at `http://127.0.0.1:8081/v1`, with the model `Qwen4-35B-A3B-abliterated`. It's the fastest option for scripts and apps on this PC. Any API key works. With the extra models installed, the request must name the model (see *Extra models*). To turn thinking off per request, send `"reasoning_effort": "off"`; `"low"` and `"high"` also work.
 - **Subtitle Edit** ([free, Windows](https://github.com/SubtitleEdit/subtitleedit), 5.4 or newer) can translate subtitles with Qwen4. First create a key in Open WebUI: *Settings > Profile*, under *API keys* click **Show** next to *Secrets*, then **Create new secret key**, and copy it with the copy button. Then in Subtitle Edit open *Translate > Auto-translate...*, choose the engine **OpenAI Compatible API**, and set *Url* to `http://127.0.0.1:8080/api/chat/completions`, *API key* to your key, and *Model* to `qwen4-no-thinking`. Pick the languages and click **Translate**. The No-thinking preset makes Qwen4 answer each batch at once with Qwen's recommended settings; going straight to llama-server (port 8081) works too, but there Qwen4 thinks before every batch. To make subtitles from a video's speech first, use *Video > Speech to text...* while the START window is closed: Whisper needs the GPU too.
 - **From other devices:** use Open WebUI's API with a key. Create the key in *Settings > Profile > API keys*, and set the base URL to `http://<this PC's IP>:8080/api`. Its endpoints are `/api/chat/completions` and `/api/models`. The model names are `Qwen4-35B-A3B-abliterated`, `qwen4-precise`, `qwen4-quick`, `qwen4-no-thinking` and `qwen4-roleplay`.
 
@@ -233,6 +260,8 @@ Run them with `INSTALL-or-change-settings.bat` in the install folder; they're re
 | `-ImageVram 12` | GB of VRAM kept free for pictures while they run (default 10). |
 | `-PictureSize 2048x2048` | Size of the pictures Z-Image makes (default 1536x1536). Remembered. |
 | `-ComfyPort 8189` | ComfyUI's port (default 8188). |
+| `-ExtraModels medgemma,gemma` | Extra models in the model menu: `medgemma` (MedGemma 2), `gemma` (Gemma 4 abliterated), both, or `none`. About 24 GB each. Remembered. |
+| `-NoLanFetch` / `-LanFetch` | With Web Search on, the model opens public web pages only / also pages on your home network (the default). Remembered. |
 | `-Port 8090 -LlamaPort 8091` | Open WebUI's port and llama-server's port. |
 | `-LocalOnly` / `-Lan` | This PC only / network access back on. |
 | `-OpenBrowser` / `-NoOpenBrowser` | Open the browser on this PC when it's ready (off by default). |
@@ -260,8 +289,11 @@ E:\Software\Qwen4-OpenWebUI\
   UPDATE.bat                      newest llama.cpp and Open WebUI
   INSTALL-or-change-settings.bat  repairs the install or changes settings
   config.json                     ports and llama-server flags (the installer rewrites it)
-  data\                           Open WebUI: chats, account, settings, uploads (webui.db)
-  models\                         Qwen4 (2 files), vision projector, MTP head if separate
+  data\                           Open WebUI: chats, account, settings, uploads (webui.db),
+                                  and llama-models.ini (each model's llama-server settings,
+                                  written by START.bat when extra models are installed)
+  models\                         Qwen4 (2 files), vision projector, MTP head if separate,
+                                  and the extra models if you added them
   llama.cpp\                      llama-server.exe and the CUDA DLLs
   python\  venv\  uv\             Open WebUI's private Python
   comfyui\                        image generation: ComfyUI (app, venv), Z-Image Turbo (models),
@@ -294,6 +326,10 @@ To **back up your chats**, copy the `data` folder while it's stopped. To **unins
 | *The request exceeds the available context size* | The chat filled Qwen4's memory (131,072 tokens). The pictures filter keeps pictures within it, so this is now mostly long text: start a new chat. |
 | Qwen4 doesn't open the archive | Ask with the word *archive*, *zip* or *folder* in it, and check that the tool is on under **+ > Tools**. For RAR and 7z, 7-Zip must be in the `7-zip` folder or installed: run `INSTALL-or-change-settings.bat` once, or install it from [7-zip.org](https://www.7-zip.org/). |
 | "Model doesn't support images" | Vision is off. Run `INSTALL-or-change-settings.bat -Vision`. |
+| `model name is missing from the request` or `model '...' not found` (an app on port 8081) | With extra models installed, llama-server picks the model by name. Set the app's model to `Qwen4-35B-A3B-abliterated`, `medgemma-2-26b-a4b` or `gemma-4-26b-a4b-abliterated`. |
+| The first message to MedGemma or Gemma waits a while | It loads the model in place of Qwen4: about half a minute, and the START window shows it. If it fails, the lines there say why (*out of memory*: close other GPU apps). |
+| MedGemma or Gemma is slower than expected | With pictures on (`START.bat`), 10 GB of VRAM stays free for them, so a few experts run on the CPU; `START-WITHOUT-IMAGES.bat` gives the model the whole GPU. Check the Sysmem Fallback Policy (above). |
+| Web Search can't open a page on your network | Check that this PC can open it in a browser. Pages on this PC itself (`127.0.0.1`, `localhost`) are blocked on purpose. If you used `-NoLanFetch`, run `INSTALL-or-change-settings.bat -LanFetch`. |
 | No **Image** switch in the chat's **+** menu | Start with `START.bat`; `START-WITHOUT-IMAGES.bat` switches pictures off. If the START window doesn't say *Starting ComfyUI*, image generation isn't installed: run `INSTALL-or-change-settings.bat -ImageGen`. (A `START-WITH-IMAGES.bat` from an earlier version is removed: `START.bat` does that now.) |
 | `Images: ComfyUI did not start` | The START window shows the last lines of `comfyui\comfyui.log`. Running `INSTALL-or-change-settings.bat -ImageGen` again checks and repairs ComfyUI. Qwen4 and Open WebUI keep working without pictures. |
 | Qwen4 makes pictures you didn't ask for | Switch **Image** off under **+** in that chat. To keep it off, edit the preset in *Workspace > Models* and untick *Image Generation* under *Default Features*. |
@@ -310,7 +346,7 @@ To **back up your chats**, copy the `data` folder while it's stopped. To **unins
 
 ## About "abliterated"
 
-Abliteration removes the model's refusal behavior by projecting out the "refusal direction" from its weights. The model will answer requests the original Qwen4 declines. It doesn't remove the model's sense of what is a touchy subject, though. Instead of refusing, it can answer a reinterpreted, harmless version of the question, or add a disclaimer. That is why the presets add a direct-answer system prompt. Everything runs locally: chats stay on your PC. The only things that go out are web searches, when you switch that on, and Open WebUI's check for new versions. What you generate and do with it is your responsibility.
+Abliteration removes the model's refusal behavior by projecting out the "refusal direction" from its weights. The model will answer requests the original Qwen4 declines. It doesn't remove the model's sense of what is a touchy subject, though. Instead of refusing, it can answer a reinterpreted, harmless version of the question, or add a disclaimer. That is why the presets add a direct-answer system prompt. Everything runs locally: chats stay on your PC. The only things that go out are web searches and the pages the model opens, when you switch Web Search on, and Open WebUI's check for new versions. What you generate and do with it is your responsibility.
 
 ## Sources
 
@@ -320,6 +356,8 @@ Abliteration removes the model's refusal behavior by projecting out the "refusal
 - llama.cpp: <https://github.com/ggml-org/llama.cpp>. Flags (`--reasoning-budget`, `--logit-bias`, `--fit`, MTP) were read from `common/arg.cpp` and the server source; the image-token limits from `tools/mtmd/mtmd-model.cpp`.
 - Open WebUI: <https://github.com/open-webui/open-webui> and [its environment variables](https://docs.openwebui.com/getting-started/env-configuration). The settings, first-admin creation, model presets and tool switches were read from the 0.14.0 source on PyPI.
 - uv (the private Python): <https://github.com/astral-sh/uv>.
+- Extra models: [MedGemma 2](https://developers.google.com/health-ai-developer-foundations/medgemma) and [its GGUF by ggml-org](https://huggingface.co/ggml-org/medgemma-2-26B-A4B-it-GGUF); [Gemma 4 26B-A4B ultra-uncensored heretic](https://huggingface.co/llmfan46/gemma-4-26B-A4B-it-ultra-uncensored-heretic-GGUF) (refusal and KL-divergence figures from its model card). Gemma 4's picture-token range (70 to 1,120, default 280) is in llama.cpp's `tools/mtmd/mtmd-model.cpp`; the fp16 KV cache follows [llama.cpp issue #24485](https://github.com/ggml-org/llama.cpp/issues/24485). Switching models is llama-server's router mode (`--models-preset`, `--models-max 1`; [server README](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)), tested with the b13171 build. With extra models, ComfyUI runs with `--disable-smart-memory`, so it hands its VRAM back after each picture and a model loaded later gets the room `--fit` counts on.
+- Web pages on your network: Open WebUI's `ENABLE_LOCAL_WEB_FETCH` and `WEB_FETCH_FILTER_LIST` (read from the 0.14.0 source, `retrieval/web/utils.py`); the web tools (*search_web*, *fetch_url*) are offered only while Web Search is switched on in the chat.
 - Roleplay settings: Qwen's advice on presence penalty in the [Qwen4-35B-A3B model card](https://huggingface.co/Qwen/Qwen4-35B-A3B), a writing fine-tune's report that presence penalty 1.5 stops Qwen4's repetition loops ([canarybuilds](https://huggingface.co/canarybuilds/Qwen4-35B-A3B-Breakthrough-Writer-GGUF)), and llama-server's DRY sampler ([server README](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)).
 - Many pictures: llama-server's 100 MB request limit is cpp-httplib's `CPPHTTPLIB_PAYLOAD_MAX_LENGTH`, which llama.cpp does not change and has no option for. The 46x46-token image default and Qwen-VL's 4,096-token limit are in llama.cpp's `tools/mtmd` code (`mtmd-model.cpp`); `--fit` counts the vision encoder's memory. Z-Image Turbo sizes: [fal.ai's Z-Image Turbo API](https://fal.ai/docs/model-api-reference/image-generation-api/z-image-turbo) (up to 2048x2048). The pictures filter and the archive tool are an Open WebUI filter and tool made by the launcher. Archives: [7-Zip](https://github.com/ip7z/7zip/releases) 26.06, from its official MSI, checked against its SHA-256.
 - Pictures: [ComfyUI](https://github.com/comfyanonymous/ComfyUI), its [Z-Image Turbo template](https://github.com/Comfy-Org/workflow_templates) and [model files](https://huggingface.co/Comfy-Org/Z-Image-Turbo), and [Z-Image Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) by Tongyi-MAI. Picture models: the launcher reads each file's header and offers the ones with Z-Image's caption embedder (Qwen3-4B, 2560 wide, into the 3840-wide model), each as its own ComfyUI connection in Open WebUI's image model list. LoRA switches are Open WebUI toggle filters made by the launcher; they add ComfyUI's own *LoraLoaderModelOnly* and *Concatenate Text* nodes to the workflow; ComfyUI 0.49.2 was checked to apply every weight of real Z-Image Turbo LoRAs from Hugging Face. The NSFW option: [tewea/z_image_turbo_bf16_nsfw](https://huggingface.co/tewea/z_image_turbo_bf16_nsfw) (file `z_image_turbo_bf16_nsfw_v2.safetensors`; its author's own workflow uses the same text encoder and VAE, with cfg 1). Open WebUI's ComfyUI connection was read from its 0.14.0 source.

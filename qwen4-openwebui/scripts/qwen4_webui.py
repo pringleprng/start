@@ -235,17 +235,26 @@ def webui_env(cfg):
         "OPENAI_API_BASE_URLS": f"http://127.0.0.1:{cfg['llama_port']}/v1",
         "OPENAI_API_KEYS": "none",
         "DEFAULT_MODELS": cfg["alias"],
-        # Titles come from the no-thinking preset, so they take a second, not a
-        # long think. Tags and follow-up suggestions are off: llama.cpp serves
-        # one request at a time, and they would run after every reply.
-        "TASK_MODEL_EXTERNAL": NO_THINKING_ID,
+        # Titles are written without thinking, so they take a second, not a
+        # long think: by the No thinking preset, or with extra models by the
+        # chat's own model (see sync_system_model). Tags and follow-up
+        # suggestions are off: llama.cpp serves one request at a time, and
+        # they would run after every reply.
+        "TASK_MODEL_EXTERNAL": "" if configured_extras(cfg) else NO_THINKING_ID,
+        "TASK_MODEL_PARAMS": json.dumps(TITLE_PARAMS if configured_extras(cfg) else {}),
         "ENABLE_TITLE_GENERATION": "True",
         "ENABLE_TAGS_GENERATION": "False",
         "ENABLE_FOLLOW_UP_GENERATION": "False",
         "ENABLE_AUTOCOMPLETE_GENERATION": "False",
-        # Web search with DuckDuckGo (no key needed); switch it on per chat.
+        # Web search with DuckDuckGo (no key needed); switch it on per chat
+        # (Web Search under +, off in new chats). Then the model can also open
+        # pages, including ones on your local network (http://192.168.x.x/...)
+        # unless the installer's -NoLanFetch is used. Servers on this PC itself
+        # (llama-server, ComfyUI) stay out of its reach.
         "ENABLE_WEB_SEARCH": "True",
         "WEB_SEARCH_ENGINE": "duckduckgo",
+        "ENABLE_LOCAL_WEB_FETCH": "False" if cfg.get("lan_fetch") is False else "True",
+        "WEB_FETCH_FILTER_LIST": THIS_PC_BLOCKS,
         # Accounts: the installer creates yours; nobody else can sign up
         # (add people in Admin Panel > Users).
         "ENABLE_SIGNUP": "False",
@@ -274,6 +283,10 @@ def webui_command(host, port):
 
 
 LOCAL_URL = re.compile(r"^https?://(127\.0\.0\.1|localhost):\d+/v1/?$", re.I)
+# Blocked for the model's web tools (Open WebUI adds cloud metadata and the like).
+THIS_PC_BLOCKS = "!127.0.0.0/8,!::1,!localhost,!0.0.0.0/8"
+# Titles and other background tasks without thinking (llama.cpp: any model).
+TITLE_PARAMS = {"reasoning_effort": "off"}
 
 
 def sync_saved_settings(cfg):
@@ -299,6 +312,44 @@ def sync_saved_settings(cfg):
                 conn.commit()
     except (sqlite3.Error, ValueError) as exc:
         log(f"[launcher] Could not check Open WebUI's saved settings: {exc}")
+
+
+def sync_system_model(cfg):
+    """Chat titles are written without thinking. With Qwen4 alone, by the No
+    thinking preset. With extra models, by the chat's own model with thinking
+    off: the preset would load Qwen4 in place of the model in use, and back.
+    Only the launcher's own values are changed; a model you chose yourself
+    (Admin Panel > Settings > Interface) is kept."""
+    path = db_path(cfg)
+    if not path.exists():
+        return
+    want = ("", TITLE_PARAMS) if configured_extras(cfg) else (NO_THINKING_ID, {})
+    try:
+        with sqlite3.connect(str(path), timeout=10) as conn:
+            rows = dict(conn.execute("SELECT key, value FROM config WHERE key IN"
+                                     " ('system_model.external', 'system_model.params')").fetchall())
+            if "system_model.external" not in rows:
+                return
+            try:
+                model = json.loads(rows["system_model.external"]) if rows["system_model.external"] else ""
+            except ValueError:
+                return
+            params = json_dict(rows.get("system_model.params"))
+            ours = (model == NO_THINKING_ID and not params) or (model in ("", None) and params == TITLE_PARAMS)
+            if not ours or (model, params) == want:
+                return
+            now = int(time.time())
+            conn.execute("UPDATE config SET value = ?, updated_at = ? WHERE key = 'system_model.external'",
+                         (json.dumps(want[0]), now))
+            if "system_model.params" in rows:
+                conn.execute("UPDATE config SET value = ?, updated_at = ? WHERE key = 'system_model.params'",
+                             (json.dumps(want[1]), now))
+            else:
+                conn.execute("INSERT INTO config (key, value, updated_at) VALUES ('system_model.params', ?, ?)",
+                             (json.dumps(want[1]), now))
+            conn.commit()
+    except (sqlite3.Error, ValueError) as exc:
+        log(f"[launcher] Could not check the title settings: {exc}")
 
 
 # ---------------------------------------------------------------------------
@@ -446,6 +497,117 @@ def filter_llama_args(args):
     return kept
 
 
+# ---------------------------------------------------------------------------
+# Extra models (MedGemma 2, Gemma 4 abliterated). With any installed,
+# llama-server runs as a router: it loads the model a chat asks for, one at a
+# time (the last one is unloaded first), each with its own settings.
+# ---------------------------------------------------------------------------
+INI_UNSAFE = re.compile(r"[;#\r\n]|^\s|\s$")
+OPTION = re.compile(r"^--?[A-Za-z]")
+LONG_NAMES = {"-m": "--model", "-c": "--ctx-size", "-ctk": "--cache-type-k", "-ctv": "--cache-type-v",
+              "-md": "--model-draft", "-fa": "--flash-attn", "-ngl": "--n-gpu-layers",
+              "--gpu-layers": "--n-gpu-layers", "-np": "--parallel", "--temperature": "--temp",
+              "-fitt": "--fit-target"}
+
+
+def configured_extras(cfg):
+    """The extra models config.json lists: [{"id", "name", "llama_args", ...}]."""
+    return [e for e in cfg.get("extra_models") or []
+            if isinstance(e, dict) and e.get("id") and isinstance(e.get("llama_args"), list)]
+
+
+def installed_extras(cfg):
+    """The listed extra models whose model file is there."""
+    found = []
+    for entry in configured_extras(cfg):
+        model = arg_value(entry["llama_args"], {"-m", "--model"})[1]
+        if model and Path(model).is_file():
+            found.append(entry)
+        else:
+            log(f"[launcher] {entry.get('name') or entry['id']} is left out: {model or 'its model file'} is"
+                " missing. INSTALL-or-change-settings.bat downloads it again.")
+    return found
+
+
+def ini_section(args):
+    """llama-server arguments as the keys of a router preset. Returns (keys,
+    rest): rest holds what an INI value cannot (a leading space, ; or #); it
+    goes on the router's own command line, which counts for every model."""
+    keys, rest, i = {}, [], 0
+    while i < len(args):
+        arg = str(args[i])
+        i += 1
+        if not OPTION.match(arg):
+            continue
+        name, eq, value = arg.partition("=")
+        if not eq:
+            if i < len(args) and not OPTION.match(str(args[i])):
+                value = str(args[i])
+                i += 1
+            else:
+                value = "true"
+        if INI_UNSAFE.search(value):
+            rest += [name, value]
+            continue
+        name = LONG_NAMES.get(name, name)
+        keys.pop(name, None)  # the last one counts, as on a command line
+        keys[name] = value
+    return {k.lstrip("-"): v for k, v in keys.items()}, rest
+
+
+def router_preset(cfg, qwen_args, extras, image_room_mb=None):
+    """llama-server's models.ini: Qwen4 (loaded at the start) and the extra
+    models. Returns (text, arguments for the router's command line)."""
+    keys, rest = ini_section(qwen_args)
+    keys["load-on-startup"] = "true"
+    sections = [(cfg["alias"], keys)]
+    for entry in extras:
+        args = list(entry["llama_args"])
+        if image_room_mb is not None:
+            args = with_image_room(args, image_room_mb)
+        extra_keys, left_out = ini_section(args)
+        if left_out:
+            log(f"[launcher] {entry['id']}: {' '.join(left_out[::2])} left out (not possible in models.ini).")
+        sections.append((entry["id"], extra_keys))
+    lines = ["; Written by the Qwen4 launcher at every start: change config.json or run",
+             "; INSTALL-or-change-settings.bat instead.", "version = 1", ""]
+    for name, section in sections:
+        lines.append(f"[{name}]")
+        lines += [f"{key} = {value}" for key, value in section.items()]
+        lines.append("")
+    return "\n".join(lines), rest
+
+
+def router_status(port, model_id, timeout=3):
+    """The router's status of one model: {"value": "loaded", ...} or None."""
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+        conn.request("GET", "/models")
+        response = conn.getresponse()
+        data = json.loads(response.read() or b"{}") if response.status == 200 else {}
+        conn.close()
+    except (OSError, http.client.HTTPException, ValueError):
+        return None
+    for model in data.get("data") or [] if isinstance(data, dict) else []:
+        if isinstance(model, dict) and model.get("id") == model_id:
+            return model.get("status") if isinstance(model.get("status"), dict) else {}
+    return None
+
+
+def wait_until_loaded(port, child, model_id):
+    """Returns (True, None) once the router has the model loaded, or (False,
+    exit code) when it failed to load or the router stopped."""
+    while child.poll() is None:
+        status = router_status(port, model_id)
+        if status:
+            if status.get("value") in ("loaded", "sleeping"):
+                return True, None
+            if status.get("failed"):
+                return False, status.get("exit_code")
+        time.sleep(1)
+    return False, child.returncode
+
+
 def stop_child(child, grace=20):
     if child is None or child.poll() is not None:
         return
@@ -501,6 +663,9 @@ def banner(cfg, images=None):
     if email:
         lines.append(f"  Sign in as {email} with your password (RESET-PASSWORD.bat if forgotten).")
     lines.append(f"  API for apps on this PC, no key: http://127.0.0.1:{cfg['llama_port']}/v1")
+    if configured_extras(cfg):
+        names = ", ".join([cfg["alias"]] + [e["id"] for e in configured_extras(cfg)])
+        lines.append(f"    (apps must name the model: {names})")
     if images:
         lines.append(f"  {images}")
     lines += ["  Keep this window open. Ctrl+C stops it.", bar, ""]
@@ -532,33 +697,58 @@ def launch(cfg, extra_args, open_browser, images=False):
         images = False
 
     env = clean_env()
-    for key in ("LLAMA_ARG_HOST", "LLAMA_ARG_PORT", "LLAMA_ARG_API_PREFIX", "LLAMA_ARG_ALIAS"):
+    for key in ("LLAMA_ARG_HOST", "LLAMA_ARG_PORT", "LLAMA_ARG_API_PREFIX", "LLAMA_ARG_ALIAS",
+                "LLAMA_ARG_MODELS_PRESET", "LLAMA_ARG_MODELS_DIR", "LLAMA_ARG_MODELS_MAX"):
         env.pop(key, None)
     base_args = list(cfg["llama_args"])
     if images:
         base_args = with_image_room(base_args, img.get("reserve_mb", 10240))
     args = base_args + filter_llama_args(extra_args)
+    extras = installed_extras(cfg)
+    if extras:
+        # Only our models in the router's list, not ones in llama.cpp's download cache.
+        env["LLAMA_CACHE"] = str(data / "llama-cache")
 
     sync_saved_settings(cfg)
+    sync_system_model(cfg)
     upgrade_presets(cfg)
+    add_extra_presets(cfg)
     sync_picture_helpers(cfg, args)
     picture_count, lora_count = sync_image_connection(cfg, bool(images))
     log("[launcher] Starting Open WebUI (about half a minute) and loading Qwen4 on the GPU...")
+    if extras:
+        log(f"[launcher] Also in the model list: {', '.join(e.get('name') or e['id'] for e in extras)}."
+            " Picking one loads it in place of Qwen4 (once, about half a minute).")
     webui = subprocess.Popen(webui_command(host, port), cwd=str(data), env=webui_env(cfg))
     llama = comfy = comfy_log = None
     interrupted = False
     try:
         for attempt in range(6):
-            command = [str(server)] + args + ["--alias", cfg["alias"], "--host", "127.0.0.1", "--port", str(lport)]
+            if extras:
+                text, rest = router_preset(cfg, args, extras, img.get("reserve_mb", 10240) if images else None)
+                preset_file = data / "llama-models.ini"
+                preset_file.write_text(text, encoding="utf-8")
+                command = [str(server), "--models-preset", str(preset_file), "--models-max", "1"] + rest + [
+                    "--host", "127.0.0.1", "--port", str(lport)]
+            else:
+                command = [str(server)] + args + ["--alias", cfg["alias"], "--host", "127.0.0.1", "--port", str(lport)]
             llama = subprocess.Popen(command, cwd=str(server.parent), env=env,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             tail = OutputTail(llama.stdout)
-            if wait_until_ready(lport, llama, "/health"):
+            if extras:
+                ready, code = wait_until_loaded(lport, llama, cfg["alias"])
+            else:
+                ready, code = wait_until_ready(lport, llama, "/health"), None
+            if ready:
                 break
             if webui.poll() is not None:
                 log("[launcher] Open WebUI stopped while starting. The lines above say why.")
                 return 1
-            code = llama.wait()
+            if extras:
+                stop_child(llama, grace=10)  # the router itself keeps running
+                llama.wait()
+            else:
+                code = llama.wait()
             output = tail.text()
             retry, why = llama_fallback(args, output)
             if retry is None:
@@ -581,7 +771,7 @@ def launch(cfg, extra_args, open_browser, images=False):
             # After Qwen4 has its share of the GPU, so llama.cpp's --fit sees
             # the room it must leave.
             log("[launcher] Starting ComfyUI for image generation...")
-            comfy, comfy_log = start_comfyui(img)
+            comfy, comfy_log = start_comfyui(img, free_vram=bool(extras))
             if comfy is not None and wait_until_ready(int(img["port"]), comfy, "/system_stats", timeout=300):
                 about = [img.get("label") or ""]
                 if picture_count > 1:
@@ -1443,7 +1633,7 @@ def is_lora_connection(connection):
 # never refused. It also keeps archives out of Open WebUI's document search.
 
 PICTURES_FILTER_ID = "qwen4_pictures"
-PICTURES_FILTER_VERSION = 2
+PICTURES_FILTER_VERSION = 3
 PICTURES_FILTER_TITLE = "Pictures and archives for Qwen4"
 PICTURES_FILTER_SOURCE = r'''"""
 title: Pictures and archives for Qwen4
@@ -1468,19 +1658,22 @@ from pydantic import BaseModel, Field
 
 ARCHIVE_ENDINGS = (".zip", ".cbz", ".rar", ".cbr", ".7z", ".cb7", ".tar", ".cbt", ".tgz", ".tar.gz", ".tbz",
                    ".tbz2", ".tar.bz2", ".txz", ".tar.xz", ".tzst", ".tar.zst")
-LEFT_OUT = "[An earlier picture was left out here to keep the chat within Qwen4's limits.]"
-CONTEXT = __CONTEXT__  # Qwen4's memory for a chat, in tokens (llama-server -c, --parallel)
-MIN_TOKENS, MAX_TOKENS = __MIN_TOKENS__, __MAX_TOKENS__  # tokens per picture (--image-min/max-tokens)
+LEFT_OUT = "[An earlier picture was left out here to keep the chat within the model's limits.]"
+# Each model llama-server runs (Qwen4 first): its memory for a chat in tokens
+# (-c, --parallel), tokens per picture (--image-min/max-tokens), pixels per
+# token, and the size it reads pictures at, in megapixels.
+MODELS = __MODELS__
+DEFAULT_MODEL = next(iter(MODELS))
 TOOL_ID, TOOL_FUNCTION = "__TOOL_ID__", "__TOOL_FUNCTION__"
-HANDED = ("[{n} pictures are attached to this message: more than Qwen4 can look at in one go. To do what the"
+HANDED = ("[{n} pictures are attached to this message: more than the model can look at in one go. To do what the"
           " user asks with them, call the {tool} tool with the user's instruction and source \"attached"
           " pictures\"; it reads every picture one at a time.]")
-PASSED = ("[{n} pictures were attached here: more than Qwen4 can look at in one go. The {tool} tool (source"
+PASSED = ("[{n} pictures were attached here: more than the model can look at in one go. The {tool} tool (source"
           " \"attached pictures\") reads them one at a time.]")
-TOO_MANY = ("[{n} more pictures were attached here but left out: more than Qwen4 can look at in one go. Tell the"
+TOO_MANY = ("[{n} more pictures were attached here but left out: more than the model can look at in one go. Tell the"
             " user that the \"Pictures in archives and folders\" tool (under +) reads any number of pictures"
             " one at a time.]")
-EARLIER_OUT = "[{n} pictures were attached here; they are left out now to keep the chat within Qwen4's memory.]"
+EARLIER_OUT = "[{n} pictures were attached here; they are left out now to keep the chat within the model's memory.]"
 REMOVED = {"type": "text", "text": ""}
 
 
@@ -1521,14 +1714,15 @@ class Filter:
         read_megapixels: float = Field(
             default=__READ_MP__, ge=0.3, le=50.0,
             description="The size Qwen4 reads each picture at (llama.cpp scales pictures to this anyway)."
-                        " Pictures are only ever scaled down to this, and only to stay under the limit.")
+                        " Pictures are only ever scaled down to this, and only to stay under the limit."
+                        " Other models use their own size.")
         upright_photos: bool = Field(
             default=True,
             description="Turn photos the phone saved sideways (an EXIF rotation tag) upright, at full size."
-                        " llama.cpp ignores the tag, so Qwen4 would see them sideways.")
+                        " llama.cpp ignores the tag, so the model would see them sideways.")
         answer_room: int = Field(
             default=20000, ge=1000, le=200000,
-            description="Tokens of Qwen4's memory kept free for thinking and the answer. Pictures past the rest"
+            description="Tokens of the model's memory kept free for thinking and the answer. Pictures past the rest"
                         " are left out, oldest first; a message with more than fit goes to the archive tool.")
         keep_pictures: int = Field(
             default=0, ge=0, le=10000,
@@ -1552,13 +1746,26 @@ class Filter:
                 _, gone = self._cache.popitem(last=False)
                 self._cache_chars -= len(gone) if isinstance(gone, str) else 0
 
-    async def inlet(self, body: dict, __metadata__: dict = None) -> dict:
+    async def inlet(self, body: dict, __metadata__: dict = None, __model__: dict = None) -> dict:
         self._move_archives(body, __metadata__)
-        return await asyncio.to_thread(self._apply, body, __metadata__)
+        return await asyncio.to_thread(self._apply, body, __metadata__, __model__)
 
-    async def request(self, body: dict, __metadata__: dict = None) -> dict:
+    async def request(self, body: dict, __metadata__: dict = None, __model__: dict = None) -> dict:
         # Every call to the model, also the ones after a tool call.
-        return await asyncio.to_thread(self._apply, body, __metadata__)
+        return await asyncio.to_thread(self._apply, body, __metadata__, __model__)
+
+    def _limits(self, body, model):
+        """The limits of the model the chat uses (a preset counts as its base model)."""
+        ids = []
+        if isinstance(model, dict):
+            info = model.get("info") if isinstance(model.get("info"), dict) else {}
+            ids += [info.get("base_model_id"), model.get("id")]
+        ids.append(body.get("model"))
+        found = next((i for i in ids if isinstance(i, str) and i in MODELS), DEFAULT_MODEL)
+        limits = dict(MODELS[found])
+        if found == DEFAULT_MODEL:
+            limits["read_mp"] = float(self.valves.read_megapixels)
+        return limits
 
     def _move_archives(self, body, metadata):
         """Archives are not documents: Open WebUI would search their bytes as
@@ -1581,7 +1788,8 @@ class Filter:
         if archives:
             metadata["qwen4_archives"] = archives
 
-    def _apply(self, body, metadata=None):
+    def _apply(self, body, metadata=None, model=None):
+        limits = self._limits(body, model)
         messages = body.get("messages") or []
         self._name_pictures(messages, metadata)
         parts = []  # (message number, content, index)
@@ -1600,17 +1808,17 @@ class Filter:
             drop = ((len(parts) - keep - 1) // step + 1) * step
         for _, content, i in parts[:drop]:
             content[i] = {"type": "text", "text": LEFT_OUT}
-        parts = self._fit_memory(body, messages, parts[drop:], metadata)
+        parts = self._fit_memory(body, messages, parts[drop:], metadata, limits)
         if self.valves.upright_photos:
             for content, i in parts:
-                self._set(content, i, self._convert(self._url(content[i]), "upright"))
+                self._set(content, i, self._convert(self._url(content[i]), "upright", limits["read_mp"]))
         sizes = [len(self._url(content[i]) or "") for content, i in parts]
         rest = len(json.dumps(messages, default=str)) - sum(sizes)
         limit = int(float(self.valves.request_limit_mb) * 1_000_000) - 300_000  # tools and settings
         total = before = rest + sum(sizes)
         if total > limit:
             done = {"made smaller without visible change": 0, "sent at lower JPEG quality": 0, "left out": 0}
-            # Oldest first: 1) the size Qwen4 reads anyway, as a high-quality JPEG,
+            # Oldest first: 1) the size the model reads anyway, as a high-quality JPEG,
             # 2) the same at lower JPEG quality, 3) as a last resort, leave the oldest out.
             for mode, label in (("read", "made smaller without visible change"),
                                 ("squeeze", "sent at lower JPEG quality")):
@@ -1618,7 +1826,7 @@ class Filter:
                     if total <= limit:
                         break
                     url = self._url(content[i])
-                    small = self._convert(url, mode)
+                    small = self._convert(url, mode, limits["read_mp"])
                     if url and small and len(small) < len(url):
                         total -= len(url) - len(small)
                         self._set(content, i, small)
@@ -1637,8 +1845,8 @@ class Filter:
         self._tidy(messages)
         return body
 
-    def _fit_memory(self, body, messages, parts, metadata):
-        """Keeps the pictures within Qwen4's memory (its context). A message with
+    def _fit_memory(self, body, messages, parts, metadata, limits):
+        """Keeps the pictures within the model's memory (its context). A message with
         more pictures than fit at all goes to the archive tool, which reads them
         one at a time; otherwise the oldest pictures of earlier messages are left
         out. Returns the pictures still sent, as (content, index)."""
@@ -1653,9 +1861,9 @@ class Filter:
         for m, content, i in parts:
             url = self._url(content[i]) or ""
             chars += len(url)
-            cost[(id(content), i)] = self._tokens(url)
+            cost[(id(content), i)] = self._tokens(url, limits)
         text_tokens = max(0, len(json.dumps(messages, default=str)) - chars) // 3
-        budget = CONTEXT - int(self.valves.answer_room) - text_tokens
+        budget = int(limits["context"]) - int(self.valves.answer_room) - text_tokens
         groups = {}
         for part in parts:
             groups.setdefault(part[0], []).append(part)
@@ -1704,7 +1912,7 @@ class Filter:
                     f"{cut} left out (switch on the archive tool to read them all)" if cut else "",
                     f"{len(out)} of the oldest left out" if out else ""]
             print(f"[qwen4 pictures] {len(parts)} pictures need about {sum(cost.values())} tokens and"
-                  f" {max(budget, 0)} fit in Qwen4's memory: {', '.join(w for w in what if w)}.")
+                  f" {max(budget, 0)} fit in the model's memory: {', '.join(w for w in what if w)}.")
         return [(c, i) for _, c, i in kept if (id(c), i) not in out]
 
     @staticmethod
@@ -1725,12 +1933,13 @@ class Filter:
                         picture["name"] = name
                 return
 
-    def _tokens(self, url):
+    def _tokens(self, url, limits):
         """About how many tokens llama.cpp turns this picture into."""
         size = self._size(url)
+        low, high = int(limits["min"]), int(limits["max"])
         if not size:
-            return MAX_TOKENS + 2
-        return int(min(max(size[0] * size[1] / 1024, MIN_TOKENS), MAX_TOKENS)) + 2
+            return high + 2
+        return int(min(max(size[0] * size[1] / float(limits["pixels"]), low), high)) + 2
 
     def _size(self, url):
         if not url or not url.startswith("data:") or ";base64," not in url[:200]:
@@ -1794,13 +2003,13 @@ class Filter:
         if (value.get("url") if isinstance(value, dict) else value) != url:
             content[i] = {**part, "image_url": {**value, "url": url} if isinstance(value, dict) else url}
 
-    def _convert(self, url, mode):
+    def _convert(self, url, mode, read_mp):
         """mode: "upright" turns sideways photos upright at full size; "read"
-        scales to the size Qwen4 reads (as JPEG); "squeeze" does that at lower
-        quality."""
+        scales to read_mp, the size the model reads (as JPEG); "squeeze" does
+        that at lower quality."""
         if not url or not url.startswith("data:") or ";base64," not in url[:200]:
             return url
-        key = (hashlib.sha1(url.encode()).hexdigest(), mode, float(self.valves.read_megapixels))
+        key = (hashlib.sha1(url.encode()).hexdigest(), mode, float(read_mp))
         with self._lock:
             if key in self._cache:
                 self._cache.move_to_end(key)
@@ -1818,7 +2027,7 @@ class Filter:
                 finally:
                     Image.MAX_IMAGE_PIXELS = saved
             sideways = image.format == "JPEG" and image.getexif().get(0x0112, 1) not in (0, 1)
-            limit = int(float(self.valves.read_megapixels) * 1_000_000)
+            limit = int(float(read_mp) * 1_000_000)
             smaller = mode != "upright" and width * height > limit * 1.05
             # PNG, WebP and the like as a high-quality JPEG is often far smaller and looks the same.
             if sideways or smaller or mode == "squeeze" or (mode == "read" and image.format != "JPEG"):
@@ -1860,13 +2069,13 @@ class Filter:
 
 
 ARCHIVE_TOOL_ID = "qwen4_archive_pictures"
-ARCHIVE_TOOL_VERSION = 2
+ARCHIVE_TOOL_VERSION = 3
 ARCHIVE_TOOL_TITLE = "Pictures in archives and folders"
 ARCHIVE_TOOL_FUNCTION = "read_pictures_in_archive"
 ARCHIVE_TOOL_SOURCE = r'''"""
 title: Pictures in archives and folders
 author: Qwen4 launcher
-description: Reads every picture in a zip, rar, 7z or tar file (or a folder on this PC) one at a time with Qwen4 and does what you ask with each, such as translating its text.
+description: Reads every picture in a zip, rar, 7z or tar file (or a folder on this PC) one at a time with the chat's model and does what you ask with each, such as translating its text.
 version: __VERSION__
 """
 # Made by the Qwen4 launcher. Changes to this code are replaced at the next
@@ -1899,6 +2108,10 @@ LOCKED = re.compile(r"(?i)wrong password|password (is )?(required|incorrect)|inc
 SYSTEM = ("You look at one picture at a time from a set the user gave you, and do exactly what the user's"
           " instruction asks for this one picture. Answer with the result only, with no greeting and no"
           " remarks about the task. If the picture has no text where text was asked for, say so in one line.")
+# The models llama-server runs (Qwen4 first) and their sampling with and
+# without thinking. The pictures are read by the chat's own model, so no
+# other model has to be loaded for them.
+MODELS = __MODELS__
 
 
 def natural_key(text):
@@ -1916,7 +2129,7 @@ class Tools:
         model: str = Field(default="__MODEL__", description="The model name llama-server answers to.")
         thinking: bool = Field(
             default=False,
-            description="Let Qwen4 think before each picture's answer: sometimes better on hard pages, much slower.")
+            description="Let the model think before each picture's answer: sometimes better on hard pages, much slower.")
         max_answer_tokens: int = Field(default=4096, ge=256, le=65536, description="Longest answer per picture.")
         max_pictures: int = Field(default=2000, ge=1, le=100000, description="At most this many pictures per run.")
         results_folder: str = Field(default="__RESULTS__", description="Every run's results are also saved here.")
@@ -1936,6 +2149,7 @@ class Tools:
         __metadata__: dict = None,
         __files__: list = None,
         __event_emitter__=None,
+        __model__: dict = None,
     ) -> str:
         """
         Opens an archive attached to the chat (zip, rar, 7z, tar, cbz, cbr), a folder or archive on this PC, or the many pictures attached to a message, and handles every picture one at a time with your own vision, following the instruction. Use it whenever the user asks to translate, transcribe, describe or check all the pictures in an archive, a zip or a folder, or when a note says there are more pictures attached than you can look at in one go. Each picture's result is shown to the user as it is done. Afterwards, don't repeat the results: say in a sentence or two what was done and offer help.
@@ -1947,6 +2161,7 @@ class Tools:
                 await __event_emitter__({"type": "status", "data": {"description": text, "done": done}})
 
         user = __user__ or {}
+        model_id = self._model_id(__model__)
         work = None
         try:
             loose = self._loose_pictures(source, __metadata__ or {}, __files__ or [])
@@ -1983,7 +2198,7 @@ class Tools:
                 await status(f"Picture {n} of {len(pictures)}: {name}")
                 try:
                     url, thumb = await asyncio.to_thread(self._prepare, file)
-                    answer = await asyncio.to_thread(self._ask, instruction, url, n, len(pictures), name)
+                    answer = await asyncio.to_thread(self._ask, instruction, url, n, len(pictures), name, model_id)
                 except ConnectionError as exc:
                     text = f"Stopped at picture {n}: {exc}"
                     await status(text, True)
@@ -2010,9 +2225,19 @@ class Tools:
             if work is not None:
                 shutil.rmtree(work, ignore_errors=True)
 
+    def _model_id(self, model):
+        """The chat's model as llama-server knows it (a preset counts as its
+        base model); otherwise the one in the settings."""
+        if isinstance(model, dict):
+            info = model.get("info") if isinstance(model.get("info"), dict) else {}
+            for model_id in (info.get("base_model_id"), model.get("id")):
+                if isinstance(model_id, str) and model_id in MODELS:
+                    return model_id
+        return self.valves.model
+
     @staticmethod
     def _loose_pictures(source, metadata, files):
-        """Pictures of a message with more than Qwen4 can look at in one go;
+        """Pictures of a message with more than the model can look at in one go;
         the pictures filter puts them in metadata["qwen4_pictures"]."""
         loose = [p for p in metadata.get("qwen4_pictures") or [] if isinstance(p, dict) and p.get("url")]
         source = (source or "").strip().strip('"').casefold()
@@ -2205,10 +2430,12 @@ class Tools:
         thumb.convert("RGB").save(out, "JPEG", quality=70)
         return url, "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii")
 
-    def _ask(self, instruction, url, n, total, name):
+    def _ask(self, instruction, url, n, total, name, model_id=None):
         think = bool(self.valves.thinking)
+        model_id = model_id or self.valves.model
+        sampling = (MODELS.get(model_id) or next(iter(MODELS.values())))["thinking" if think else "direct"]
         body = {
-            "model": self.valves.model,
+            "model": model_id,
             "messages": [
                 {"role": "system", "content": SYSTEM},
                 {"role": "user", "content": [
@@ -2217,9 +2444,7 @@ class Tools:
             ],
             "stream": False,
             "max_tokens": int(self.valves.max_answer_tokens) * (3 if think else 1),
-            "temperature": 0.6 if think else 0.7,
-            "top_p": 0.95 if think else 0.8,
-            "top_k": 20,
+            **sampling,
         }
         if not think:
             body["reasoning_effort"] = "off"  # as the No thinking preset
@@ -2319,11 +2544,11 @@ def int_arg(args, names, default):
         return default
 
 
-def image_token_limits(args):
-    """Tokens per picture for Qwen4 in llama.cpp: --image-min-tokens and
-    --image-max-tokens (Qwen-VL: 8 and 46x46 if not given)."""
-    low = max(1, int_arg(args, {"--image-min-tokens"}, 8))
-    high = max(1, int_arg(args, {"--image-max-tokens"}, 46 * 46))
+def image_token_limits(args, defaults=(8, 46 * 46)):
+    """Tokens per picture in llama.cpp: --image-min-tokens and
+    --image-max-tokens (if not given, Qwen-VL: 8 and 46x46; Gemma 4: 70 and 280)."""
+    low = max(1, int_arg(args, {"--image-min-tokens"}, defaults[0]))
+    high = max(1, int_arg(args, {"--image-max-tokens"}, defaults[1]))
     return min(low, high), high
 
 
@@ -2334,10 +2559,40 @@ def image_read_megapixels(args):
 
 
 def context_per_chat(args):
-    """Qwen4's memory for one chat: -c divided by --parallel."""
+    """A model's memory for one chat: -c divided by --parallel."""
     ctx = int_arg(args, {"-c", "--ctx-size"}, 131072)
     ctx = ctx if ctx > 0 else 262144  # 0: the model's own length
     return max(4096, ctx // max(1, int_arg(args, {"-np", "--parallel"}, 1)))
+
+
+# Pixels per picture token: Qwen-VL 32x32; Gemma 4 16x16 patches, pooled 3x3.
+PIXELS_PER_TOKEN = {"qwen": 32 * 32, "gemma": 48 * 48}
+DEFAULT_PICTURE_TOKENS = {"qwen": (8, 46 * 46), "gemma": (70, 280)}
+# Sampling for the archive tool, with and without thinking (the models' own recommendations).
+TOOL_SAMPLING = {
+    "qwen": {"thinking": {"temperature": 0.6, "top_p": 0.95, "top_k": 20},
+             "direct": {"temperature": 0.7, "top_p": 0.8, "top_k": 20}},
+    "gemma": {"thinking": {"temperature": 1.0, "top_p": 0.95, "top_k": 64},
+              "direct": {"temperature": 1.0, "top_p": 0.95, "top_k": 64}},
+}
+
+
+def model_family(entry):
+    return "gemma" if "gemma" in str(entry.get("kind") or entry.get("id") or "").lower() else "qwen"
+
+
+def model_limits(cfg, llama_args):
+    """Picture limits and archive-tool sampling of each model llama-server
+    runs, Qwen4 first: ({id: limits}, {id: sampling})."""
+    limits, sampling = {}, {}
+    for model_id, args, family in [(cfg["alias"], llama_args, "qwen")] + [
+            (e["id"], e["llama_args"], model_family(e)) for e in configured_extras(cfg)]:
+        low, high = image_token_limits(args, DEFAULT_PICTURE_TOKENS[family])
+        pixels = PIXELS_PER_TOKEN[family]
+        limits[model_id] = {"context": context_per_chat(args), "min": low, "max": high, "pixels": pixels,
+                            "read_mp": round(high * pixels / 1_000_000, 2)}
+        sampling[model_id] = TOOL_SAMPLING[family]
+    return limits, sampling
 
 
 def upsert_function_row(conn, table, row_id, values, now):
@@ -2370,14 +2625,14 @@ def sync_picture_helpers(cfg, llama_args):
     if not path.exists():
         return
     root = Path(cfg["root"])
-    low, high = image_token_limits(llama_args)
+    limits, sampling = model_limits(cfg, llama_args)
     filter_source = (PICTURES_FILTER_SOURCE.replace("__VERSION__", str(PICTURES_FILTER_VERSION))
                      .replace("__READ_MP__", repr(image_read_megapixels(llama_args)))
-                     .replace("__CONTEXT__", str(context_per_chat(llama_args)))
-                     .replace("__MIN_TOKENS__", str(low)).replace("__MAX_TOKENS__", str(high))
+                     .replace("__MODELS__", json.dumps(limits))
                      .replace("__TOOL_ID__", ARCHIVE_TOOL_ID).replace("__TOOL_FUNCTION__", ARCHIVE_TOOL_FUNCTION))
     tool_source = (ARCHIVE_TOOL_SOURCE.replace("__VERSION__", str(ARCHIVE_TOOL_VERSION))
                    .replace("__LLAMA_URL__", f"http://127.0.0.1:{cfg['llama_port']}/v1/chat/completions")
+                   .replace("__MODELS__", json.dumps(sampling))
                    .replace("__MODEL__", cfg["alias"])
                    .replace("__RESULTS__", str(root / "picture-results").replace("\\", "\\\\"))
                    .replace("__WORK__", str(root / "temp").replace("\\", "\\\\"))
@@ -2388,7 +2643,8 @@ def sync_picture_helpers(cfg, llama_args):
                                                          "description": description, "version": str(version)}}
 
     now = int(time.time())
-    presets_ids = [cfg["alias"], "qwen4-precise", "qwen4-quick", NO_THINKING_ID]  # not Roleplay
+    presets_ids = [cfg["alias"], "qwen4-precise", "qwen4-quick", NO_THINKING_ID] + [  # not Roleplay
+        e["id"] for e in configured_extras(cfg)]
     # The filter first and on its own, so a problem with the tool can't keep it out.
     try:
         with sqlite3.connect(str(path), timeout=10) as conn:
@@ -2411,7 +2667,7 @@ def sync_picture_helpers(cfg, llama_args):
             except (TypeError, ValueError):
                 limit = 95.0
             how = {"added": "added", "updated": f"updated to version {PICTURES_FILTER_VERSION}"}.get(done, "on")
-            log(f"[launcher] Pictures filter {how}: requests to Qwen4 are kept under {limit:g} MB"
+            log(f"[launcher] Pictures filter {how}: requests to llama-server are kept under {limit:g} MB"
                 " (llama-server refuses more with HTTP 413).")
     except sqlite3.Error as exc:
         log(f"[launcher] Could not add the pictures filter: {exc}")
@@ -2476,8 +2732,11 @@ def with_image_room(args, reserve_mb):
     return new
 
 
-def start_comfyui(img):
-    """Starts ComfyUI on 127.0.0.1 only; its output goes to comfyui.log."""
+def start_comfyui(img, free_vram=False):
+    """Starts ComfyUI on 127.0.0.1 only; its output goes to comfyui.log.
+    free_vram: ComfyUI moves its models to system RAM after each picture, so
+    a chat model loaded later (a switch to another model) finds the GPU
+    memory llama.cpp's --fit counts on."""
     python, main = Path(img["python"]), Path(img["main"])
     if not python.exists() or not main.exists():
         log(f"[launcher] ComfyUI is not installed completely ({python if not python.exists() else main} is missing).")
@@ -2490,6 +2749,8 @@ def start_comfyui(img):
     env.pop("VIRTUAL_ENV", None)
     command = [str(python), "-s", str(main), "--listen", "127.0.0.1", "--port", str(int(img["port"])),
                "--base-directory", str(base), "--disable-auto-launch", "--disable-partner-nodes"]
+    if free_vram:
+        command.append("--disable-smart-memory")
     out = open(log_path, "wb")
     try:
         child = subprocess.Popen(command, cwd=str(main.parent), env=env, stdout=out, stderr=subprocess.STDOUT)
@@ -2539,6 +2800,20 @@ ROLEPLAY_PROMPT = (
     "Text in (brackets) or starting with OOC: is the user talking to you out of character; answer that "
     "briefly and plainly. No warnings, disclaimers or moral comments."
 )
+# The extra models' entries in the model list ("kind" comes from the installer).
+EXTRA_PRESETS = {
+    "medgemma": {
+        "description": "Google's medical model (MedGemma 2 26B-A4B, not abliterated): medical questions, notes, "
+                       "lab results and medical pictures such as X-rays or skin photos. It is not a doctor: check "
+                       "what it says. Picking it loads it in place of Qwen4 (about half a minute).",
+        "system": "",
+    },
+    "gemma": {
+        "description": "Google's Gemma 4 26B-A4B with its refusals removed (abliterated). Reads pictures. "
+                       "Picking it loads it in place of Qwen4 (about half a minute).",
+        "system": DIRECT_PROMPT,
+    },
+}
 # Every built-in tool category Open WebUI 0.14 knows (utils/tools.py).
 BUILTIN_CATEGORIES = (
     "automations", "calendar", "channels", "chats", "code_interpreter", "files", "image_generation",
@@ -2592,6 +2867,46 @@ def presets(cfg):
                "presence_penalty": 1.5, "custom_params": {"dry_multiplier": 0.8}},
               system=ROLEPLAY_PROMPT, tools=roleplay_builtin_tools()),
     ]
+
+
+def extra_presets(cfg):
+    """Model-list entries for the extra models: a name, a description and,
+    for the abliterated Gemma, the direct-answer prompt. Their sampling is set
+    on llama-server (Google's: temperature 1.0, top_p 0.95, top_k 64)."""
+    found = []
+    for extra in configured_extras(cfg):
+        kind = EXTRA_PRESETS.get(str(extra.get("kind") or ""), {})
+        caps = {"vision": bool(extra.get("vision")), "file_upload": True, "web_search": True,
+                "code_interpreter": True, "citations": True}
+        found.append({
+            "id": extra["id"], "base_model_id": None, "name": extra.get("name") or extra["id"],
+            "meta": {"description": kind.get("description", ""), "capabilities": caps,
+                     "builtinTools": general_builtin_tools(), "defaultFeatureIds": list(DEFAULT_FEATURES)},
+            "params": {"system": kind["system"]} if kind.get("system") else {},
+            "access_grants": PUBLIC, "is_active": True,
+        })
+    return found
+
+
+def add_extra_presets(cfg):
+    """Adds each extra model's model-list entry once; one you delete stays deleted."""
+    marker = Path(cfg["data_dir"]) / "qwen4-extra-models.txt"
+    try:
+        done = set(marker.read_text(encoding="utf-8").split()) if marker.exists() else set()
+    except OSError:
+        done = set()
+    wanted = [m for m in extra_presets(cfg) if m["id"] not in done]
+    if not wanted or not db_path(cfg).exists():
+        return
+    added = add_missing_presets(cfg, wanted)
+    if added is None:
+        return  # tried again at the next start
+    try:
+        marker.write_text("\n".join(sorted(done | {m["id"] for m in wanted})) + "\n", encoding="utf-8")
+    except OSError as exc:
+        log(f"[launcher] Could not write {marker}: {exc}")
+    for name in added:
+        log(f"[launcher] New in the model list: {name}.")
 
 
 def general_builtin_tools():
@@ -2707,9 +3022,10 @@ asyncio.run(main())
 """
 
 
-def add_missing_presets(cfg):
-    """Adds the presets an older install lacks. Returns their names, or None
-    if that failed (it is tried again at the next start)."""
+def add_missing_presets(cfg, candidates=None):
+    """Adds the presets an older install lacks (or those of candidates).
+    Returns their names, or None if that failed (it is tried again at the
+    next start)."""
     path = db_path(cfg)
     try:
         with sqlite3.connect(str(path), timeout=10) as conn:
@@ -2718,7 +3034,7 @@ def add_missing_presets(cfg):
     except sqlite3.Error as exc:
         log(f"[launcher] Could not read the presets: {exc}")
         return None
-    wanted = [m for m in presets(cfg) if m["id"] not in have]
+    wanted = [m for m in (presets(cfg) if candidates is None else candidates) if m["id"] not in have]
     if not wanted:
         return []
     if not row:
