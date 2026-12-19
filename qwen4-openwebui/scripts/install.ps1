@@ -19,8 +19,8 @@
        Firewall rule for private networks. llama-server stays on this PC.
     9. Optional (-ImageGen): ComfyUI with Z-Image Turbo for image generation in
        Open WebUI, started with it by START.bat (START-WITHOUT-IMAGES.bat skips it).
-   10. Optional (-ExtraModels): MedGemma 2 (Google's medical model) and an
-       abliterated Gemma 4, switchable in Open WebUI's model list.
+   10. Optional (-ExtraModels): MedGemma 2 (Google's medical model), MedGemma 2
+       abliterated and an abliterated Gemma 4, switchable in Open WebUI's model list.
 
 .EXAMPLE
     .\install.ps1                           # normal install
@@ -31,6 +31,8 @@
     .\install.ps1 -ImageGen                 # add image generation (ComfyUI + Z-Image Turbo)
     .\install.ps1 -ImageModel nsfw          # pictures with the community Z-Image Turbo NSFW v2 instead
     .\install.ps1 -ExtraModels medgemma,gemma  # add MedGemma 2 and Gemma 4 abliterated to the model list
+    .\install.ps1 -ExtraModels medgemma-abliterated  # MedGemma 2 without refusals
+    .\install.ps1 -QwenModel heretic        # switch to the Heretic v3 abliteration of Qwen4
 #>
 [CmdletBinding()]
 param(
@@ -61,6 +63,13 @@ param(
 
     # Quant to download, for example Q5_K_M (default: UD-Q4_K_XL). Remembered.
     [string]$Quant = '',
+
+    # Which abliterated Qwen4: 'heretic' (OS-Software's Heretic v3, measured
+    # closest to the original Qwen4; the default for new installs) or 'huihui'
+    # (Huihui's, the one earlier versions installed and still keep until you
+    # choose). Switching downloads the other one (about 36 GB). Remembered.
+    [ValidateSet('', 'heretic', 'huihui')]
+    [string]$QwenModel = '',
 
     # MTP draft depth (1-8, default 2). Remembered.
     [int]$DraftMax = 0,
@@ -129,9 +138,10 @@ param(
     [int]$ComfyPort = 0,
 
     # Extra models you can switch to in Open WebUI's model list (one runs at a
-    # time): 'medgemma' (MedGemma 2, Google's medical model), 'gemma' (Gemma 4
-    # abliterated), 'medgemma,gemma' for both, or 'none'. About 24 GB each.
-    # Remembered; asked once if not given.
+    # time): 'medgemma' (MedGemma 2, Google's medical model),
+    # 'medgemma-abliterated' (MedGemma 2 without refusals), 'gemma' (Gemma 4
+    # abliterated), several with commas ('medgemma,gemma'), 'all' or 'none'.
+    # About 24 GB each. Remembered; asked once if not given.
     [string]$ExtraModels = '',
 
     # With Web Search switched on in a chat, the model can also open pages on
@@ -173,17 +183,38 @@ $Sampling = [ordered]@{
     presence_penalty = 0.0
 }
 
+# The two abliterated Qwen4 builds (-QwenModel). Both are Qwen4-35B-A3B with
+# its refusals removed, in Unsloth's UD formats, so every setting below fits
+# both. Heretic v3 publishes its measurements (model card): MMLU 81.51% against
+# 81.58% for the original, KL divergence 0.046 to 0.058 from the original's
+# UD-Q4_K_XL, 2 refusals in 208 test prompts. Huihui's card calls its method
+# a crude proof of concept and publishes none.
+$QwenVariants = [ordered]@{
+    heretic = [ordered]@{
+        Short     = 'Qwen4-35B-A3B Uncensored Heretic v3'
+        Repos     = @('OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF')
+        # Older versions (v1/, v2/) and a LoRA sit in folders beside it.
+        SkipPaths = '(?i)patch|^v\d+/|^lora/'
+    }
+    huihui  = [ordered]@{
+        Short     = 'Qwen4-35B-A3B abliterated (Huihui)'
+        Repos     = @(
+            'huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF',
+            'mradermacher/Huihui-Qwen4-35B-A3B-abliterated-i1-GGUF',
+            'mradermacher/Huihui-Qwen4-35B-A3B-abliterated-GGUF',
+            'prithivMLmods/Huihui-Qwen4-35B-A3B-abliterated-GGUF',
+            'eightman999/Huihui-Qwen4-35B-A3B-abliterated-GGUF'
+        )
+        # huihui-ai also ships per-layer patch files; only whole models count.
+        SkipPaths = '(?i)patch'
+    }
+}
+
 $Spec = [ordered]@{
-    Short        = 'Qwen4-35B-A3B abliterated'
-    Repos        = @(
-        'huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF',
-        'mradermacher/Huihui-Qwen4-35B-A3B-abliterated-i1-GGUF',
-        'mradermacher/Huihui-Qwen4-35B-A3B-abliterated-GGUF',
-        'prithivMLmods/Huihui-Qwen4-35B-A3B-abliterated-GGUF',
-        'eightman999/Huihui-Qwen4-35B-A3B-abliterated-GGUF'
-    )
-    # huihui-ai also ships per-layer patch files; only whole models count.
-    SkipPaths    = '(?i)patch'
+    # Short, Repos and SkipPaths come from $QwenVariants (-QwenModel).
+    Short        = ''
+    Repos        = @()
+    SkipPaths    = ''
     # UD-Q4_K_XL: about 24.7 GB on the GPU. Its 11 GB n-gram table stays in
     # system RAM (llama.cpp reads a few rows per token), so it leaves room for
     # the vision projector, MTP and a 128K f16 cache on 32 GB.
@@ -264,7 +295,7 @@ $FullVramGB = 16
 $LlamaCppMinBuild = 12973      # first build that runs Qwen4 (architecture qwen4exp)
 $LlamaCppKnownGood = 'b13171'  # used when GitHub's API cannot be reached
 
-# Extra models (-ExtraModels). Both are Gemma 4 26B-A4B mixtures of experts
+# Extra models (-ExtraModels). All are Gemma 4 26B-A4B mixtures of experts
 # (about 4B active, fast on a 5090) at Q6_K, about 23 GB, plus a 1.2 GB vision
 # projector. llama-server loads one model at a time and swaps on request.
 # Google's sampling (temperature 1.0, top_p 0.95, top_k 64) and an fp16 KV
@@ -277,6 +308,15 @@ $ExtraModelCatalog = [ordered]@{
         Label = 'MedGemma 2 26B-A4B, Google''s medical model'
         # The llama.cpp project's own conversion of google/medgemma-2-26B-A4B-it.
         Repo = 'ggml-org/medgemma-2-26B-A4B-it-GGUF'; TextGenProfile = 'medgemma'
+        Terms = 'https://developers.google.com/health-ai-developer-foundations/terms'
+    }
+    'medgemma-abliterated' = [ordered]@{
+        Id = 'medgemma-2-26b-a4b-abliterated'; Name = 'MedGemma 2 abliterated (medical)'
+        Label = 'MedGemma 2 26B-A4B abliterated (Heretic "UNCENSORED")'
+        # xtools-at's Heretic version of google/medgemma-2-26B-A4B-it: 5 refusals
+        # in 100 test prompts against 100 for Google's original, KL divergence
+        # 0.038 (model card). GGUF files and vision projector by mradermacher.
+        Repo = 'mradermacher/medgemma-2-26B-A4B-it-UNCENSORED-heretic-GGUF'; TextGenProfile = ''
         Terms = 'https://developers.google.com/health-ai-developer-foundations/terms'
     }
     gemma    = [ordered]@{
@@ -1093,14 +1133,14 @@ function Copy-ModelFile([string]$Source) {
 # Extra models
 # ---------------------------------------------------------------------------
 function ConvertTo-ExtraList([string]$Text) {
-    # 'medgemma,gemma', 'both', 'none' -> the catalog keys, in catalog order.
+    # 'medgemma,gemma', 'all', 'none' -> the catalog keys, in catalog order.
     $words = @($Text.ToLowerInvariant() -split '[,;+\s]+' | Where-Object { $_ })
     $keys = @()
     foreach ($w in $words) {
         if ($w -eq 'none') { continue }
         elseif ($w -eq 'both' -or $w -eq 'all') { $keys += @($ExtraModelCatalog.Keys) }
         elseif ($ExtraModelCatalog.Contains($w)) { $keys += $w }
-        else { Stop-Install "-ExtraModels: '$w' is not one of medgemma, gemma, both, none." }
+        else { Stop-Install ("-ExtraModels: '$w' is not one of {0}, all, none." -f (@($ExtraModelCatalog.Keys) -join ', ')) }
     }
     return @($ExtraModelCatalog.Keys | Where-Object { $keys -contains $_ })
 }
@@ -1639,6 +1679,10 @@ $SavedCache = if ($CacheType) { $CacheType } elseif (Get-SavedSetting 'cache_typ
 $SavedDepth = if ($DraftMax -gt 0) { $DraftMax } elseif (Get-SavedSetting 'draft_max') { [int](Get-SavedSetting 'draft_max') } else { 0 }
 $SavedBudget = if ($ThinkingBudget -ge 0) { $ThinkingBudget } elseif ($null -ne (Get-SavedSetting 'thinking_budget')) { [int](Get-SavedSetting 'thinking_budget') } else { -1 }
 $ModelQuant = if ($Quant) { $Quant } elseif (Get-SavedSetting 'quant') { [string](Get-SavedSetting 'quant') } else { '' }
+# Which abliterated Qwen4. An install made before the choice existed has Huihui's.
+$savedQwen = [string](Get-SavedSetting 'qwen_model')
+$QwenChoice = if ($QwenModel) { $QwenModel } elseif ($QwenVariants.Contains($savedQwen)) { $savedQwen } elseif (Get-SavedSetting 'model') { 'huihui' } else { 'heretic' }
+foreach ($k in 'Short', 'Repos', 'SkipPaths') { $Spec[$k] = $QwenVariants[$QwenChoice][$k] }
 $WebUIChoice = if ($OpenWebUIVersion) { $OpenWebUIVersion.Trim().TrimStart('v') } elseif (Get-SavedSetting 'open_webui_choice') { [string](Get-SavedSetting 'open_webui_choice') } else { '' }
 if ($WebUIChoice -eq 'default' -or $WebUIChoice -eq "$OpenWebUILine") { $WebUIChoice = '' }
 $SavedImages = Get-SavedSetting 'image_gen'
@@ -1672,11 +1716,14 @@ else {
         Write-Host '   Extra models (optional), to switch to in Open WebUI''s model list. One runs at a time;'
         Write-Host '   picking one loads it in place of Qwen4 in about half a minute. About 24 GB each.'
         Write-Host '     1) MedGemma 2 26B-A4B: Google''s medical model (questions, reports, X-rays...)'
-        Write-Host '     2) Gemma 4 26B-A4B abliterated: Google''s Gemma 4 without refusals'
-        Write-Host '     3) both'
-        Write-Host '     4) none'
-        $answer = Read-Choice '  Add which? (1/2/3/4)' @('1', '2', '3', '4') '4'
-        $ExtraKeys = @(ConvertTo-ExtraList (@{ '1' = 'medgemma'; '2' = 'gemma'; '3' = 'both'; '4' = 'none' }[$answer]))
+        Write-Host '     2) MedGemma 2 abliterated: the same medical model without refusals'
+        Write-Host '     3) Gemma 4 26B-A4B abliterated: Google''s Gemma 4 without refusals'
+        Write-Host '     4) all three'
+        Write-Host '     5) none'
+        $combos = @('1', '2', '3', '4', '5', '1,2', '1,3', '2,3', '1,2,3')
+        $answer = Read-Choice '  Add which? (1-5, or several such as 2,3)' $combos '5'
+        $pick = @{ '1' = 'medgemma'; '2' = 'medgemma-abliterated'; '3' = 'gemma'; '4' = 'all'; '5' = 'none' }
+        $ExtraKeys = @(ConvertTo-ExtraList ((@($answer -split ',') | ForEach-Object { $pick[$_.Trim()] }) -join ','))
     }
 }
 $ExtraFiles = [ordered]@{}
@@ -1717,8 +1764,9 @@ Install-SevenZip (Join-Path $InstallDir '7-zip')
 
 # --- The model --------------------------------------------------------------
 $prevModel = Get-SavedSetting 'model'
+$prevVariant = if ($prevModel -and ($QwenVariants.heretic.Repos -contains [string]$prevModel.repo)) { 'heretic' } else { 'huihui' }
 $model = $null
-if ($prevModel -and (-not $ModelQuant -or $ModelQuant -eq $prevModel.quant)) {
+if ($prevModel -and $prevVariant -eq $QwenChoice -and (-not $ModelQuant -or $ModelQuant -eq $prevModel.quant)) {
     $parts = @($prevModel.parts | ForEach-Object { Join-Path $ModelsDir $_ })
     if ($parts.Count -gt 0 -and @($parts | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -eq 0) {
         $model = [pscustomobject]@{ File = $prevModel.file; Parts = $parts; Repo = $prevModel.repo; Quant = $prevModel.quant }
@@ -1728,6 +1776,10 @@ if ($prevModel -and (-not $ModelQuant -or $ModelQuant -eq $prevModel.quant)) {
 $fromTextGen = $null
 if (-not $model -and $ReuseFrom -ne 'none') {
     $fromTextGen = Find-TextGenQwen4
+    if ($fromTextGen -and -not ($Spec.Repos -contains [string]$fromTextGen.Repo)) {
+        Write-Note "TextGen5090 has another build of Qwen4 ($($fromTextGen.Repo)); downloading $($Spec.Short) instead."
+        $fromTextGen = $null
+    }
     if ($fromTextGen -and $ModelQuant -and $ModelQuant -ne $fromTextGen.Quant) {
         Write-Note "TextGen5090 has Qwen4 $($fromTextGen.Quant), not $ModelQuant; downloading instead."
         $fromTextGen = $null
@@ -1744,6 +1796,17 @@ if (-not $model) {
     Write-Step "Downloading $($Spec.Short) $($candidate.Quant) (about 37 GB)"
     $local = @(Save-ModelFiles $candidate)
     $model = [pscustomobject]@{ File = (Split-Path $local[0] -Leaf); Parts = $local; Repo = $candidate.Repo; Quant = $candidate.Quant }
+}
+# The model used before stays on disk, so going back needs no download.
+if ($prevModel -and $prevModel.parts) {
+    $oldParts = @($prevModel.parts | Where-Object { $_ } | ForEach-Object { Join-Path $ModelsDir $_ } |
+        Where-Object { (Test-Path -LiteralPath $_) -and (@($model.Parts) -notcontains $_) })
+    if ($oldParts.Count -gt 0) {
+        $oldSize = 0L
+        foreach ($f in $oldParts) { $oldSize += (Get-Item -LiteralPath $f).Length }
+        Write-Note ("The model used before is still in {0} ({1}); delete these files to free the space:" -f $ModelsDir, (Format-Size $oldSize))
+        foreach ($f in $oldParts) { Write-Info "  $(Split-Path $f -Leaf)" }
+    }
 }
 
 # Read the real file to decide how MTP runs.
@@ -1916,6 +1979,7 @@ $stateOut = [ordered]@{
     draft_max         = $SavedDepth
     thinking_budget   = $(if ($SavedBudget -ge 0) { $SavedBudget } else { $null })
     quant             = $(if ($Quant) { $Quant } else { [string](Get-SavedSetting 'quant') })
+    qwen_model        = $QwenChoice
     open_webui_choice = $WebUIChoice
     open_webui        = $WebUIVersion
     llama_cpp         = $LlamaCppTag
@@ -1952,7 +2016,7 @@ Write-Host ''
 Write-Host '  ================================================================' -ForegroundColor Green
 Write-Host '   Done.' -ForegroundColor Green
 Write-Host '  ================================================================' -ForegroundColor Green
-Write-Host "   Model:    $($model.File)"
+Write-Host "   Model:    $($model.File)  ($($Spec.Short))"
 Write-Host ("             llama.cpp {0}, context {1:N0} tokens, KV cache {2}, {3}, expected {4}" -f $LlamaCppTag, $ctx, $cache, $mtpText, $Spec.Speed)
 Write-Host ("             vision {0}, {1}" -f $visionText, $budgetText)
 if ($extraCfg.Count -gt 0) {

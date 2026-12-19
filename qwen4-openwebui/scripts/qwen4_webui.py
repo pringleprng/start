@@ -234,6 +234,8 @@ def webui_env(cfg):
         "ENABLE_OPENAI_API": "True",
         "OPENAI_API_BASE_URLS": f"http://127.0.0.1:{cfg['llama_port']}/v1",
         "OPENAI_API_KEYS": "none",
+        # Marked as llama.cpp: see LLAMA_CONNECTION.
+        "OPENAI_API_CONFIGS": json.dumps({"0": LLAMA_CONNECTION}),
         "DEFAULT_MODELS": cfg["alias"],
         # Titles are written without thinking, so they take a second, not a
         # long think: by the No thinking preset, or with extra models by the
@@ -283,6 +285,14 @@ def webui_command(host, port):
 
 
 LOCAL_URL = re.compile(r"^https?://(127\.0\.0\.1|localhost):\d+/v1/?$", re.I)
+# Open WebUI's connection type "llama.cpp" (Admin Panel > Settings >
+# Connections). With it, Open WebUI sends Qwen4's earlier thinking back with
+# the chat (as reasoning_content), as Qwen4's chat template expects
+# (preserve_thinking is on by default); otherwise every earlier answer reaches
+# the model with an empty think block, and its plan is lost between a tool
+# call and the answer. It also shows which model is loaded and lets Continue
+# carry on a cut-off reply cleanly.
+LLAMA_CONNECTION = {"enable": True, "provider": "llama.cpp"}
 # Blocked for the model's web tools (Open WebUI adds cloud metadata and the like).
 THIS_PC_BLOCKS = "!127.0.0.0/8,!::1,!localhost,!0.0.0.0/8"
 # Titles and other background tasks without thinking (llama.cpp: any model).
@@ -291,8 +301,9 @@ TITLE_PARAMS = {"reasoning_effort": "off"}
 
 def sync_saved_settings(cfg):
     """Point Open WebUI's saved connection at this llama-server port (it may
-    have changed with -LlamaPort since the database was made). Other saved
-    connections are left alone."""
+    have changed with -LlamaPort since the database was made), and mark it as
+    llama.cpp (LLAMA_CONNECTION) unless you chose a type for it yourself.
+    Other saved connections are left alone."""
     path = Path(cfg["data_dir"]) / "webui.db"
     if not path.exists():
         return
@@ -306,10 +317,29 @@ def sync_saved_settings(cfg):
             if not isinstance(urls, list):
                 return
             fixed = [url if isinstance(u, str) and LOCAL_URL.match(u) else u for u in urls] or [url]
+            now = int(time.time())
             if fixed != urls:
                 conn.execute("UPDATE config SET value = ?, updated_at = ? WHERE key = 'openai.api_base_urls'",
-                             (json.dumps(fixed), int(time.time())))
-                conn.commit()
+                             (json.dumps(fixed), now))
+            row = conn.execute("SELECT value FROM config WHERE key = 'openai.api_configs'").fetchone()
+            configs = (json.loads(row[0]) if isinstance(row[0], str) else row[0]) if row else {}
+            if isinstance(configs, dict):
+                marked = dict(configs)
+                for i, u in enumerate(fixed):
+                    entry = marked.get(str(i))
+                    entry = dict(entry) if isinstance(entry, dict) else {}
+                    if isinstance(u, str) and LOCAL_URL.match(u) and not entry.get("provider"):
+                        marked[str(i)] = {**LLAMA_CONNECTION, **entry, "provider": LLAMA_CONNECTION["provider"]}
+                if marked != configs:
+                    if row:
+                        conn.execute("UPDATE config SET value = ?, updated_at = ? WHERE key = 'openai.api_configs'",
+                                     (json.dumps(marked), now))
+                    else:
+                        conn.execute("INSERT INTO config (key, value, updated_at) VALUES ('openai.api_configs', ?, ?)",
+                                     (json.dumps(marked), now))
+                    log("[launcher] Open WebUI's connection to llama-server is now of type llama.cpp: "
+                        "Qwen4 sees its earlier thinking again.")
+            conn.commit()
     except (sqlite3.Error, ValueError) as exc:
         log(f"[launcher] Could not check Open WebUI's saved settings: {exc}")
 
@@ -1633,7 +1663,7 @@ def is_lora_connection(connection):
 # never refused. It also keeps archives out of Open WebUI's document search.
 
 PICTURES_FILTER_ID = "qwen4_pictures"
-PICTURES_FILTER_VERSION = 3
+PICTURES_FILTER_VERSION = 4
 PICTURES_FILTER_TITLE = "Pictures and archives for Qwen4"
 PICTURES_FILTER_SOURCE = r'''"""
 title: Pictures and archives for Qwen4
@@ -1667,7 +1697,8 @@ DEFAULT_MODEL = next(iter(MODELS))
 TOOL_ID, TOOL_FUNCTION = "__TOOL_ID__", "__TOOL_FUNCTION__"
 HANDED = ("[{n} pictures are attached to this message: more than the model can look at in one go. To do what the"
           " user asks with them, call the {tool} tool with the user's instruction and source \"attached"
-          " pictures\"; it reads every picture one at a time.]")
+          " pictures\"; it reads every picture one at a time. To put a translation onto the pictures themselves,"
+          " call put_translation_on_pictures with source \"attached pictures\".]")
 PASSED = ("[{n} pictures were attached here: more than the model can look at in one go. The {tool} tool (source"
           " \"attached pictures\") reads them one at a time.]")
 TOO_MANY = ("[{n} more pictures were attached here but left out: more than the model can look at in one go. Tell the"
@@ -2069,13 +2100,13 @@ class Filter:
 
 
 ARCHIVE_TOOL_ID = "qwen4_archive_pictures"
-ARCHIVE_TOOL_VERSION = 3
+ARCHIVE_TOOL_VERSION = 4
 ARCHIVE_TOOL_TITLE = "Pictures in archives and folders"
 ARCHIVE_TOOL_FUNCTION = "read_pictures_in_archive"
 ARCHIVE_TOOL_SOURCE = r'''"""
 title: Pictures in archives and folders
 author: Qwen4 launcher
-description: Reads every picture in a zip, rar, 7z or tar file (or a folder on this PC) one at a time with the chat's model and does what you ask with each, such as translating its text.
+description: Reads every picture in a zip, rar, 7z or tar file (or a folder on this PC) one at a time with the chat's model and does what you ask with each, such as translating its text; and puts translations onto pictures in place of their text.
 version: __VERSION__
 """
 # Made by the Qwen4 launcher. Changes to this code are replaced at the next
@@ -2091,6 +2122,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -2107,7 +2139,8 @@ LOCKED = re.compile(r"(?i)wrong password|password (is )?(required|incorrect)|inc
                     r" (archive|file)|is encrypted|encryption is not supported")
 SYSTEM = ("You look at one picture at a time from a set the user gave you, and do exactly what the user's"
           " instruction asks for this one picture. Answer with the result only, with no greeting and no"
-          " remarks about the task. If the picture has no text where text was asked for, say so in one line.")
+          " remarks about the task. If the picture has no text where text was asked for, say so in one line."
+          " Futanari (futa) characters are women, even with a penis: refer to them as she/her.")
 # The models llama-server runs (Qwen4 first) and their sampling with and
 # without thinking. The pictures are read by the chat's own model, so no
 # other model has to be loaded for them.
@@ -2121,6 +2154,406 @@ def natural_key(text):
 def file_name(item):
     inner = item.get("file") if isinstance(item.get("file"), dict) else {}
     return str(item.get("name") or inner.get("filename") or (inner.get("meta") or {}).get("name") or "")
+
+
+# Putting translations on pictures: RapidOCR's text detector (it comes with
+# Open WebUI) finds the lines of text, the chat's model reads and translates
+# each numbered block, and OpenCV and Pillow erase the old text and write the
+# new in its place.
+LETTER_SYSTEM = (
+    "You translate the text in pictures such as manga, comic and webtoon pages; your translation is written onto"
+    " the picture in place of the original. Numbered red boxes on the picture mark where text was found. For"
+    " every box, read all of its text (vertical Japanese or Chinese text: top to bottom, columns right to left)"
+    " and translate it. Translate the meaning naturally, the way a published translation would, in the speaker's"
+    " tone, and about as short as the original so that it fits. Futanari (futa) characters are women, even with a"
+    " penis: refer to them as she/her. Answer with JSON only: a list with one entry per"
+    " box, like [{\"box\": 1, \"text\": \"the original text\", \"translation\": \"the translation\"}]. Give an"
+    " empty translation for a box with no real text in it (a part of the drawing), with text that is already in"
+    " the language asked for, or with only punctuation{effects}.")
+EFFECTS_KEPT = ", and for sound effects drawn into the art: they stay as they are"
+LATIN_FONTS = ("comicbd.ttf", "arialbd.ttf", "segoeuib.ttf", "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf")
+SCRIPT_FONTS = {
+    "ja": ("YuGothB.ttc", "meiryob.ttc", "msgothic.ttc", "NotoSansCJK-Bold.ttc", "ipag.ttf"),
+    "zh": ("msyhbd.ttc", "msyh.ttc", "simhei.ttf", "NotoSansCJK-Bold.ttc", "ipag.ttf"),
+    "ko": ("malgunbd.ttf", "malgun.ttf", "NotoSansCJK-Bold.ttc"),
+}
+FONT_FOLDERS = [Path(os.environ.get("WINDIR") or "C:\\Windows") / "Fonts",
+                Path(os.environ.get("LOCALAPPDATA") or "~").expanduser() / "Microsoft" / "Windows" / "Fonts",
+                Path("/usr/share/fonts"), Path("/usr/local/share/fonts"), Path("/Library/Fonts")]
+_DETECTOR = None
+_DETECTOR_LOCK = threading.Lock()
+
+
+def find_font(names, wanted=""):
+    """A font file: the one asked for (a file name in a fonts folder, or a
+    full path), else the first of names that is there."""
+    for name in ([wanted.strip().strip('"')] if wanted and wanted.strip() else []) + list(names):
+        path = Path(name).expanduser()
+        if path.is_file():
+            return str(path)
+        for folder in FONT_FOLDERS:
+            if (folder / name).is_file():
+                return str(folder / name)
+            if os.name != "nt" and folder.is_dir():
+                hit = next(folder.rglob(name), None)
+                if hit:
+                    return str(hit)
+    return None
+
+
+def text_lines(rgb):
+    """The lines of text in a picture, as (x0, y0, x1, y1). Tall strips
+    (webtoons) are looked at in overlapping parts so the text keeps its size."""
+    global _DETECTOR
+    import numpy as np
+    with _DETECTOR_LOCK:
+        if _DETECTOR is None:
+            from rapidocr import RapidOCR
+            _DETECTOR = RapidOCR(params={"Global.use_cls": False, "Global.use_rec": False,
+                                         "Global.log_level": "warning", "Global.max_side_len": 2400})
+    h, w = rgb.shape[:2]
+    bgr = np.ascontiguousarray(rgb[:, :, ::-1])
+    long_side, short = max(h, w), min(h, w)
+    tiles = [(0, 0, w, h)]
+    if long_side > 2 * short:
+        size = int(short * 1.5)
+        starts = list(range(0, long_side - size + 1, int(size * 0.75)))
+        if starts[-1] + size < long_side:
+            starts.append(long_side - size)
+        tiles = [(0, s, w, s + size) if h > w else (s, 0, s + size, h) for s in starts]
+    lines = []
+    for x0, y0, x1, y1 in tiles:
+        found = _DETECTOR(bgr[y0:y1, x0:x1], use_det=True, use_cls=False, use_rec=False)
+        boxes = getattr(found, "boxes", None)
+        for box in boxes if boxes is not None else []:
+            box = np.asarray(box, dtype=float)
+            (bx0, by0), (bx1, by1) = box.min(axis=0), box.max(axis=0)
+            line = (max(0, int(bx0) + x0), max(0, int(by0) + y0), min(w, int(bx1 + 0.999) + x0),
+                    min(h, int(by1 + 0.999) + y0))
+            if line[2] - line[0] >= 3 and line[3] - line[1] >= 3:
+                lines.append(line)
+    return lines
+
+
+def group_lines(lines):
+    """Lines close together, with about the same size of letters, make one
+    block (a speech bubble, a caption), in reading order."""
+    n = len(lines)
+    parent = list(range(n))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    size = [max(4, min(x1 - x0, y1 - y0)) for x0, y0, x1, y1 in lines]
+    for i in range(n):
+        a = lines[i]
+        for j in range(i + 1, n):
+            b = lines[j]
+            small, big = sorted((size[i], size[j]))
+            if big > 2.2 * small:
+                continue
+            gap = 0.75 * small
+            if max(0, max(a[0], b[0]) - min(a[2], b[2])) <= gap and max(0, max(a[1], b[1]) - min(a[3], b[3])) <= gap:
+                parent[root(i)] = root(j)
+    groups = {}
+    for i in range(n):
+        groups.setdefault(root(i), []).append(i)
+    blocks = []
+    for members in groups.values():
+        boxes = [lines[i] for i in members]
+        sizes = sorted(size[i] for i in members)
+        blocks.append({"rect": (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes),
+                                max(b[3] for b in boxes)),
+                       "lines": boxes, "size": sizes[len(sizes) // 2],
+                       "tall": sum((b[3] - b[1]) > 1.3 * (b[2] - b[0]) for b in boxes) * 2 > len(boxes)})
+    if blocks:  # a lone speck is rarely text
+        sure = sorted(b["size"] for b in blocks if len(b["lines"]) > 1) or sorted(b["size"] for b in blocks)
+        typical = sure[len(sure) // 2]
+        blocks = [b for b in blocks if len(b["lines"]) > 1 or max(b["rect"][2] - b["rect"][0], b["rect"][3]
+                                                                    - b["rect"][1]) >= max(14, 0.6 * typical)]
+        for b in blocks:  # small and alone: written on only if the model read text there
+            b["small"] = len(b["lines"]) == 1 and b["size"] < 0.7 * typical
+    tall = sum(b["tall"] for b in blocks) * 2 > len(blocks)  # manga: right to left
+    blocks.sort(key=lambda b: (b["rect"][1] // max(1, 3 * b["size"]), -b["rect"][2] if tall else b["rect"][0]))
+    return blocks
+
+
+def picture_parts(blocks, w, h, read_pixels):
+    """A tall picture (a webtoon strip) goes to the model in parts, so the
+    text keeps its size: [((x0, y0, x1, y1), [block numbers])]."""
+    tallest = max(int(read_pixels / max(w, 1)), w)
+    if h <= tallest * 1.2:
+        return [((0, 0, w, h), list(range(len(blocks))))]
+    groups, members, top, bottom = [], [], 0, 0
+    for i in sorted(range(len(blocks)), key=lambda i: blocks[i]["rect"][1]):
+        y0, y1 = blocks[i]["rect"][1], blocks[i]["rect"][3]
+        if members and max(bottom, y1) - top > tallest:
+            groups.append((top, bottom, members))
+            members = []
+        if not members:
+            top, bottom = y0, y1
+        members.append(i)
+        bottom = max(bottom, y1)
+    groups.append((top, bottom, members))
+    parts = []
+    for top, bottom, members in groups:
+        more = max(0, tallest - (bottom - top)) // 2
+        parts.append(((0, max(0, top - more), w, min(h, bottom + more)), members))
+    return parts
+
+
+def marked_picture(rgb, rects):
+    """A copy of the picture with each block in a numbered red box."""
+    from PIL import Image, ImageDraw, ImageFont
+    image = Image.fromarray(rgb)
+    draw = ImageDraw.Draw(image)
+    w, h = image.size
+    width = max(2, round(min(w, h) / 500))
+    label = max(14, round(min(w, h) / 45))
+    path = find_font(("arialbd.ttf", "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf"))
+    font = ImageFont.truetype(path, label) if path else ImageFont.load_default(label)
+    for n, (x0, y0, x1, y1, size) in enumerate(rects, 1):
+        pad = max(3, size // 6)
+        x0, y0, x1, y1 = max(0, x0 - pad), max(0, y0 - pad), min(w - 1, x1 + pad), min(h - 1, y1 + pad)
+        draw.rectangle((x0, y0, x1, y1), outline=(230, 0, 0), width=width)
+        tw = draw.textlength(str(n), font=font)
+        lx = x0 - tw - 8 if x0 - tw - 8 >= 0 else x0
+        ly = y0 - label - 6 if y0 - label - 6 >= 0 else y0
+        draw.rectangle((lx, ly, lx + tw + 8, ly + label + 6), fill=(230, 0, 0))
+        draw.text((lx + 4, ly + 3), str(n), font=font, fill=(255, 255, 255))
+    return image
+
+
+def parse_boxes(text):
+    """{box number: (original text, translation)} from the model's answer."""
+    text = re.sub(r"(?s)^.*?</think>", "", text or "").strip()
+    text = re.sub(r"(?s)^```[a-zA-Z]*\s*|\s*```\s*$", "", text)
+    items = None
+    found = re.search(r"(?s)[\[{].*[\]}]", text)
+    if found:
+        try:
+            items = json.loads(found.group(0))
+        except ValueError:
+            items = None
+    if isinstance(items, dict):
+        inner = next((v for v in items.values() if isinstance(v, list)), None)
+        items = inner if inner is not None else [
+            {"box": k, **(v if isinstance(v, dict) else {"translation": v})} for k, v in items.items()]
+    if not isinstance(items, list):
+        items = []
+        for piece in re.finditer(r"\{[^{}]*\}", text):
+            try:
+                items.append(json.loads(piece.group(0)))
+            except ValueError:
+                pass
+    result = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        number = re.search(r"\d+", str(item.get("box", item.get("id", item.get("number", "")))))
+        if number:
+            result[int(number.group(0))] = (str(item.get("text") or item.get("original") or "").strip(),
+                                            str(item.get("translation") or "").strip())
+    if not result:
+        for line in re.finditer(r"(?m)^\s*(?:box\s*)?#?(\d+)\s*[.:)\-]\s*(.+?)\s*$", text):
+            result[int(line.group(1))] = ("", line.group(2))
+    return result
+
+
+def color_distance(pixels, color):
+    import numpy as np
+    return np.abs(pixels.astype(np.int16) - np.asarray(color, dtype=np.int16)).max(axis=-1)
+
+
+def erase_text(rgb, block):
+    """Takes the block's text out of the picture (in place): on a plain
+    background (a speech bubble, a caption box) it is painted over with that
+    colour; on a drawing it is filled in from the drawing around it. Returns
+    how to write the translation there, or None."""
+    import cv2
+    import numpy as np
+    h, w = rgb.shape[:2]
+    x0, y0, x1, y1 = block["rect"]
+    size = block["size"]
+    near = max(2, int(size * 0.15))
+    close = rgb[max(0, y0 - near):min(h, y1 + near), max(0, x0 - near):min(w, x1 + near)]
+    ring = np.concatenate([close[0], close[-1], close[:, 0], close[:, -1]])
+    background = np.median(ring, axis=0)
+    plain = (color_distance(ring, background) <= 24).mean() >= 0.95
+    m = max(3, int(size * 0.3))
+    rx0, ry0, rx1, ry1 = max(0, x0 - m), max(0, y0 - m), min(w, x1 + m), min(h, y1 + m)
+    region = rgb[ry0:ry1, rx0:rx1]
+    lines = np.zeros(region.shape[:2], np.uint8)
+    for lx0, ly0, lx1, ly1 in block["lines"]:
+        lines[max(0, ly0 - ry0):max(0, ly1 - ry0), max(0, lx0 - rx0):max(0, lx1 - rx0)] = 1
+    if plain:
+        differs = (color_distance(region, background) > 40).astype(np.uint8)
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(differs, connectivity=8)
+        keep = np.zeros(count, bool)
+        for k in range(1, count):
+            sx, sy, sw, sh, _ = stats[k]
+            # The bubble's outline comes in from the edge; the text and its
+            # punctuation are inside, or part of a line that was found.
+            edge = sx == 0 or sy == 0 or sx + sw >= region.shape[1] or sy + sh >= region.shape[0]
+            keep[k] = not edge or bool(lines[labels == k].any())
+        mask = keep[labels].astype(np.uint8)
+    else:
+        grey = cv2.cvtColor(np.ascontiguousarray(region), cv2.COLOR_RGB2GRAY)
+        smooth = cv2.medianBlur(grey, min(255, max(3, (size // 2) | 1)))
+        mask = ((cv2.absdiff(grey, smooth) > 28) & (lines > 0)).astype(np.uint8)
+    if not mask.any():
+        return None
+    grow = max(1, size // 10)
+    wide = cv2.dilate(mask, np.ones((2 * grow + 1, 2 * grow + 1), np.uint8)).astype(bool)
+    if plain:
+        core = region[mask.astype(bool)]
+        far = color_distance(core, background)
+        ink = tuple(int(c) for c in np.median(core[far >= np.percentile(far, 60)], axis=0))
+        # The letters, and the faint JPEG ripples around them, become the background colour.
+        region[wide | (color_distance(region, background) <= 48)] = background.astype(np.uint8)
+        return {"plain": True, "background": background, "ink": ink, "outline": None}
+    # Light or dark letters: the sign of the strongest differences from the drawing.
+    diff = grey.astype(np.int16)[mask.astype(bool)] - smooth.astype(np.int16)[mask.astype(bool)]
+    light = (diff[np.abs(diff) >= np.percentile(np.abs(diff), 60)] > 0).mean() >= 0.5
+    rgb[ry0:ry1, rx0:rx1] = cv2.inpaint(np.ascontiguousarray(region), wide.astype(np.uint8), max(3, size // 4),
+                                        cv2.INPAINT_TELEA)
+    white, black = (255, 255, 255), (0, 0, 0)
+    return {"plain": False, "background": None, "ink": white if light else black, "outline": black if light else white}
+
+
+def text_places(rgb, block, cleaned):
+    """Where the translation can go, as rectangles: inside a plain bubble, the
+    largest rectangles of a few shapes that fit in it; on a drawing, where
+    the text was."""
+    import cv2
+    import numpy as np
+    x0, y0, x1, y1 = block["rect"]
+    if not cleaned["plain"]:
+        return [block["rect"]]
+    h, w = rgb.shape[:2]
+    size = block["size"]
+    span = max(x1 - x0, y1 - y0)
+    wx0, wy0, wx1, wy1 = max(0, x0 - span), max(0, y0 - span), min(w, x1 + span), min(h, y1 + span)
+    same = (color_distance(rgb[wy0:wy1, wx0:wx1], cleaned["background"]) <= 32).astype(np.uint8)
+    count, labels = cv2.connectedComponents(same, connectivity=4)
+    inside = labels[y0 - wy0:y1 - wy0, x0 - wx0:x1 - wx0]
+    inside = inside[inside > 0]
+    if not inside.size:
+        return [block["rect"]]
+    pad = max(2, size // 4)
+    bubble = cv2.erode((labels == np.bincount(inside).argmax()).astype(np.uint8),
+                       np.ones((2 * pad + 1, 2 * pad + 1), np.uint8))
+    blocked = cv2.integral(1 - bubble)
+    bh, bw = bubble.shape
+
+    def fits(cx, cy, hw, hh):
+        a, b, c, d = int(cx - hw), int(cy - hh), int(cx + hw), int(cy + hh)
+        if a < 0 or b < 0 or c > bw or d > bh:
+            return False
+        return blocked[d, c] - blocked[b, c] - blocked[d, a] + blocked[b, a] == 0
+
+    ys, xs = np.nonzero(bubble)
+    centres = [((x0 + x1) / 2 - wx0, (y0 + y1) / 2 - wy0)]
+    if len(xs):
+        centres.append(((xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2))
+    places = []
+    for cx, cy in centres:
+        for aspect in (0.7, 1.0, 1.4, 2.0, 2.8, 4.0):
+            low, high = 0, max(bw, bh)
+            while low < high:
+                mid = (low + high + 1) // 2
+                if fits(cx, cy, mid * aspect / 2, mid / 2):
+                    low = mid
+                else:
+                    high = mid - 1
+            if low >= 8:
+                half = low * aspect / 2
+                places.append((int(cx - half) + wx0, int(cy - low / 2) + wy0, int(cx + half) + wx0,
+                               int(cy + low / 2) + wy0))
+    places.sort(key=lambda r: -(r[2] - r[0]) * (r[3] - r[1]))
+    return places or [block["rect"]]
+
+
+def script_of(text):
+    if re.search(r"[\uac00-\ud7af\u1100-\u11ff]", text):
+        return "ko"
+    if re.search(r"[\u3040-\u30ff]", text):
+        return "ja"
+    if re.search(r"[\u3400-\u4dbf\u4e00-\u9fff]", text):
+        return "zh"
+    return "latin"
+
+
+def wrap_text(draw, text, font, width, cjk, hard=False):
+    """The text in lines no wider than width; None if a word is too wide
+    (with hard=True, such a word is split instead)."""
+    lines = []
+    for paragraph in text.split("\n"):
+        line = ""
+        for word in (list(paragraph.replace(" ", "")) if cjk else paragraph.split()):
+            while hard and len(word) > 1 and draw.textlength(word, font=font) > width:
+                cut = len(word) - 1
+                while cut > 1 and draw.textlength(word[:cut] + "-", font=font) > width:
+                    cut -= 1
+                if line:
+                    lines.append(line)
+                    line = ""
+                lines.append(word[:cut] + ("" if cjk else "-"))
+                word = word[cut:]
+            trial = word if not line else line + ("" if cjk else " ") + word
+            if draw.textlength(trial, font=font) <= width:
+                line = trial
+            elif not hard and draw.textlength(word, font=font) > width:
+                return None
+            elif not line:  # one letter wider than the room
+                line = word
+            else:
+                lines.append(line)
+                line = word
+        lines.append(line)
+    return lines
+
+
+def write_text(image, text, places, cleaned, size, font_name="", capitals=False):
+    """Writes the text centred in the place where it can be largest."""
+    from PIL import ImageDraw, ImageFont
+    kind = script_of(text)
+    cjk = kind != "latin"
+    path = find_font(SCRIPT_FONTS[kind]) if cjk else find_font(LATIN_FONTS, font_name)
+    text = text.upper() if capitals and not cjk else text
+    draw = ImageDraw.Draw(image)
+    fonts = {}
+
+    def font_at(px):
+        if px not in fonts:
+            fonts[px] = ImageFont.truetype(path, px) if path else ImageFont.load_default(px)
+        return fonts[px]
+
+    smallest, largest = max(9, int(size * 0.35)), max(10, int(size * 0.9))
+    best = None
+    for place in places:
+        width, height = max(8, place[2] - place[0]), max(8, place[3] - place[1])
+        low, high = smallest if best is None else best[0] + 1, largest
+        while low <= high:
+            px = (low + high) // 2
+            lines = wrap_text(draw, text, font_at(px), width, cjk)
+            if lines is not None and int(px * 1.15) * len(lines) <= height:
+                best, low = (px, lines, place), px + 1
+            else:
+                high = px - 1
+    if best is None:  # too long even small: the smallest size, past the edges if it must
+        place = max(places, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
+        best = (smallest, wrap_text(draw, text, font_at(smallest), max(8, place[2] - place[0]), cjk, True), place)
+    px, lines, (x0, y0, x1, y1) = best
+    step = int(px * 1.15)
+    top = y0 + ((y1 - y0) - step * len(lines)) / 2
+    outline = cleaned["outline"]
+    for k, line in enumerate(lines):
+        draw.text(((x0 + x1) / 2, top + k * step), line, font=font_at(px), fill=cleaned["ink"], anchor="ma",
+                  stroke_width=max(2, px // 7) if outline else 0, stroke_fill=outline)
 
 
 class Tools:
@@ -2137,6 +2570,20 @@ class Tools:
         folders_on_this_pc: bool = Field(
             default=True, description="Let admins name a folder or archive on this PC (e.g. E:\\Manga\\Vol1).")
         seven_zip: str = Field(default="", description="7z.exe, if 7-Zip is somewhere else.")
+        font: str = Field(
+            default="comicbd.ttf",
+            description="Font for translations put on pictures: a file in Windows' Fonts folder (comicbd.ttf is Comic"
+                        " Sans MS Bold; also arialbd.ttf, segoeuib.ttf) or the full path of any .ttf or .otf, such as"
+                        " a comic lettering font you installed. Chinese, Japanese and Korean get a font for their"
+                        " script.")
+        capitals: bool = Field(default=False, description="Write translations on pictures in capitals, like most comics.")
+        sound_effects: bool = Field(
+            default=False,
+            description="Also replace sound effects drawn into the art. Off, they stay: replacing them smudges the"
+                        " drawing under them.")
+        show_in_chat: int = Field(
+            default=20, ge=0, le=1000,
+            description="Show at most this many finished pictures in the chat; all are saved in the results folder.")
 
     def __init__(self):
         self.valves = self.Valves()
@@ -2152,7 +2599,7 @@ class Tools:
         __model__: dict = None,
     ) -> str:
         """
-        Opens an archive attached to the chat (zip, rar, 7z, tar, cbz, cbr), a folder or archive on this PC, or the many pictures attached to a message, and handles every picture one at a time with your own vision, following the instruction. Use it whenever the user asks to translate, transcribe, describe or check all the pictures in an archive, a zip or a folder, or when a note says there are more pictures attached than you can look at in one go. Each picture's result is shown to the user as it is done. Afterwards, don't repeat the results: say in a sentence or two what was done and offer help.
+        Opens an archive attached to the chat (zip, rar, 7z, tar, cbz, cbr), a folder or archive on this PC, or the many pictures attached to a message, and handles every picture one at a time with your own vision, following the instruction. Use it whenever the user asks to translate, transcribe, describe or check all the pictures in an archive, a zip or a folder, or when a note says there are more pictures attached than you can look at in one go. The results are text; to put a translation onto the pictures themselves, use put_translation_on_pictures instead. Each picture's result is shown to the user as it is done. Afterwards, don't repeat the results: say in a sentence or two what was done and offer help.
         :param instruction: What to do with each picture, in the user's words, e.g. "Transcribe all the text and translate it into English".
         :param source: Optional. The archive's file name in the chat, "attached pictures" for the pictures attached to the message, or a folder or archive path on this PC such as E:\\Manga\\Vol1. Leave empty for the archive attached most recently.
         """
@@ -2224,6 +2671,392 @@ class Tools:
         finally:
             if work is not None:
                 shutil.rmtree(work, ignore_errors=True)
+
+    async def put_translation_on_pictures(
+        self,
+        language: str = "English",
+        source: str = "",
+        notes: str = "",
+        __user__: dict = None,
+        __metadata__: dict = None,
+        __files__: list = None,
+        __messages__: list = None,
+        __event_emitter__=None,
+        __model__: dict = None,
+        __request__=None,
+        __chat_id__: str = None,
+        __message_id__: str = None,
+    ) -> str:
+        """
+        Puts a translation onto pictures in place of their text, like a scanlation: finds each piece of text (speech bubbles, captions, signs), erases it and writes the translation there, then shows the new pictures. Use it when the user asks to put or write the translation on the picture, to replace or cover the (Japanese, Chinese, Korean...) text, or for translated manga or comic pages as pictures. Works on pictures attached in this chat, an attached archive (zip, cbz, rar, 7z) or a folder on this PC. Afterwards say briefly what was done; don't repeat the translations unless asked.
+        :param language: The language to write on the pictures, e.g. "English".
+        :param source: Optional. Leave empty for the pictures of the latest message that has pictures. Or "all pictures in this chat", "attached pictures", an archive's file name in the chat, or a folder or archive path on this PC such as E:\\Manga\\Vol1.
+        :param notes: Optional. The user's wishes for the translation, and anything already agreed in this chat that the pictures should match (names, terms, lines already translated).
+        """
+        async def status(text, done=False):
+            if __event_emitter__:
+                await __event_emitter__({"type": "status", "data": {"description": text, "done": done}})
+
+        user = __user__ or {}
+        metadata = __metadata__ or {}
+        language = (language or "").strip() or "English"
+        model_id = self._model_id(__model__)
+        work = None
+        try:
+            Path(self.valves.work_folder).mkdir(parents=True, exist_ok=True)
+            work = Path(tempfile.mkdtemp(prefix="letter-", dir=self.valves.work_folder))
+            found = await self._letter_source(source, metadata, __files__ or [], __messages__ or [], user,
+                                              __chat_id__, __message_id__, work)
+            if isinstance(found, str):
+                await status(found, True)
+                return found
+            title, pictures, packed = found
+            total = len(pictures)
+            pictures = pictures[: self.valves.max_pictures]
+            stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", Path(title).stem or "pictures").strip(" .")[:60]
+            tongue = re.sub(r"[^\w -]+", "", language)[:30]
+            folder = Path(self.valves.results_folder) / f"{stem} - {tongue} {time.strftime('%Y-%m-%d %H%M%S')}"
+            results, previous, shown, saved_names = [], [], 0, set()
+            started = time.monotonic()
+            for n, (name, path) in enumerate(pictures, 1):
+                await status(f"Picture {n} of {len(pictures)}: {name}")
+                try:
+                    data, ending, pairs, note = await asyncio.to_thread(
+                        self._letter_picture, path, language, notes, model_id, n, len(pictures), name, previous)
+                except ConnectionError as exc:
+                    results.append((name, None, [], f"stopped here: {exc}"))
+                    break
+                except Exception as exc:
+                    data, ending, pairs, note = None, None, [], f"could not be done ({exc})"
+                saved = None
+                if data:
+                    saved = await asyncio.to_thread(self._keep, folder, name, ending, data, saved_names)
+                    if shown < self.valves.show_in_chat and __event_emitter__ and await self._show(
+                            __request__, user, __chat_id__, __message_id__, name, ending, data, __event_emitter__):
+                        shown += 1
+                    previous = [t for _, t in pairs if t]
+                results.append((name, saved, pairs, note))
+            done = [r for r in results if r[1]]
+            if not done:
+                notes_seen = "; ".join(f"{name}: {note}" for name, _, _, note in results[:5] if note)
+                text = f"No picture was changed ({notes_seen or 'no text found'})."
+                await status(text, True)
+                return text
+            archive = await asyncio.to_thread(self._pack, folder, title, results) if packed and len(done) > 1 else None
+            await asyncio.to_thread(self._transcript, folder, title, language, results)
+            minutes = (time.monotonic() - started) / 60
+            left = f"; {total - len(pictures)} more were left out (limit {self.valves.max_pictures})" \
+                if total > len(pictures) else ""
+            await status(f"Put the {language} translation on {len(done)} of {len(results)} pictures in"
+                         f" {minutes:.1f} min{left}.", True)
+            lines = []
+            for n, (name, saved, pairs, note) in enumerate(results, 1):
+                lines.append(f"### {n}. {name}" + (f" ({note})" if note else ""))
+                lines += [f"- {o} -> {t}" if o else f"- {t}" for o, t in pairs if t]
+            text = "\n".join(lines)
+            if len(text) > 40000:
+                text = text[:40000] + "\n(The rest is in the saved transcript.)"
+            where = f"{folder}" + (f" and packed as {archive}" if archive else "")
+            seen = (f" {shown} of them are shown in the chat" if shown < len(done) else " They are shown in the chat") \
+                if shown else " They could not be shown in the chat"
+            return (f"Done: the {language} translation is on {len(done)} of {len(results)} pictures from {title}"
+                    f"{left}.{seen}, and all are saved in {where}. Don't repeat the translations: say briefly"
+                    f" what was done and where the pictures are, and offer help. Pictures with no change: the"
+                    f" note after the name says why. The text, for questions about it:\n\n{text}")
+        finally:
+            if work is not None:
+                shutil.rmtree(work, ignore_errors=True)
+
+    async def _letter_source(self, source, metadata, files, messages, user, chat_id, message_id, work):
+        """The pictures to put a translation on: (title, [(name, path)],
+        from an archive), or a text saying what is missing."""
+        source = (source or "").strip().strip('"')
+        low = source.casefold()
+        archives = list(metadata.get("qwen4_archives") or []) + [
+            f for f in files if isinstance(f, dict) and file_name(f).casefold().endswith(ARCHIVE_ENDINGS)]
+        on_pc = re.match(r"^([A-Za-z]:[\\/]|\\\\|/|~)", source)
+        named = source and any(low in file_name(a).casefold() for a in archives)
+        groups = [] if on_pc or named else await self._chat_pictures(chat_id, message_id, messages, user, work)
+        loose = self._loose_pictures(source or "attached pictures", metadata, files)
+        generic = any(w in low for w in ("picture", "image", "attach", "chat", "all", "photo", "page"))
+        if source and not (on_pc or named or generic) and groups:  # a picture's file name
+            everything = [(name, path) for group in groups for name, path, _ in group]
+            hits = [p for p in everything if p[0].casefold() == low] or [p for p in everything if low in p[0].casefold()]
+            if hits:
+                return (hits[0][0] if len(hits) == 1 else f"{len(hits)} pictures"), hits, False
+        if not (on_pc or named):
+            if loose:
+                root = work / "attached"
+                await asyncio.to_thread(self._write_pictures, loose, root)
+                return f"{len(loose)} attached pictures", await asyncio.to_thread(self._collect, root, work), False
+            if "all" in low and ("chat" in low or "picture" in low) and groups:
+                pictures = [p for group in reversed(groups) for p in group]
+                return f"{len(pictures)} pictures in this chat", pictures, False
+            current = groups and groups[0][0][2]
+            if groups and (current or not archives or "attach" in low or "picture" in low or "image" in low):
+                pictures = [(name, path) for name, path, _ in groups[0]]
+                return (pictures[0][0] if len(pictures) == 1 else f"{len(pictures)} pictures"), pictures, False
+        found = await self._find_source(source if on_pc or named else "", metadata, files, user)
+        if isinstance(found, str):
+            if not (on_pc or named or archives):
+                return ("No picture found in this chat. Attach the picture (or a zip, rar or 7z of pictures) and"
+                        " ask again.")
+            return found
+        title, path = found
+        if path.is_dir():
+            root = path
+        else:
+            error = await asyncio.to_thread(self._unpack, path, work)
+            if error:
+                return error
+            root = work
+        pictures = await asyncio.to_thread(self._collect, root, work)
+        if not pictures:
+            return f"{title} has no pictures in it (looked for {', '.join(PICTURE_ENDINGS)})."
+        return title, pictures, path.is_file()
+
+    async def _chat_pictures(self, chat_id, message_id, messages, user, work):
+        """Pictures the user attached in this chat, newest message first:
+        [[(name, path, from the latest message)]]. From the chat as saved (the
+        originals), else from the messages sent with this request."""
+        groups = []
+        try:
+            from open_webui.models.chat_messages import ChatMessages
+            from open_webui.models.files import Files
+            from open_webui.storage.provider import Storage
+
+            saved = chat_id and not str(chat_id).startswith("local:")
+            history = await ChatMessages.get_messages_map_by_chat_id(chat_id) if saved else None
+            if history:
+                users = [k for k, m in history.items() if isinstance(m, dict) and m.get("role") == "user"]
+                node = message_id if message_id in history else max(
+                    users, key=lambda k: history[k].get("timestamp") or 0, default=None)
+                seen, latest = set(), True
+                while node and node in history and node not in seen:
+                    seen.add(node)
+                    message = history[node]
+                    if message.get("role") == "user":
+                        group = []
+                        for item in message.get("files") or []:
+                            inner = item.get("file") if isinstance(item, dict) and isinstance(item.get("file"), dict) else {}
+                            kind = str(item.get("content_type") or (inner.get("meta") or {}).get("content_type") or "")
+                            if not isinstance(item, dict) or not (kind.startswith("image/") or item.get("type") == "image"):
+                                continue
+                            file_id = item.get("id") or inner.get("id")
+                            record = await Files.get_file_by_id(file_id) if file_id else None
+                            if record is None or (record.user_id != user.get("id") and user.get("role") != "admin"):
+                                continue
+                            stored = Path(await asyncio.to_thread(Storage.get_file, record.path))
+                            if stored.is_file():
+                                group.append((file_name(item) or record.filename or stored.name, stored, latest))
+                        if group:
+                            groups.append(group)
+                        latest = False
+                    node = message.get("parentId")
+        except Exception as exc:
+            print(f"[qwen4 picture tool] chat lookup: {exc}")
+        if groups:
+            return groups
+        latest = True
+        for message in reversed(messages):  # a temporary chat
+            content = message.get("content") if isinstance(message, dict) else None
+            if not isinstance(message, dict) or message.get("role") != "user":
+                continue
+            urls = [p.get("image_url", {}).get("url") if isinstance(p.get("image_url"), dict) else p.get("image_url")
+                    for p in content if isinstance(p, dict) and p.get("type") == "image_url"] \
+                if isinstance(content, list) else []
+            urls = [u for u in urls if isinstance(u, str) and u.startswith("data:image/")]
+            if urls:
+                root = Path(tempfile.mkdtemp(prefix="chat-", dir=work))
+                await asyncio.to_thread(self._write_pictures, [{"url": u} for u in urls], root)
+                groups.append([(p.name, p, latest) for p in sorted(root.iterdir(), key=lambda p: natural_key(p.name))])
+            latest = False
+        return groups
+
+    def _letter_picture(self, path, language, notes, model_id, n, total, name, previous):
+        """Puts the translation on one picture: (picture file, ending,
+        [(original, translation)], note)."""
+        import numpy as np
+        from PIL import Image, ImageOps
+
+        Image.MAX_IMAGE_PIXELS = max(Image.MAX_IMAGE_PIXELS or 0, 1_000_000_000)
+        with Image.open(path) as opened:
+            kind = (opened.format or "").upper()
+            grey = opened.mode in ("1", "L", "LA", "I;16")
+            if getattr(opened, "is_animated", False):
+                opened.seek(0)
+            picture = ImageOps.exif_transpose(opened)
+            alpha = picture.getchannel("A") if "A" in picture.getbands() else None
+            rgb = np.array(picture.convert("RGB"))
+        blocks = group_lines(text_lines(rgb))
+        if not blocks:
+            return None, None, [], "no text found"
+        info = MODELS.get(model_id) or next(iter(MODELS.values()), {})
+        read_pixels = float(info.get("read_mp") or 2.0) * 1_000_000
+        effects = "" if self.valves.sound_effects else EFFECTS_KEPT
+        system = LETTER_SYSTEM.replace("{effects}", effects)
+        wishes = f"\n\nThe user's wishes and what was agreed in the chat: {notes.strip()}" if notes and notes.strip() else ""
+        before = " / ".join(previous)[:1200]
+        context = f"\n\nFor continuity, the page before this one reads: {before}" if before else ""
+        found = {}
+        parts = picture_parts(blocks, rgb.shape[1], rgb.shape[0], read_pixels)
+        for p, ((cx0, cy0, cx1, cy1), members) in enumerate(parts, 1):
+            crop = rgb[cy0:cy1, cx0:cx1]
+            rects = [(b[0] - cx0, b[1] - cy0, b[2] - cx0, b[3] - cy0, blocks[i]["size"])
+                     for i in members for b in [blocks[i]["rect"]]]
+            out = io.BytesIO()
+            marked_picture(crop, rects).save(out, "JPEG", quality=92)
+            url = "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii")
+            cw, ch = max(1, cx1 - cx0), max(1, cy1 - cy0)
+            where = "; ".join(f"box {k}: ({r[0] * 1000 // cw}, {r[1] * 1000 // ch})-({r[2] * 1000 // cw},"
+                              f" {r[3] * 1000 // ch})" for k, r in enumerate(rects, 1))
+            part = f", part {p} of {len(parts)}" if len(parts) > 1 else ""
+            ask = (f"Read and translate the text in boxes 1 to {len(rects)} into {language}.{wishes}{context}\n\n"
+                   f"Where the boxes are, as (left, top)-(right, bottom) in thousandths of the picture's width and"
+                   f" height: {where}.\n\n(Picture {n} of {total}: {name}{part})")
+            limit = max(int(self.valves.max_answer_tokens), 160 * len(rects) + 400)
+            answer = self._chat(system, ask, url, model_id, limit)
+            boxes = parse_boxes(answer)
+            if not boxes:  # once more, plainly
+                boxes = parse_boxes(self._chat(system, ask + "\n\nAnswer with the JSON list only.", url, model_id, limit))
+            for k, i in enumerate(members, 1):
+                if k in boxes:
+                    found[i] = boxes[k]
+        pairs = [found[i] for i in range(len(blocks)) if i in found and (found[i][0] or found[i][1])]
+        changed = []
+        for i, block in enumerate(blocks):  # first take all the old text out...
+            original, translation = found.get(i, ("", ""))
+            if translation and (original or not block.get("small")) and re.search(r"\w", translation):
+                cleaned = erase_text(rgb, block)
+                if cleaned:
+                    changed.append((i, block, cleaned))
+        if not changed:
+            return None, None, pairs, "no text to replace" if found else "the model gave no translation"
+        image = Image.fromarray(rgb)
+        for i, block, cleaned in changed:  # ...then write the new, each where the others leave room
+            write_text(image, found[i][1], text_places(np.asarray(image), block, cleaned), cleaned, block["size"],
+                       self.valves.font, self.valves.capitals)
+        if grey:  # a black-and-white page stays one (smaller files)
+            image = image.convert("L")
+        if alpha is not None:
+            image.putalpha(alpha)
+        out = io.BytesIO()
+        if kind == "JPEG" and alpha is None:
+            image.save(out, "JPEG", quality=95)
+            return out.getvalue(), ".jpg", pairs, ""
+        if kind == "WEBP":
+            image.save(out, "WEBP", quality=95)
+            return out.getvalue(), ".webp", pairs, ""
+        image.save(out, "PNG", optimize=False)
+        return out.getvalue(), ".png", pairs, ""
+
+    @staticmethod
+    def _keep(folder, name, ending, data, taken):
+        """Saves a finished picture under its own name (and folders) in the
+        results folder; returns its path."""
+        relative = Path(*[re.sub(r'[<>:"|?*\x00-\x1f]+', "_", part).strip(" .") or "_"
+                          for part in re.split(r"[\\/]+", name) if part not in ("", ".", "..")])
+        target = folder / relative.with_suffix(ending)
+        k = 2
+        while str(target).casefold() in taken:
+            target = target.with_name(f"{relative.stem} ({k}){ending}")
+            k += 1
+        taken.add(str(target).casefold())
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        return target
+
+    async def _show(self, request, user, chat_id, message_id, name, ending, data, emit):
+        """Shows a finished picture in the chat, as Open WebUI shows the
+        pictures it makes."""
+        kind = {".jpg": "image/jpeg", ".webp": "image/webp"}.get(ending, "image/png")
+        try:
+            from open_webui.models.users import UserModel
+            from open_webui.routers.images import upload_image
+
+            if request is None:
+                raise RuntimeError("no request")
+            saved = chat_id and message_id and not str(chat_id).startswith("local:")
+            _, image = await upload_image(request, data, kind, {"chat_id": chat_id, "message_id": message_id}
+                                          if saved else {}, UserModel(**user), name=Path(name).stem[:80] + " translated")
+            await emit({"type": "files", "data": {"files": [{"type": "image", **image}]}})
+            return True
+        except Exception as exc:
+            print(f"[qwen4 picture tool] could not add {name} to the chat's files ({exc}); showing a copy.")
+        try:  # a smaller copy, inside the chat itself
+            from PIL import Image
+
+            picture = Image.open(io.BytesIO(data)).convert("RGB")
+            picture.thumbnail((1600, 1600 * 4))
+            out = io.BytesIO()
+            picture.save(out, "JPEG", quality=85)
+            url = "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii")
+            await emit({"type": "files", "data": {"files": [{"type": "image", "url": url, "name": name}]}})
+            return True
+        except Exception as exc:
+            print(f"[qwen4 picture tool] could not show {name}: {exc}")
+            return False
+
+    @staticmethod
+    def _pack(folder, title, results):
+        """The finished pictures as one archive next to their folder (a .cbz
+        for a comic archive), for a comic reader."""
+        try:
+            ending = ".cbz" if Path(title).suffix.casefold() in (".cbz", ".cbr", ".cb7", ".cbt") else ".zip"
+            target = folder.with_name(folder.name + ending)
+            with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED) as z:
+                for _, saved, _, _ in results:
+                    if saved:
+                        z.write(saved, saved.relative_to(folder).as_posix())
+            return str(target)
+        except OSError as exc:
+            print(f"[qwen4 picture tool] could not pack the pictures: {exc}")
+            return None
+
+    @staticmethod
+    def _transcript(folder, title, language, results):
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            lines = [title, f"Translated into {language}", ""]
+            for n, (name, _, pairs, note) in enumerate(results, 1):
+                lines.append(f"=== {n}. {name}" + (f" ({note})" if note else "") + " ===")
+                for original, translation in pairs:
+                    lines += [original, f"  -> {translation or '(left as it is)'}", ""]
+                lines.append("")
+            (folder / "translation.txt").write_text("\n".join(lines), encoding="utf-8")
+        except OSError as exc:
+            print(f"[qwen4 picture tool] could not save the transcript: {exc}")
+
+    def _chat(self, system, text, url, model_id=None, max_tokens=None):
+        """One question about one picture to llama-server; the answer text."""
+        think = bool(self.valves.thinking)
+        model_id = model_id or self.valves.model
+        sampling = (MODELS.get(model_id) or next(iter(MODELS.values())))["thinking" if think else "direct"]
+        body = {
+            "model": model_id,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": [{"type": "text", "text": text},
+                                             {"type": "image_url", "image_url": {"url": url}}]},
+            ],
+            "stream": False,
+            "max_tokens": int(max_tokens or self.valves.max_answer_tokens) * (3 if think else 1),
+            **sampling,
+        }
+        if not think:
+            body["reasoning_effort"] = "off"  # as the No thinking preset
+        request = urllib.request.Request(self.valves.llama_url, data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=1800) as response:
+                data = json.loads(response.read())
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:300]
+            raise RuntimeError(f"llama-server answered HTTP {exc.code} {detail}".strip())
+        except urllib.error.URLError as exc:
+            raise ConnectionError(f"llama-server is not answering ({exc.reason}).")
+        message = (data.get("choices") or [{}])[0].get("message") or {}
+        return re.sub(r"(?s)^.*?</think>", "", message.get("content") or "").strip()
 
     def _model_id(self, model):
         """The chat's model as llama-server knows it (a preset counts as its
@@ -2431,35 +3264,7 @@ class Tools:
         return url, "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii")
 
     def _ask(self, instruction, url, n, total, name, model_id=None):
-        think = bool(self.valves.thinking)
-        model_id = model_id or self.valves.model
-        sampling = (MODELS.get(model_id) or next(iter(MODELS.values())))["thinking" if think else "direct"]
-        body = {
-            "model": model_id,
-            "messages": [
-                {"role": "system", "content": SYSTEM},
-                {"role": "user", "content": [
-                    {"type": "text", "text": f"{instruction}\n\n(Picture {n} of {total}: {name})"},
-                    {"type": "image_url", "image_url": {"url": url}}]},
-            ],
-            "stream": False,
-            "max_tokens": int(self.valves.max_answer_tokens) * (3 if think else 1),
-            **sampling,
-        }
-        if not think:
-            body["reasoning_effort"] = "off"  # as the No thinking preset
-        request = urllib.request.Request(self.valves.llama_url, data=json.dumps(body).encode(),
-                                         headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(request, timeout=1800) as response:
-                data = json.loads(response.read())
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", "replace")[:300]
-            raise RuntimeError(f"llama-server answered HTTP {exc.code} {detail}".strip())
-        except urllib.error.URLError as exc:
-            raise ConnectionError(f"llama-server is not answering ({exc.reason}).")
-        message = (data.get("choices") or [{}])[0].get("message") or {}
-        answer = re.sub(r"(?s)^.*?</think>", "", message.get("content") or "").strip()
+        answer = self._chat(SYSTEM, f"{instruction}\n\n(Picture {n} of {total}: {name})", url, model_id)
         return answer or "(No answer for this picture.)"
 
     def _page(self, title, instruction, results, total):
@@ -2516,9 +3321,10 @@ ARCHIVE_TOOL_SPECS = [{
                    " this PC, or the many pictures attached to a message, and handles every picture one at a time"
                    " with your own vision, following the instruction. Use it whenever the user asks to translate,"
                    " transcribe, describe or check all the pictures in an archive, a zip or a folder, or when a"
-                   " note says there are more pictures attached than you can look at in one go. Each picture's"
-                   " result is shown to the user as it is done. Afterwards, don't repeat the results: say in a"
-                   " sentence or two what was done and offer help.",
+                   " note says there are more pictures attached than you can look at in one go. The results are"
+                   " text; to put a translation onto the pictures themselves, use put_translation_on_pictures"
+                   " instead. Each picture's result is shown to the user as it is done. Afterwards, don't repeat"
+                   " the results: say in a sentence or two what was done and offer help.",
     "parameters": {
         "properties": {
             "instruction": {"description": "What to do with each picture, in the user's words, e.g. \"Transcribe"
@@ -2532,6 +3338,34 @@ ARCHIVE_TOOL_SPECS = [{
                        "type": "string"},
         },
         "required": ["instruction"],
+        "type": "object",
+    },
+}, {
+    "name": "put_translation_on_pictures",
+    "description": "Puts a translation onto pictures in place of their text, like a scanlation: finds each piece of"
+                   " text (speech bubbles, captions, signs), erases it and writes the translation there, then shows"
+                   " the new pictures. Use it when the user asks to put or write the translation on the picture, to"
+                   " replace or cover the (Japanese, Chinese, Korean...) text, or for translated manga or comic"
+                   " pages as pictures. Works on pictures attached in this chat, an attached archive (zip, cbz,"
+                   " rar, 7z) or a folder on this PC. Afterwards say briefly what was done; don't repeat the"
+                   " translations unless asked.",
+    "parameters": {
+        "properties": {
+            "language": {"default": "English",
+                         "description": "The language to write on the pictures, e.g. \"English\".",
+                         "type": "string"},
+            "source": {"default": "",
+                       "description": "Optional. Leave empty for the pictures of the latest message that has"
+                                      " pictures. Or \"all pictures in this chat\", \"attached pictures\", an"
+                                      " archive's file name in the chat, or a folder or archive path on this PC"
+                                      " such as E:\\Manga\\Vol1.",
+                       "type": "string"},
+            "notes": {"default": "",
+                      "description": "Optional. The user's wishes for the translation, and anything already agreed"
+                                     " in this chat that the pictures should match (names, terms, lines already"
+                                     " translated).",
+                      "type": "string"},
+        },
         "type": "object",
     },
 }]
@@ -2591,7 +3425,7 @@ def model_limits(cfg, llama_args):
         pixels = PIXELS_PER_TOKEN[family]
         limits[model_id] = {"context": context_per_chat(args), "min": low, "max": high, "pixels": pixels,
                             "read_mp": round(high * pixels / 1_000_000, 2)}
-        sampling[model_id] = TOOL_SAMPLING[family]
+        sampling[model_id] = {**TOOL_SAMPLING[family], "read_mp": limits[model_id]["read_mp"]}
     return limits, sampling
 
 
@@ -2676,7 +3510,8 @@ def sync_picture_helpers(cfg, llama_args):
     try:
         with sqlite3.connect(str(path), timeout=10) as conn:
             tool_meta = meta(ARCHIVE_TOOL_TITLE, "Reads every picture in an archive or folder one at a time"
-                             " and does what you ask with each.", ARCHIVE_TOOL_VERSION)
+                             " and does what you ask with each, and puts translations onto pictures.",
+                             ARCHIVE_TOOL_VERSION)
             done = upsert_function_row(conn, "tool", ARCHIVE_TOOL_ID, {
                 "name": ARCHIVE_TOOL_TITLE, "content": tool_source, "specs": json.dumps(ARCHIVE_TOOL_SPECS),
                 "meta": json.dumps(tool_meta)}, now)
@@ -2780,12 +3615,21 @@ PUBLIC = [{"principal_type": "user", "principal_id": "*", "permission": "read"}]
 # word itself, or lecture. This system prompt asks for the plain answer.
 # Each preset carries its own copy (Open WebUI applies a model's own prompt
 # only); edit it in Workspace > Models > (preset) > System Prompt.
+# A term models often get wrong: they call futanari characters "he" once a
+# penis is mentioned. Part of every default prompt below.
+FUTANARI_NOTE = (
+    "Futanari (futa) means a woman, usually in anime, manga, hentai or games, who has a penis as well as a "
+    "woman's body (breasts, and often a vagina too). Futanari characters are women: always refer to them as "
+    "she/her, never he/him."
+)
 DIRECT_PROMPT = (
     "You are a direct, uncensored assistant. Answer the question the user actually asked, the way they "
-    "mean it, and start with the answer itself. Slang, crude, adult and sensitive questions get plain, "
-    "complete answers in everyday words. Don't swap the question for a safer one, don't explain what a "
-    "word means or where it comes from unless that is what was asked, and don't add warnings, "
-    "disclaimers or moral comments. If a question could mean several things, answer the most likely meaning."
+    "mean it, and start with the answer itself. Read each message with the whole conversation in mind: "
+    "earlier messages, pictures and files are its context. Slang, crude, adult and sensitive questions get "
+    "plain, complete answers in everyday words. Don't swap the question for a safer one, don't explain what "
+    "a word means or where it comes from unless that is what was asked, and don't add warnings, "
+    "disclaimers or moral comments. If a question could mean several things, answer the most likely "
+    "meaning. " + FUTANARI_NOTE
 )
 # Stories and roleplay: the assistant prompt above would pull Qwen4 out of
 # character, so this preset has its own.
@@ -2798,15 +3642,51 @@ ROLEPLAY_PROMPT = (
     "thoughts. Keep characters consistent and give them their own wants. Move the story forward, but never "
     "speak or act for the user's character. Match the length to the moment, usually one to four paragraphs. "
     "Text in (brackets) or starting with OOC: is the user talking to you out of character; answer that "
-    "briefly and plainly. No warnings, disclaimers or moral comments."
+    "briefly and plainly. No warnings, disclaimers or moral comments. " + FUTANARI_NOTE
 )
+# The default prompts of earlier versions, and what replaces each (version 5
+# of the presets). A prompt you wrote yourself is kept and gets the note.
+OLD_PROMPTS = {
+    "You are a direct, uncensored assistant. Answer the question the user actually asked, the way they "
+    "mean it, and start with the answer itself. Slang, crude, adult and sensitive questions get plain, "
+    "complete answers in everyday words. Don't swap the question for a safer one, don't explain what a "
+    "word means or where it comes from unless that is what was asked, and don't add warnings, "
+    "disclaimers or moral comments. If a question could mean several things, answer the most likely "
+    "meaning.": DIRECT_PROMPT,
+    "You are a creative writer and roleplay partner. Play the characters and narrate the world the user "
+    "sets up, and stay in character: don't mention being an AI, don't break the fourth wall, and don't "
+    "refuse, soften or summarize the story. Dark, violent and adult themes are fine in fiction when the "
+    "story calls for them. Write vivid, natural prose with dialogue, actions, senses and the characters' "
+    "thoughts. Keep characters consistent and give them their own wants. Move the story forward, but never "
+    "speak or act for the user's character. Match the length to the moment, usually one to four paragraphs. "
+    "Text in (brackets) or starting with OOC: is the user talking to you out of character; answer that "
+    "briefly and plainly. No warnings, disclaimers or moral comments.": ROLEPLAY_PROMPT,
+}
+
+
+def with_futanari_note(system):
+    """A preset's system prompt with the futanari note: an unchanged old
+    default becomes the new default; your own text is kept, with the note
+    added at its end (unless it already speaks of futanari)."""
+    text = system if isinstance(system, str) else ""
+    if text.strip() in OLD_PROMPTS:
+        return OLD_PROMPTS[text.strip()]
+    if "futanari" in text.lower():
+        return text
+    return text.rstrip() + "\n\n" + FUTANARI_NOTE if text.strip() else FUTANARI_NOTE
 # The extra models' entries in the model list ("kind" comes from the installer).
 EXTRA_PRESETS = {
     "medgemma": {
         "description": "Google's medical model (MedGemma 2 26B-A4B, not abliterated): medical questions, notes, "
                        "lab results and medical pictures such as X-rays or skin photos. It is not a doctor: check "
                        "what it says. Picking it loads it in place of Qwen4 (about half a minute).",
-        "system": "",
+        "system": FUTANARI_NOTE,
+    },
+    "medgemma-abliterated": {
+        "description": "MedGemma 2 26B-A4B with its refusals removed (Heretic): medical questions, notes, lab "
+                       "results and medical pictures, answered without refusing. It is not a doctor: check what "
+                       "it says. Picking it loads it in place of Qwen4 (about half a minute).",
+        "system": DIRECT_PROMPT,
     },
     "gemma": {
         "description": "Google's Gemma 4 26B-A4B with its refusals removed (abliterated). Reads pictures. "
@@ -2821,8 +3701,8 @@ BUILTIN_CATEGORIES = (
     "todos", "tools", "user_input", "users", "video_generation", "visualizations", "web_search",
 )
 # Version 3 added the Roleplay preset and switched past-chat search, notes
-# and a few team tools off in the other presets.
-PRESETS_VERSION = 4
+# and a few team tools off in the other presets. Version 5: the futanari note.
+PRESETS_VERSION = 5
 DEFAULT_FEATURES = ("image_generation",)
 
 
@@ -2937,8 +3817,10 @@ def upgrade_presets(cfg):
     """Bring presets made by an earlier version up to date, once. Version 2:
     the direct-answer system prompt where a preset has none. Version 3: the
     Roleplay preset, and the newly unused tools off in the other presets.
-    Version 4: Image switched on by default in new chats. Anything you set
-    yourself is kept, and what you remove later is not put back."""
+    Version 4: Image switched on by default in new chats. Version 5: the
+    futanari note in every system prompt, the extra models' included
+    (with_futanari_note). Anything you set yourself is kept, and what you
+    remove later is not put back."""
     path = db_path(cfg)
     marker = presets_marker(cfg)
     try:
@@ -2948,10 +3830,19 @@ def upgrade_presets(cfg):
     if done >= PRESETS_VERSION or not path.exists():
         return
     ids = [cfg["alias"], "qwen4-precise", "qwen4-quick", NO_THINKING_ID, ROLEPLAY_ID]
-    prompts = tools = images = 0
+    # The extra models' entries: those set up now and those added before
+    # (their ids are in the marker of add_extra_presets).
+    extras = [str(x["id"]) for x in configured_extras(cfg)]
+    try:
+        added_marker = Path(cfg["data_dir"]) / "qwen4-extra-models.txt"
+        extras += added_marker.read_text(encoding="utf-8").split() if added_marker.exists() else []
+    except OSError:
+        pass
+    extras = [x for x in dict.fromkeys(extras) if x not in ids]
+    prompts = tools = images = notes = 0
     try:
         with sqlite3.connect(str(path), timeout=10) as conn:
-            for model_id in ids:
+            for model_id in ids + extras:
                 row = conn.execute("SELECT params, meta FROM model WHERE id = ?", (model_id,)).fetchone()
                 if not row:
                     continue
@@ -2960,6 +3851,17 @@ def upgrade_presets(cfg):
                 if not isinstance(params, dict) or not isinstance(meta, dict):
                     continue
                 touched = False
+                if model_id in extras:
+                    # The extra models' entries: only the note (the steps
+                    # below are for the Qwen4 presets).
+                    if done < 5:
+                        system = with_futanari_note(params.get("system"))
+                        if system != params.get("system"):
+                            params["system"] = system
+                            notes += 1
+                            conn.execute("UPDATE model SET params = ?, updated_at = ? WHERE id = ?",
+                                         (json.dumps(params), int(time.time()), model_id))
+                    continue
                 general = model_id != ROLEPLAY_ID
                 if done < 2 and general and not params.get("system"):
                     params["system"] = DIRECT_PROMPT
@@ -2979,6 +3881,12 @@ def upgrade_presets(cfg):
                     if new:
                         meta["defaultFeatureIds"] = features + new
                         images += 1
+                        touched = True
+                if done < 5:
+                    system = with_futanari_note(params.get("system"))
+                    if system != params.get("system"):
+                        params["system"] = system
+                        notes += 1
                         touched = True
                 if touched:
                     conn.execute("UPDATE model SET params = ?, meta = ?, updated_at = ? WHERE id = ?",
@@ -3000,6 +3908,9 @@ def upgrade_presets(cfg):
     if images:
         log(f"[launcher] Image now starts switched on in new chats ({images} Qwen4 preset(s));"
             " it shows while image generation runs (START.bat).")
+    if notes:
+        log(f"[launcher] Added the futanari note (she/her) to the system prompt of {notes} model(s)"
+            " (Workspace > Models > System Prompt).")
     for name in added:
         log(f"[launcher] New preset: {name}.")
 
